@@ -2,9 +2,14 @@ name: Windows release smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      upload_to_draft:
+        description: "Upload verified files to the matching existing draft Release"
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-release-smoke-${{ github.ref }}
@@ -16,6 +21,8 @@ jobs:
     timeout-minutes: 60
     env:
       PYTHONUTF8: "1"
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
 
     steps:
       - name: Check out source
@@ -28,6 +35,18 @@ jobs:
           architecture: x64
           cache: pip
           cache-dependency-path: requirements-windows.txt
+
+      - name: Read release version from source
+        id: version
+        shell: pwsh
+        run: |
+          $version = python -c "from src.me_finder import __version__; print(__version__)"
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') {
+            throw "Could not read a valid release version from src.me_finder.__version__."
+          }
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          "PACKAGE_PREFIX=MEFinder-v$version-windows" >> $env:GITHUB_ENV
+          Write-Host "Windows release smoke: v$version"
 
       - name: Install Python dependencies
         shell: pwsh
@@ -56,37 +75,6 @@ jobs:
           .\build_windows_installer.ps1 -PythonExe python -PackagerPythonExe python
           .\build_portable_release.ps1 -PythonExe python -PackagerPythonExe python
 
-      - name: Upload unsigned Windows artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: MEFinder-v0.6.6-windows-unsigned
-          if-no-files-found: error
-          path: |
-            release/MEFinder-v0.6.6-windows-setup.exe
-            release/MEFinder-v0.6.6-windows-setup.exe.sha256.txt
-            release/MEFinder-v0.6.6-windows-portable.zip
-            release/MEFinder-v0.6.6-windows-portable.zip.sha256.txt
-
-      - name: Publish unsigned Windows artifacts to draft
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $release = gh release view v0.6.6 `
-            --repo "${{ github.repository }}" `
-            --json isDraft | ConvertFrom-Json
-          if (-not $release.isDraft) {
-            throw "v0.6.6 is not a draft; refusing to overwrite published assets."
-          }
-          gh release upload v0.6.6 `
-            release/MEFinder-v0.6.6-windows-setup.exe `
-            release/MEFinder-v0.6.6-windows-setup.exe.sha256.txt `
-            release/MEFinder-v0.6.6-windows-portable.zip `
-            release/MEFinder-v0.6.6-windows-portable.zip.sha256.txt `
-            --clobber `
-            --repo "${{ github.repository }}"
-
       - name: Verify install, upgrade, MCP lifecycle, and uninstall
         shell: pwsh
         env:
@@ -105,7 +93,7 @@ jobs:
           if ($oldHash -ne "b05773ff7dbb0449237206c834ccb851c27213341623e1161ca04ce1d0843eff") {
             throw "Unexpected v0.4.9 installer SHA-256: $oldHash"
           }
-          $newInstaller = Resolve-Path "release\MEFinder-v0.6.6-windows-setup.exe"
+          $newInstaller = Resolve-Path "release\${env:PACKAGE_PREFIX}-setup.exe"
           $installRoot = Join-Path $env:LOCALAPPDATA "Programs\MEFinder"
           $dataRoot = Join-Path $env:LOCALAPPDATA "MEFinder"
           $runtimeRoot = Join-Path $dataRoot "runtime"
@@ -139,10 +127,10 @@ jobs:
           $newProcess = Start-Process -FilePath $newInstaller -PassThru `
             -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"
           if (-not $newProcess.WaitForExit(120000)) {
-            throw "v0.6.6 installer did not exit within 120 seconds."
+            throw "Candidate installer did not exit within 120 seconds."
           }
           if ($newProcess.ExitCode -ne 0) {
-            throw "v0.6.6 installer exited with $($newProcess.ExitCode)."
+            throw "Candidate installer exited with $($newProcess.ExitCode)."
           }
           Start-Sleep -Seconds 2
           Get-CimInstance Win32_Process |
@@ -194,9 +182,9 @@ jobs:
           $ErrorActionPreference = "Stop"
           $portableStage = Join-Path $env:RUNNER_TEMP "portable"
           $moved = Join-Path $env:RUNNER_TEMP "portable-moved"
-          Expand-Archive -LiteralPath "release\MEFinder-v0.6.6-windows-portable.zip" `
+          Expand-Archive -LiteralPath "release\${env:PACKAGE_PREFIX}-portable.zip" `
             -DestinationPath $portableStage
-          $portableRoot = Get-ChildItem -LiteralPath $portableStage -Directory -Filter "MEFinder-v0.6.6-windows-portable" |
+          $portableRoot = Get-ChildItem -LiteralPath $portableStage -Directory -Filter "${env:PACKAGE_PREFIX}-portable" |
             Select-Object -ExpandProperty FullName -First 1
           if (-not $portableRoot) { throw "Portable archive root was not found." }
           python -m tools.smoke_mcp_sidecar (Join-Path $portableRoot "MEFinderMCP.exe")
@@ -209,3 +197,42 @@ jobs:
           if ($remaining.Count -ne 0) {
             throw "MCP process cleanup failed: $($remaining.ProcessId -join ', ')."
           }
+
+      - name: Upload verified Windows artifacts to this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: MEFinder-${{ steps.version.outputs.tag }}-windows-unsigned
+          if-no-files-found: error
+          path: |
+            release/${{ env.PACKAGE_PREFIX }}-setup.exe
+            release/${{ env.PACKAGE_PREFIX }}-setup.exe.sha256.txt
+            release/${{ env.PACKAGE_PREFIX }}-portable.zip
+            release/${{ env.PACKAGE_PREFIX }}-portable.zip.sha256.txt
+
+  upload-to-draft:
+    needs: release-smoke
+    if: inputs.upload_to_draft
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MEFinder-${{ needs.release-smoke.outputs.tag }}-windows-unsigned
+          path: release
+
+      - name: Upload verified Windows artifacts to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-smoke.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" != true ]]; then
+            echo "$TAG is missing or not a draft; refusing to upload." >&2
+            exit 1
+          fi
+          prefix="release/MEFinder-${TAG}-windows"
+          gh release upload "$TAG" \
+            "$prefix-setup.exe" "$prefix-setup.exe.sha256.txt" \
+            "$prefix-portable.zip" "$prefix-portable.zip.sha256.txt" \
+            --repo "$GITHUB_REPOSITORY"

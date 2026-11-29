@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -112,23 +113,54 @@ class MCPPackagingTests(unittest.TestCase):
             self.windows_workflow,
         )
         self.assertIn("gh release download v0.4.9", self.windows_workflow)
-        self.assertIn("MEFinder-v0.6.6-windows-setup.exe", self.windows_workflow)
-        self.assertIn("MEFinder-v0.6.6-windows-portable.zip", self.windows_workflow)
         self.assertIn("upgrade-sentinel.txt", self.windows_workflow)
         self.assertIn("unins000.exe", self.windows_workflow)
         self.assertIn("portable-moved", self.windows_workflow)
         self.assertIn('nargs="?"', self.sidecar_smoke)
 
-    def test_windows_release_gate_publishes_before_bounded_install_verification(
-        self,
-    ) -> None:
-        self.assertIn("contents: write", self.windows_workflow)
-        self.assertIn("gh release upload v0.6.6", self.windows_workflow)
-        self.assertIn("$release.isDraft", self.windows_workflow)
-        self.assertLess(
-            self.windows_workflow.index("Publish unsigned Windows artifacts"),
-            self.windows_workflow.index("Verify install, upgrade"),
+    def test_windows_release_gate_uses_checked_out_source_version(self) -> None:
+        self.assertIn(
+            "from src.me_finder import __version__; print(__version__)",
+            self.windows_workflow,
         )
+        # The old installer is a pinned upgrade fixture, not a release candidate.
+        literal_packages = re.findall(
+            r"MEFinder-v[0-9.]+-windows-(?:setup\.exe|portable\.zip)",
+            self.windows_workflow,
+        )
+        self.assertEqual(set(literal_packages), {"MEFinder-v0.4.9-windows-setup.exe"})
+        self.assertIn(r"release\${env:PACKAGE_PREFIX}-setup.exe", self.windows_workflow)
+        self.assertIn(r"release\${env:PACKAGE_PREFIX}-portable.zip", self.windows_workflow)
+        self.assertIn(' -Filter "${env:PACKAGE_PREFIX}-portable"', self.windows_workflow)
+        for suffix in (
+            "setup.exe", "setup.exe.sha256.txt", "portable.zip", "portable.zip.sha256.txt"
+        ):
+            with self.subTest(suffix=suffix):
+                self.assertIn(
+                    "release/${{ env.PACKAGE_PREFIX }}-" + suffix,
+                    self.windows_workflow,
+                )
+
+    def test_windows_release_gate_only_uploads_to_draft_when_opted_in(self) -> None:
+        self.assertRegex(
+            self.windows_workflow,
+            r"(?m)^      upload_to_draft:\n        description: .+\n"
+            r"        type: boolean\n        default: false$",
+        )
+        smoke, draft = self.windows_workflow.split("\n  upload-to-draft:\n", 1)
+        self.assertNotIn("contents: write", smoke)
+        self.assertNotIn("gh release upload", smoke)
+        self.assertIn("Verify install, upgrade", smoke)
+        self.assertIn("Verify portable move", smoke)
+        self.assertIn("actions/upload-artifact@", smoke)
+        self.assertIn("needs: release-smoke", draft)
+        self.assertIn("if: inputs.upload_to_draft", draft)
+        self.assertIn("contents: write", draft)
+        self.assertIn("--json isDraft", draft)
+        self.assertIn('gh release upload "$TAG"', draft)
+        self.assertNotIn("--clobber", draft)
+
+    def test_windows_release_gate_keeps_install_verification_bounded(self) -> None:
         # Installers launch the installed app. PowerShell -Wait follows that
         # child and deadlocks until the job timeout, so wait only on the
         # installer process itself.
