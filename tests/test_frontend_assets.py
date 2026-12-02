@@ -730,8 +730,9 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 带填充的 OCR 行内式与无括号的续行等式仍使用同一个原文渲染/复制入口。
     # 连续美元符号不可拆成行内定界符；带空格的算式不吞掉下一笔金额。
     # 设置页增加 ChatGPT 接入教程链接。
+    # 0.6.7：同步装配后的版本号。
     BASELINE_SHA256 = (
-        "3167a95e59b51503eff5a379603c4bc8d3502b6fd5e54423cc6c0003297aa601"
+        "35d1bf2808edc812349a1db98fff184c897757be8cf76b199a68d42d9baf4436"
     )
     BASELINE_BYTES = 1965060
 
