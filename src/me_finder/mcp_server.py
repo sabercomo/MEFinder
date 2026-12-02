@@ -6,7 +6,11 @@ import argparse
 import copy
 import json
 import logging
+import os
+import shlex
+import shutil
 import sqlite3
+import subprocess
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -442,6 +446,32 @@ def run_stdio_server(server: Server[dict[str, object]]) -> None:
     anyio.run(_serve_stdio, server)
 
 
+def _run_chatgpt_tunnel(tunnel_id: str, runtime_root: Path | None) -> int:
+    client = shutil.which("tunnel-client")
+    if not client:
+        raise SystemExit("请从 OpenAI Platform 的 Tunnels 页面下载 tunnel-client 并加入 PATH。")
+    if not os.environ.get("CONTROL_PLANE_API_KEY"):
+        raise SystemExit("请在当前终端设置隧道运行密钥 CONTROL_PLANE_API_KEY 后重试。")
+
+    # tunnel-client parses its stdio command with shell-style quoting on all OSes.
+    sidecar = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        sidecar.append(str(Path(__file__).resolve().parents[2] / "mefinder_mcp.py"))
+    if runtime_root is not None:
+        sidecar.extend(["--runtime-root", str(runtime_root.resolve())])
+    command = [
+        client, "run", "--control-plane.tunnel-id", tunnel_id,
+        "--mcp.command", shlex.join(sidecar),
+        "--health.listen-addr", "127.0.0.1:0",
+    ]
+    try:
+        return subprocess.run(command, check=False).returncode
+    except KeyboardInterrupt:
+        return 130
+    except OSError as exc:
+        raise SystemExit(f"启动 tunnel-client 失败：{exc}") from exc
+
+
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the MEFinder MCP server.")
     parser.add_argument(
@@ -449,11 +479,18 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="Override the MEFinder runtime data root for source-mode testing.",
     )
+    parser.add_argument(
+        "--chatgpt-tunnel",
+        metavar="TUNNEL_ID",
+        help="Run OpenAI tunnel-client in the foreground to connect this library to ChatGPT.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = _parse_args(argv)
+    if args.chatgpt_tunnel is not None:
+        raise SystemExit(_run_chatgpt_tunnel(args.chatgpt_tunnel, args.runtime_root))
     logging.basicConfig(level=logging.WARNING)
     # MCP clients kill the sidecar on timeout/session end; recover the onefile
     # extraction directories those kills leave in the system temp location.

@@ -729,10 +729,11 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 矩阵和重音与其余 MathML 节点共用结构转写，遇到不支持的布局保留源公式。
     # 带填充的 OCR 行内式与无括号的续行等式仍使用同一个原文渲染/复制入口。
     # 连续美元符号不可拆成行内定界符；带空格的算式不吞掉下一笔金额。
+    # 设置页增加 ChatGPT 接入教程链接。
     BASELINE_SHA256 = (
-        "e0461fd3fa4a07c2f4c4e1748ac5d72183996c52028ebb305788375f4d149ad7"
+        "3167a95e59b51503eff5a379603c4bc8d3502b6fd5e54423cc6c0003297aa601"
     )
-    BASELINE_BYTES = 1964691
+    BASELINE_BYTES = 1965060
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

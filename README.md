@@ -303,6 +303,8 @@ D:\\MEFinder\\MEFinderMCP.exe
 
 保存后返回 MCP 服务管理，在“我的 MCP”中找到 mefinder 并确认已经启用。连接成功后就能在 WorkBuddy 里直接调用 MEFinder。
 
+在普通 ChatGPT 网页聊天中查本机文献，可通过 OpenAI 的 Secure MCP Tunnel 接入。[ChatGPT 网页聊天配置与验证](docs/MCP_CLIENT_SETUP.md#chatgpt)
+
 Windows 的完整操作、macOS 三客户端配置和常见错误见 [Windows/macOS MCP 配置教程](docs/MCP_CLIENT_SETUP.md)；源码模式和 Codex 高级排错见 [Codex MCP 配置、健康检查与隐私说明](docs/CODEX_MCP.md)。返回给 AI 的命中原文和上下文会进入相应客户端的对话及模型上下文，涉及未公开文献时请留意。
 
 <a id="已知限制"></a>
