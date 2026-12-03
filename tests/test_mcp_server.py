@@ -8,11 +8,14 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from unittest import mock
 
 import anyio
 from jsonschema import Draft202012Validator
+from mcp.client import Client
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -20,9 +23,11 @@ from src.me_finder import __version__
 from src.me_finder.mcp_server import (
     CONTRACT,
     INPUT_VALIDATORS,
+    TOOL_CONTRACTS,
     TOOL_HANDLERS,
     _call_tool,
     _execute_tool,
+    create_server,
 )
 from src.me_finder.structured_reader import UnsupportedSourceType
 from tests.mcp_v1_fixture import (
@@ -51,6 +56,7 @@ class MCPServerProtocolTests(unittest.TestCase):
         *,
         runtime_root: Path | None = None,
         code: str | None = None,
+        read_only: bool = False,
     ) -> StdioServerParameters:
         if code is None:
             args = [
@@ -59,6 +65,8 @@ class MCPServerProtocolTests(unittest.TestCase):
                 "--runtime-root",
                 str(runtime_root or self.runtime_root),
             ]
+            if read_only:
+                args.append("--read-only")
         else:
             args = ["-c", code]
         return StdioServerParameters(
@@ -67,6 +75,15 @@ class MCPServerProtocolTests(unittest.TestCase):
             cwd=PROJECT_ROOT,
             env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")},
         )
+
+    @asynccontextmanager
+    async def client(self, *, read_only: bool = False) -> AsyncIterator[ClientSession]:
+        async with stdio_client(self.server_parameters(read_only=read_only)) as streams:
+            async with ClientSession(*streams) as session:
+                initialized = await session.initialize()
+                if read_only:
+                    self.assertIn("只读", initialized.instructions)
+                yield session
 
     def test_parallel_tool_requires_agent_calibration_and_abstention(self) -> None:
         description = next(
@@ -309,6 +326,111 @@ class MCPServerProtocolTests(unittest.TestCase):
 
         anyio.run(scenario)
 
+    def test_read_only_tools_match_full_mode_and_reject_pending_changes(self) -> None:
+        database = self.runtime_root / "data" / "index.sqlite3"
+        add_mcp_parallel_fixture(database)
+        source = {"source_file_id": PDF_SOURCE_ID}
+        quote = {**source, "quote": CALIBRATED_QUOTE}
+        reads = {
+            "list_documents": {},
+            "locate_quote": quote,
+            "read_document_window": {**source, "count": 2},
+            "list_sections": source,
+            "describe_page_mapping": source,
+            "verify_quotes": {**source, "quotes": [CALIBRATED_QUOTE]},
+            "diff_quote": quote,
+            "search_passages": {**source, "query": "可复核证据"},
+            "find_parallel_passages": {**quote, "target_source_file_id": PARALLEL_SOURCE_ID},
+            "read_bibliographic_pages": source,
+            "read_bibliographic_metadata": source,
+            "list_alignment_corrections": source,
+            "list_material_tags": {},
+            "read_tag_excerpts": {"tag": "研究"},
+        }
+        bibliographic = {
+            **source,
+            "fields": [{"field": "isbn", "value": "9787010000000", "evidence_text": "合成版权页 ISBN 9787010000000"}],
+        }
+        alignment = {
+            **source,
+            "target_source_file_id": PARALLEL_SOURCE_ID,
+            "source_segment_ids": ["fixture-parallel-source-segment"],
+            "target_segment_ids": ["fixture-parallel-target-segment"],
+        }
+
+        async def successful(session: ClientSession, name: str, arguments: dict) -> dict:
+            result = await session.call_tool(name, arguments)
+            self.assertFalse(result.is_error, (name, result.structured_content))
+            return result.structured_content
+
+        async def scenario() -> None:
+            async with self.client() as full:
+                full_tools = (await full.list_tools()).tools
+                # Mint genuine pending IDs and tokens in the synthetic library.
+                book = await successful(full, "propose_bibliographic_update", bibliographic)
+                link = await successful(full, "propose_alignment_correction", alignment)
+                self.assertTrue(book["confirmation_token"])
+                self.assertTrue(link["confirmation_token"])
+                writes = {
+                    "propose_bibliographic_update": bibliographic,
+                    "propose_alignment_correction": alignment,
+                    "confirm_bibliographic_update": {
+                        "request_id": book["request_id"],
+                        "confirmation_token": book["confirmation_token"],
+                    },
+                    "confirm_alignment_correction": {
+                        "override_id": link["override_id"],
+                        "confirmation_token": link["confirmation_token"],
+                    },
+                    "revoke_alignment_correction": {"override_id": link["override_id"]},
+                }
+                self.assertEqual({tool.name for tool in full_tools}, reads.keys() | writes.keys())
+                expected = {name: await successful(full, name, args) for name, args in reads.items()}
+                before = database.read_bytes()
+                async with self.client(read_only=True) as reader:
+                    # Call by name before tools/list. Even a valid token cannot enable writes.
+                    for name, args in writes.items():
+                        with self.subTest(tool=name):
+                            result = await reader.call_tool(name, args)
+                            self.assertTrue(result.is_error)
+                            error = result.structured_content["error"]
+                            self.assertEqual(error["code"], "tool_disabled")
+                            self.assertFalse(error["retryable"])
+                            Draft202012Validator(CONTRACT["errorSchema"]).validate(
+                                result.structured_content
+                            )
+                    listed = (await reader.list_tools()).tools
+                    self.assertEqual(listed, [tool for tool in full_tools if tool.name in reads])
+                    for name, args in reads.items():
+                        with self.subTest(tool=name):
+                            self.assertEqual(await successful(reader, name, args), expected[name])
+                self.assertEqual(database.read_bytes(), before)
+                # Read-only attempts left both original confirmations usable locally.
+                for name in ("confirm_bibliographic_update", "confirm_alignment_correction"):
+                    await successful(full, name, writes[name])
+
+        anyio.run(scenario)
+
+    def test_read_only_locates_quotes_without_rebuilding_an_old_fts_index(self) -> None:
+        database = self.runtime_root / "data" / "index.sqlite3"
+        with closing(sqlite3.connect(database)) as connection:
+            connection.execute("DROP TABLE paragraphs_fts")
+        before = database.read_bytes()
+
+        async def scenario() -> None:
+            async with self.client(read_only=True) as reader:
+                result = await reader.call_tool("locate_quote", {
+                    "source_file_id": PDF_SOURCE_ID, "quote": CALIBRATED_QUOTE, "mode": "exact",
+                })
+                self.assertFalse(result.is_error, result.structured_content)
+                [match] = result.structured_content["matches"]
+                self.assertEqual(match["source_file_id"], PDF_SOURCE_ID)
+                self.assertEqual(match["match_type"], "exact")
+                self.assertEqual(match["matched_text"], CALIBRATED_QUOTE)
+
+        anyio.run(scenario)
+        self.assertEqual(database.read_bytes(), before)
+
     def test_reads_saved_tag_tree_and_excerpts_over_stdio(self) -> None:
         from src.me_finder.database import build_database, delete_source_from_database
         from src.me_finder.materials.service import mutate_materials
@@ -483,6 +605,28 @@ class MCPToolDispatchTests(unittest.TestCase):
         contract_tools = {str(item["name"]) for item in CONTRACT["tools"]}
         self.assertEqual(set(TOOL_HANDLERS), contract_tools)
         self.assertEqual(set(INPUT_VALIDATORS), contract_tools)
+
+    def test_read_only_fails_closed_for_unclassified_tools(self) -> None:
+        service = mock.Mock()
+        with (
+            mock.patch.dict(TOOL_CONTRACTS["list_documents"], annotations={}),
+            mock.patch.dict(TOOL_CONTRACTS["list_sections"], annotations={"readOnlyHint": "true"}),
+        ):
+            server = create_server(service, read_only=True)
+
+        async def scenario() -> None:
+            async with Client(server) as client:
+                names = {tool.name for tool in (await client.list_tools()).tools}
+                self.assertIn("locate_quote", names)
+                for name in ("list_documents", "list_sections"):
+                    self.assertNotIn(name, names)
+                    denied = await client.call_tool(name, {})
+                    self.assertEqual(denied.structured_content["error"]["code"], "tool_disabled")
+                unknown = await client.call_tool("no_such_tool", {})
+                self.assertEqual(unknown.structured_content["error"]["code"], "invalid_input")
+
+        anyio.run(scenario)
+        self.assertEqual(service.method_calls, [])
 
     def test_unknown_tool_raises_instead_of_falling_through(self) -> None:
         with self.assertRaises(ValueError):

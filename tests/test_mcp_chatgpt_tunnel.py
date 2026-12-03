@@ -45,6 +45,27 @@ class ChatGPTTunnelTests(unittest.TestCase):
             "--runtime-root", str(root.resolve()),
         ])
 
+    def test_read_only_reaches_the_stdio_child_in_source_and_packaged_modes(self):
+        root = Path("测试 库").resolve()
+        for frozen in (False, True):
+            with (
+                self.subTest(frozen=frozen),
+                patch.object(sys, "frozen", frozen, create=True),
+                patch.dict(os.environ, CONTROL_PLANE_API_KEY="dummy-test-key"),
+                patch("shutil.which", return_value="/bin/tunnel-client"),
+                patch("subprocess.run") as run,
+                self.assertRaises(SystemExit),
+            ):
+                mcp_server.main(["--chatgpt-tunnel", "tunnel_example", "--read-only",
+                                 "--runtime-root", str(root)])
+            command = run.call_args.args[0]
+            child = shlex.split(command[command.index("--mcp.command") + 1])
+            entry = [sys.executable]
+            if not frozen:
+                entry.append(str(Path(__file__).resolve().parents[1] / "mefinder_mcp.py"))
+            self.assertEqual(child, [*entry, "--runtime-root", str(root), "--read-only"])
+            self.assertNotIn("--read-only", command)
+
     def test_missing_prerequisites_do_not_start_the_tunnel_or_stdio(self):
         for binary, message in [(None, "PATH"), ("/bin/tunnel-client", "CONTROL_PLANE_API_KEY")]:
             with (

@@ -2,9 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "contract": "mefinder.mcp.v1",
   "schema_version": "1",
-  "release": "0.6.6",
+  "release": "0.6.7",
   "server": {
     "name": "mefinder",
+    "readOnlyInstructions": "当前连接为只读。用 list_documents 找到文献，用 locate_quote 逐字定位，用 read_document_window 核对上下文。只记得大意时先用 search_passages。正式引用页以原书印刷页为准，缺页或未校准时用 describe_page_mapping 核对。译本对照用 find_parallel_passages，结合源句、上下文与全部候选判断。只有唯一候选证据充分才回答 confirmed，歧义时列出候选并回答 ambiguous，证据不足时回答 unavailable。搜索命中只证明文本在本地索引中出现。",
     "instructions": "定位原句用 locate_quote；译本或原文对应用 find_parallel_passages：只把既有对齐当召回中心，必须比较源句、前后文与全部候选，按跨语言语义、专名和引文结构校准；anchor_distance 仅表示位置。唯一证据充分才回答 confirmed；多个合理候选回答 ambiguous 并列出；证据不足回答 unavailable，不得硬选或自行翻译。批量核对用 verify_quotes；大意检索用 search_passages，再以 locate_quote 逐字定位；错引比对用 diff_quote；题录补全先读元数据缺口再读书目页，据原书用 propose_bibliographic_update 提议，经用户同意后才 confirm；未知文献先用 list_documents；上下文不足用 read_document_window，按章阅读先用 list_sections；引用页即该页印的页码，不换算；可引用页与缺页用 describe_page_mapping，勿逐页试探。不得把 PDF 物理页称为正式引用页，不得隐藏多候选歧义。搜索命中只证明文本在本地索引中出现。"
   },
   "terminology": {
@@ -1234,6 +1235,7 @@
             "type": "string",
             "enum": [
               "invalid_input",
+              "tool_disabled",
               "index_not_found",
               "index_unavailable",
               "source_not_found",
@@ -1253,6 +1255,7 @@
   },
   "errors": [
     {"code": "invalid_input", "retryable": false},
+    {"code": "tool_disabled", "retryable": false},
     {"code": "index_not_found", "retryable": false},
     {"code": "index_unavailable", "retryable": true},
     {"code": "source_not_found", "retryable": false},

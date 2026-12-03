@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from .connection import PROJECT_BUSY_TIMEOUT_MS, connect_index
+from .connection import PROJECT_BUSY_TIMEOUT_MS, connect_index, index_is_read_only
 
 from .index_schema import DATABASE_SCHEMA_VERSION, PARAGRAPH_FTS_VERSION
 from .short_gram_index import install_short_gram_index
@@ -151,6 +151,8 @@ def ensure_database_search_index(
         )
         try:
             fts_ready = database_has_fts5_search_index(connection)
+            if index_is_read_only():
+                return fts_ready
             sparse_payload = _database_uses_sparse_paragraph_payload(connection)
             user_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if fts_ready and sparse_payload:

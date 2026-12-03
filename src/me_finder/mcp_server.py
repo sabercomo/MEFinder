@@ -1,4 +1,4 @@
-"""STDIO MCP adapter for the read-only literature-verification service."""
+"""STDIO MCP adapter for the local literature-verification service."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
@@ -32,6 +32,7 @@ from mcp_types import (
 
 from . import __version__
 from .application import LiteratureVerificationService
+from .persistence.connection import read_only_index_access
 from .structured_reader import SourceNotFound, UnsupportedSourceType
 
 
@@ -44,6 +45,7 @@ CONTRACT_PATH = (
 )
 ERROR_MESSAGES = {
     "invalid_input": "输入参数不符合工具契约。",
+    "tool_disabled": "当前 MCP 连接为只读，该工具已禁用。",
     "index_not_found": "当前 MEFinder 数据目录中没有文献索引。",
     "index_unavailable": "MEFinder 文献索引暂时不可用。",
     "source_not_found": "未找到指定文献。",
@@ -113,7 +115,7 @@ def _tool_definitions() -> list[Tool]:
             description=str(tool["description"]),
             inputSchema=copy.deepcopy(tool["inputSchema"]),
             outputSchema=_advertised_output_schema(tool),
-            annotations=ToolAnnotations.model_validate(tool["annotations"]),
+            annotations=ToolAnnotations.model_validate(tool.get("annotations", {})),
         )
         for name, tool in TOOL_CONTRACTS.items()
     ]
@@ -402,31 +404,41 @@ def _call_tool(
 
 def create_server(
     service: LiteratureVerificationService | None = None,
+    *,
+    read_only: bool = False,
 ) -> Server[dict[str, object]]:
+    """Create one MCP server with its own tool visibility and dispatch policy."""
     verification_service = service or LiteratureVerificationService()
+    # Only an explicit boolean in the bundled contract grants read-only access.
+    available_tools = {
+        tool.name: tool
+        for tool in TOOLS
+        if not read_only
+        or TOOL_CONTRACTS[tool.name].get("annotations", {}).get("readOnlyHint") is True
+    }
 
     async def list_tools(
         _context: object,
         _params: PaginatedRequestParams | None,
     ) -> ListToolsResult:
-        return ListToolsResult(tools=TOOLS)
+        return ListToolsResult(tools=list(available_tools.values()))
 
     async def call_tool(
         _context: object,
         params: CallToolRequestParams,
     ) -> CallToolResult:
-        return _call_tool(
-            verification_service,
-            params.name,
-            params.arguments or {},
-        )
+        if params.name not in available_tools:
+            code = "tool_disabled" if params.name in TOOL_CONTRACTS else "invalid_input"
+            return _error_result(code)
+        with read_only_index_access() if read_only else nullcontext():
+            return _call_tool(verification_service, params.name, params.arguments or {})
 
     server_contract = CONTRACT["server"]
     return Server(
         str(server_contract["name"]),
         # Clients see the app build; the contract file keeps its own revision.
         version=__version__,
-        instructions=str(server_contract["instructions"]),
+        instructions=str(server_contract["readOnlyInstructions" if read_only else "instructions"]),
         on_list_tools=list_tools,
         on_call_tool=call_tool,
     )
@@ -446,7 +458,7 @@ def run_stdio_server(server: Server[dict[str, object]]) -> None:
     anyio.run(_serve_stdio, server)
 
 
-def _run_chatgpt_tunnel(tunnel_id: str, runtime_root: Path | None) -> int:
+def _run_chatgpt_tunnel(tunnel_id: str, runtime_root: Path | None, *, read_only: bool) -> int:
     client = shutil.which("tunnel-client")
     if not client:
         raise SystemExit("请从 OpenAI Platform 的 Tunnels 页面下载 tunnel-client 并加入 PATH。")
@@ -459,6 +471,8 @@ def _run_chatgpt_tunnel(tunnel_id: str, runtime_root: Path | None) -> int:
         sidecar.append(str(Path(__file__).resolve().parents[2] / "mefinder_mcp.py"))
     if runtime_root is not None:
         sidecar.extend(["--runtime-root", str(runtime_root.resolve())])
+    if read_only:
+        sidecar.append("--read-only")
     command = [
         client, "run", "--control-plane.tunnel-id", tunnel_id,
         "--mcp.command", shlex.join(sidecar),
@@ -480,6 +494,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Override the MEFinder runtime data root for source-mode testing.",
     )
     parser.add_argument(
+        "--read-only", action="store_true",
+        help="Expose only read-only tools and disable index updates (also through a tunnel).",
+    )
+    parser.add_argument(
         "--chatgpt-tunnel",
         metavar="TUNNEL_ID",
         help="Run OpenAI tunnel-client in the foreground to connect this library to ChatGPT.",
@@ -490,7 +508,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> None:
     args = _parse_args(argv)
     if args.chatgpt_tunnel is not None:
-        raise SystemExit(_run_chatgpt_tunnel(args.chatgpt_tunnel, args.runtime_root))
+        status = _run_chatgpt_tunnel(
+            args.chatgpt_tunnel, args.runtime_root, read_only=args.read_only,
+        )
+        raise SystemExit(status)
     logging.basicConfig(level=logging.WARNING)
     # MCP clients kill the sidecar on timeout/session end; recover the onefile
     # extraction directories those kills leave in the system temp location.
@@ -502,7 +523,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         if args.runtime_root is not None
         else LiteratureVerificationService()
     )
-    run_stdio_server(create_server(service))
+    run_stdio_server(create_server(service, read_only=args.read_only))
 
 
 if __name__ == "__main__":

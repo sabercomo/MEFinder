@@ -232,7 +232,7 @@ brew install --cask mefinder
 - **素材库**：`list_material_tags` 列出标签和文字摘录数；`read_tag_excerpts` 读取标签及其子标签下已保存的原文、说明与出处。
 - **人工对齐修正**：`list_alignment_corrections` 列出已记录的人工修正供复核；当 `find_parallel_passages` 的自动对齐指向错误译文段时，AI 可用 `propose_alignment_correction` 提议修正，经你明确确认后调用 `confirm_alignment_correction` 生效；`revoke_alignment_correction` 可随时撤销已有修正并恢复自动对齐。提议不改变任何查询结果，必须由你确认后才会生效。
 
-十九个工具中有十四个只读，五个为写操作：书目补全的 propose / confirm，与人工对齐修正的 propose / confirm / revoke，均须经用户确认。工具本身不提供问答、总结或翻译等生成功能。Windows 安装版、绿色版和 macOS 发布包都包含独立 `MEFinderMCP` sidecar，不用装 Python；源码模式也可单独接入。桌面窗口无需保持开启，MCP 进程本身不联网。
+默认提供十九个工具。只查原典、定位引文时，可在本地 MCP 启动参数中加入 `--read-only`，或在 [ChatGPT 隧道](docs/MCP_CLIENT_SETUP.md#chatgpt)命令中加入同一参数。这个连接只提供十四个读取工具，服务端会拒绝书目补全的提议、确认和人工对齐修正的提议、确认、撤销。工具本身不提供问答、总结或翻译等生成功能。Windows 安装版、绿色版和 macOS 发布包都包含独立 `MEFinderMCP` sidecar，不用装 Python；源码模式也可单独接入。桌面窗口无需保持开启，MCP 进程本身不联网。
 
 需要选择的是 `MEFinderMCP.exe`，不是桌面主程序。Windows 安装版通常位于：
 
