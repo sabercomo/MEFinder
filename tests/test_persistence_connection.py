@@ -15,6 +15,7 @@ from src.me_finder.persistence.connection import (
     open_readonly_snapshot,
     open_writable_index,
     open_write,
+    read_only_index_access,
     table_exists,
 )
 
@@ -80,6 +81,22 @@ class PersistenceConnectionPolicyTests(unittest.TestCase):
         with open_readonly_snapshot(self.db) as connection:
             with self.assertRaises(sqlite3.OperationalError):
                 connection.execute("INSERT INTO parent(id) VALUES (3)")
+
+    def test_read_only_request_protects_ordinary_connections_and_restores_policy(self) -> None:
+        missing = self.db.with_name("missing.db")
+        with read_only_index_access():
+            with open_read(self.db) as reader:
+                self.assertEqual(reader.execute("SELECT id FROM parent").fetchone()[0], 1)
+                with self.assertRaises(sqlite3.OperationalError):
+                    reader.execute("DELETE FROM parent")
+            with self.assertRaises(sqlite3.OperationalError):
+                connect_index(missing)
+            with self.assertRaises(ValueError):
+                open_writable_index(self.db)
+        self.assertFalse(missing.exists())
+        with open_write(self.db) as writer:
+            writer.execute("INSERT INTO parent(id) VALUES (3)")
+            writer.commit()
 
     def test_readonly_uri_cannot_be_writable(self) -> None:
         with self.assertRaises(ValueError):

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
@@ -26,6 +27,22 @@ PROJECT_BUSY_TIMEOUT_MS = 30000
 
 RowFactory = Optional[Callable[..., object]]
 _ROW = sqlite3.Row
+_READ_ONLY = ContextVar("mefinder_read_only_index", default=False)
+
+
+def index_is_read_only() -> bool:
+    """Return whether the current operation requires read-only index connections."""
+    return _READ_ONLY.get()
+
+
+@contextmanager
+def read_only_index_access() -> Iterator[None]:
+    """Open live index connections with mode=ro for the duration of one request."""
+    token = _READ_ONLY.set(True)
+    try:
+        yield
+    finally:
+        _READ_ONLY.reset(token)
 
 
 def connect_index(
@@ -43,6 +60,7 @@ def connect_index(
     writes; it cannot be combined with ``write``.
     """
 
+    readonly_uri = readonly_uri or index_is_read_only()
     if write and readonly_uri:
         raise ValueError("a read-only URI connection cannot be writable")
     if readonly_uri:

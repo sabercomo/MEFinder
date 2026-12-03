@@ -734,7 +734,7 @@ macOS 路径使用 `/`，不需要像 Windows 一样改成双反斜杠。
 
 ## 九、配置成功后能做什么
 
-MEFinder MCP 提供十九个工具，分为三组。
+默认的本地 STDIO 和隧道连接提供十九个工具。只查原典和引文时，可在本地客户端的 MEFinder 配置中，将 `--read-only` 加到服务端启动参数（例如可执行文件配置用 `"args": ["--read-only"]`，源码启动则追加到脚本或模块名之后）。重启连接后，工具列表应只有下列十四个只读工具。服务端也会拒绝按旧工具名发来的修改请求。
 
 ### 只读工具（14 个）
 
@@ -828,7 +828,9 @@ ZCode 打开「设置 → MCP」，在列表里删除 `mefinder` 条目即可，
 
 ## ChatGPT 网页聊天
 
-在存有文献库的电脑上运行 OpenAI 的 Secure MCP Tunnel，ChatGPT 就可以通过它调用 MEFinder 的本地工具。索引保存在本机，调用返回的文献标题、原文和页码会进入 ChatGPT 对话。这个连接提供与本地 MCP 相同的工具，包括书目补全和对齐修正。工作区发布后，获准使用插件的成员也能查询这台电脑的库。自用时可先私下测试。
+在存有文献库的电脑上运行 OpenAI 的 Secure MCP Tunnel，ChatGPT 就可以通过它调用 MEFinder 的本地工具。索引保存在本机，调用返回的文献标题、原文和页码会进入 ChatGPT 对话。工作区发布后，获准使用插件的成员也能查询这台电脑的库。自用时可先私下测试。
+
+以下示例使用只读模式。先给实际使用的程序加 `--help`（源码为 `python mefinder_mcp.py --help`），确认列出了 `--read-only`。如果仅列出 `--chatgpt-tunnel`，请使用含只读选项的源码或从该源码构建的程序。
 
 1. 在电脑浏览器里打开 ChatGPT 工作区的 **Plugins → ＋**，确认有 **Add custom MCP server**。Business 工作区需要管理员或所有者权限。
 2. 打开 [Platform 隧道设置](https://platform.openai.com/settings/organization/tunnels)，创建隧道并关联上一步的 ChatGPT 工作区，复制隧道 ID。创建隧道需要组织级 Tunnels Read + Manage 权限。为运行客户端创建仅含 Tunnels Read + Use 的运行密钥。
@@ -841,19 +843,19 @@ ZCode 打开「设置 → MCP」，在列表里删除 `mefinder` 条目即可，
 read -rs 'CONTROL_PLANE_API_KEY?隧道运行密钥：'
 echo
 export CONTROL_PLANE_API_KEY
-/Applications/MEFinder.app/Contents/MacOS/MEFinderMCP --chatgpt-tunnel 'tunnel_你的ID'
+/Applications/MEFinder.app/Contents/MacOS/MEFinderMCP --chatgpt-tunnel 'tunnel_你的ID' --read-only
 ```
 
 **Windows（PowerShell）**
 
 ```powershell
 $env:CONTROL_PLANE_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host '隧道运行密钥' -AsSecureString)).Password
-& "$env:LOCALAPPDATA\Programs\MEFinder\MEFinderMCP.exe" --chatgpt-tunnel 'tunnel_你的ID'
+& "$env:LOCALAPPDATA\Programs\MEFinder\MEFinderMCP.exe" --chatgpt-tunnel 'tunnel_你的ID' --read-only
 ```
 
-绿色版将第二行的程序路径换成解压目录里的 `MEFinderMCP.exe`。源码用户可在装好 MCP 依赖的项目根目录运行 `python mefinder_mcp.py --chatgpt-tunnel tunnel_你的ID`，指定测试库时可追加 `--runtime-root "资料目录"`。若程序的 `--help` 中没有 `--chatgpt-tunnel`，说明当前版本尚未含此入口，可按 [OpenAI 的 stdio 配置指南](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) 手动把已有的 MEFinderMCP 交给客户端。
+绿色版将第二行的程序路径换成解压目录里的 `MEFinderMCP.exe`。源码用户可在装好 MCP 依赖的项目根目录运行 `python mefinder_mcp.py --chatgpt-tunnel tunnel_你的ID --read-only`，指定测试库时可追加 `--runtime-root "资料目录"`。手动配置 `tunnel-client` 时，将 `--read-only` 放进它启动的 MEFinderMCP 命令。省略这个参数会启用完整的十九个工具。工作区其他成员使用同一条隧道时，工具权限相同。
 
-5. 保持电脑在线、终端运行。回到 **Plugins → ＋ → Add custom MCP server**，名称填 `MEFinder`，连接方式选 **Tunnel**，选刚才的隧道。MEFinder 的 stdio 服务本身使用 **No authentication**，隧道运行密钥只在本机终端使用。创建并安装插件后，新开普通 Chat，输入 `@` 选中 MEFinder，发送“调用 list_documents，只列一条已导入的文献”。用你认识的书名核对结果。
+5. 保持电脑在线、终端运行。回到 **Plugins → ＋ → Add custom MCP server**，名称填 `MEFinder`，连接方式选 **Tunnel**，选刚才的隧道。MEFinder 的 stdio 服务本身使用 **No authentication**，隧道运行密钥只在本机终端使用。创建并安装插件后，新开普通 Chat，输入 `@` 选中 MEFinder，发送“调用 list_documents，只列一条已导入的文献”。用你认识的书名核对结果。只读连接的工具清单应有十四项，包括 `locate_quote` 和 `read_document_window`。若刚切换模式，重新启动隧道并刷新客户端的工具清单。
 6. 结束时在终端按 Ctrl+C 停止连接，关闭终端以清除本次设置的环境变量。下次使用同一个插件和隧道 ID，重新执行本机启动步骤即可。
 
 **常见卡点**　列表中找不到隧道时，核对隧道关联的工作区和账户的 Tunnels Read + Use 权限。插件能列出工具但提示 `index_not_found` 时，打开同一系统用户的 MEFinder，检查当前资料位置并先导入一篇文献。
