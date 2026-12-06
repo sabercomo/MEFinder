@@ -74,7 +74,7 @@
   MEFinderActions.registerInline('templateClick072', function(event, target) { showSettingsCategory('text-alignment-settings'); });
   MEFinderActions.registerInline('templateClick073', function(event, target) { showSettingsCategory('zotero-settings');MEFinder.zotero.open(); });
   MEFinderActions.registerInline('templateClick074', function(event, target) { showSettingsCategory('mineru-api-settings'); });
-  MEFinderActions.registerInline('templateClick075', function(event, target) { showSettingsCategory('vision-api-settings');loadParserStatistics(); });
+  MEFinderActions.registerInline('templateClick075', function(event, target) { showSettingsCategory('vision-api-settings'); MEFinder.visionProviders.load(); MEFinder.textTranslation.load(); });
   MEFinderActions.registerInline('templateClick076', function(event, target) { showSettingsCategory('local-ocr-settings');loadLocalOCRConfig(); });
   MEFinderActions.registerInline('templateClick077', function(event, target) { showSettingsCategory('statistics-settings'); });
   MEFinderActions.registerInline('templateClick078', function(event, target) { showSettingsCategory('citation-format-settings'); });
@@ -124,7 +124,6 @@
   MEFinderActions.registerInline('templateClick143', function(event, target) { startAddVisionProvider(); });
   MEFinderActions.registerInline('templateClick144', function(event, target) { toggleVisionBaseList(event); });
   MEFinderActions.registerInline('templateClick145', function(event, target) { toggleMineruSecret('vision-api-key','vision-key-toggle'); });
-  MEFinderActions.registerInline('templateClick146', function(event, target) { fetchVisionModels(); });
   MEFinderActions.registerInline('templateClick147', function(event, target) { saveVisionProvider(); });
   MEFinderActions.registerInline('templateChange148', function(event, target) { setVisionAutoFallback(this.checked); });
   MEFinderActions.registerInline('templateChange149', function(event, target) { setCitationStyleEnabled(this.value,this.checked); });

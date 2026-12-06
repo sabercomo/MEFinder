@@ -395,7 +395,7 @@ class ImportJobLifecycle:
         if phase == "mineru_processing":
             message = mineru_progress_message(update)
         elif phase == "vision_processing":
-            provider_name = str(update.get("provider_name") or "其他视觉 API")
+            provider_name = str(update.get("provider_name") or "自定义 API")
             message = (
                 f"{provider_name} 解析中："
                 f"{update.get('completed', 0)}/{update.get('total', 0)} 页"

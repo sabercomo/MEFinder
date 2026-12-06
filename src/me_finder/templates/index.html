@@ -451,7 +451,7 @@
             <label class="pdf-parse-option pdf-parse-option-vision" id="vision-parse-option">
               <input type="radio" name="pdf-parse-mode" value="vision" data-action-change="templateChange056">
               <span class="pdf-parse-card">
-                <span class="pdf-parse-card-head"><strong>其他视觉 API</strong></span>
+                <span class="pdf-parse-card-head"><strong>自定义 API</strong></span>
                 <small>用已配置的视觉模型逐页强制解析</small>
                 <span class="pdf-parse-provider" data-action="templateClick057">
                   <div class="app-select import-vision-select" id="import-vision-provider" data-value="">
@@ -547,8 +547,8 @@
         <nav class="settings-nav" role="tablist" aria-label="设置分类">
           <div class="settings-nav-group" role="presentation">阅读</div>
           <button class="settings-nav-item plat-desktop active" type="button" role="tab" aria-selected="true" data-target="pdf-reader-settings" data-action="templateClick071"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg><span>阅读与检索</span></button>
-          <button class="settings-nav-item" id="translation-settings-tab" type="button" role="tab" aria-selected="false" aria-controls="text-translation-settings" data-target="text-translation-settings"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M10 10H7v4h3m7-4h-3v4h3"/></svg><span>文本翻译</span></button>
-          <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="text-alignment-settings" data-action="templateClick072"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6" /><path d="m4 14 6-6 2-3" /><path d="M2 5h12" /><path d="M7 2h1" /><path d="m22 22-5-10-5 10" /><path d="M14 18h6" /></svg><span>译本对齐</span></button>
+          <button class="settings-nav-item" id="translation-settings-tab" type="button" role="tab" aria-selected="false" aria-controls="text-translation-settings" data-target="text-translation-settings"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6" /><path d="m4 14 6-6 2-3" /><path d="M2 5h12" /><path d="M7 2h1" /><path d="m22 22-5-10-5 10" /><path d="M14 18h6" /></svg><span>文本翻译</span></button>
+          <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="text-alignment-settings" data-action="templateClick072"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M12 3v18" /></svg><span>译本对齐</span></button>
           <div class="settings-nav-group" role="presentation">来源</div>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="zotero-settings" data-action="templateClick073"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5h12L6 19h12"/></svg><span>Zotero</span></button>
           <div class="settings-nav-group" role="presentation">解析</div>
@@ -899,10 +899,14 @@
                     <div class="settings-field"><label for="general-source-trigger">解析接口</label>
                       <div class="translation-form-row">
                         <div class="app-select translation-select" id="general-source-picker">
-                          <button id="general-source-trigger" class="app-select-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="general-source-options" type="button"><span class="app-select-value">选择解析接口</span>⌄</button>
+                          <button id="general-source-trigger" class="app-select-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="general-source-options" type="button"><span class="app-select-value">选择解析接口</span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
                           <div id="general-source-options" role="listbox" aria-label="解析接口" class="app-select-menu"></div>
                         </div>
                         <button type="button" id="general-manage" class="action-btn">管理自定义 API</button>
+                      </div>
+                      <div class="settings-field-aside" id="general-source-empty" hidden>
+                        <small>暂无可用的视觉解析接口</small>
+                        <button class="action-btn" type="button" id="general-add-source">前往添加接口</button>
                       </div>
                     </div>
                     <div class="settings-field">
@@ -950,7 +954,7 @@
             <div id="vision-provider-list" class="vision-provider-list"></div>
             <div class="settings-editor vision-editor-card" id="vision-editor-card" hidden aria-labelledby="vision-editor-title">
               <div class="settings-editor-head">
-                <strong id="vision-editor-title">添加解析接口</strong>
+                <strong id="vision-editor-title">添加接口</strong>
               </div>
               <div class="settings-form settings-editor-form vision-editor-form">
                 <input id="vision-provider-id" type="hidden">
@@ -978,29 +982,35 @@
                 <div class="a2-role-group"><strong>绑定用途与模型</strong>
                 <div class="settings-field">
                   <label class="a2-role"><input type="checkbox" id="use-vision" checked>用于 PDF 视觉解析</label>
-                  <div class="settings-model-row" id="vision-role-fields">
-                    <div class="vision-model-combo">
-                      <input aria-label="视觉解析模型" id="vision-model" class="settings-input" type="text" maxlength="160" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="vision-model-pop" placeholder="例如 qwen-vl-plus">
-                      <div role="listbox" aria-label="视觉解析模型" id="vision-model-pop" class="vision-model-pop" hidden></div>
+                  <div class="role-model-fields" id="vision-role-fields" data-model-role="vision">
+                    <div class="settings-model-row">
+                      <div class="vision-model-combo">
+                        <input aria-label="视觉解析模型" id="vision-model" class="settings-input" type="text" maxlength="160" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="vision-model-pop" aria-describedby="vision-model-hint" placeholder="选择或输入视觉解析模型">
+                        <button type="button" class="combo-toggle" aria-label="选择视觉解析模型" aria-controls="vision-model-pop" aria-haspopup="listbox" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+                        <div role="listbox" aria-label="视觉解析模型" id="vision-model-pop" class="vision-model-pop" hidden></div>
+                      </div>
+                      <button id="vision-model-refresh" class="action-btn settings-model-fetch" type="button"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h9M8 10h9M8 14h9M3.5 6h.01M3.5 10h.01M3.5 14h.01"/></svg><span class="settings-model-fetch-label">获取模型</span></button>
                     </div>
-                    <button id="vision-model-refresh" class="action-btn settings-model-fetch" type="button" data-action="templateClick146"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 6.5A7 7 0 1 0 17 10M16 3.5v3h-3"/></svg>获取模型</button>
+                    <small id="vision-model-hint" class="vision-model-hint" role="status">也可手动填写模型名</small>
                   </div>
-                  <small id="vision-model-hint" class="vision-model-hint" role="status">也可手动填写模型名</small>
                 </div>
                 <div class="settings-field">
                   <label class="a2-role"><input type="checkbox" id="use-translation">用于文本翻译</label>
-                  <div id="text-role-fields" class="settings-model-row" hidden>
-                    <div class="app-select translation-select a2-text-picker" id="vision-text-picker">
-                      <input id="vision-text-model" class="settings-input" aria-label="文本翻译模型" placeholder="选择或输入文本模型" autocomplete="off" maxlength="160">
-                      <button class="app-select-trigger combo-toggle" type="button" aria-label="选择文本翻译模型" aria-expanded="false" aria-haspopup="listbox" aria-controls="vision-text-options">⌄</button>
-                      <div id="vision-text-options" class="app-select-menu" role="listbox" aria-label="文本翻译模型"></div>
+                  <div class="role-model-fields" id="text-role-fields" data-model-role="translation" hidden>
+                    <div class="settings-model-row">
+                      <div class="vision-model-combo">
+                        <input aria-label="文本翻译模型" id="vision-text-model" class="settings-input" type="text" maxlength="160" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="vision-text-options" aria-describedby="vision-text-hint" placeholder="选择或输入文本翻译模型">
+                        <button type="button" class="combo-toggle" aria-label="选择文本翻译模型" aria-controls="vision-text-options" aria-haspopup="listbox" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+                        <div role="listbox" aria-label="文本翻译模型" id="vision-text-options" class="vision-model-pop" hidden></div>
+                      </div>
+                      <button id="vision-fetch-text" class="action-btn settings-model-fetch" type="button"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h9M8 10h9M8 14h9M3.5 6h.01M3.5 10h.01M3.5 14h.01"/></svg><span class="settings-model-fetch-label">获取模型</span></button>
                     </div>
-                    <button class="action-btn" type="button" id="vision-fetch-text">获取模型</button>
+                    <small id="vision-text-hint" class="vision-model-hint" role="status">也可手动填写模型名</small>
                   </div>
                 </div></div>
                 </div>
                 <div class="settings-editor-actions">
-                  <label class="ui-switch" title="启用后可在导入页选择这个接口">
+                  <label id="vision-provider-enabled-wrap" class="ui-switch" title="启用后才可用于已勾选的视觉解析或文本翻译">
                     <input id="vision-provider-enabled" type="checkbox" checked>
                     <span class="ui-switch-track" aria-hidden="true"></span>
                     <span class="ui-switch-text">启用</span>

@@ -678,7 +678,7 @@ def mineru_profile(path: Path, segments: Sequence[Dict[str, object]]) -> Dict[st
     first = segments[0] if segments else {}
     parser = str(first.get("parser") or "mineru")
     is_mineru = parser in {"mineru", "precision"}
-    provider_name = str(first.get("provider_name") or ("MinerU" if is_mineru else "其他视觉 API"))
+    provider_name = str(first.get("provider_name") or ("MinerU" if is_mineru else "自定义 API"))
     model = str(first.get("model") or "")
     return {
         "detected_pdf_type": "mineru_structured" if is_mineru else "api_structured",
@@ -745,7 +745,7 @@ def load_mineru_pdf_pages(
         parser_name = "mineru" if is_mineru else segment_parser
         provider_name = str(
             segment.get("provider_name")
-            or ("MinerU" if is_mineru else "其他视觉 API")
+            or ("MinerU" if is_mineru else "自定义 API")
         )
         content_path = find_mineru_content_list(result_dir)
         layout_path = result_dir / "layout.json"

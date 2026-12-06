@@ -145,7 +145,7 @@ def save_vision_provider(
         if provider_id == MAGPIE_ID:
             raise VisionAPIError("Magpie 接入已断开，请重新接入。")
         if len(providers) >= MAX_PROVIDER_COUNT:
-            raise VisionAPIError(f"最多只能保存 {MAX_PROVIDER_COUNT} 个解析接口。")
+            raise VisionAPIError(f"最多只能保存 {MAX_PROVIDER_COUNT} 个自定义接口。")
         existing = {"id": provider_id}
         providers.append(existing)
 
@@ -159,10 +159,23 @@ def save_vision_provider(
     text_model = str(updates.get("text_model", existing.get("text_model", "")) or "").strip()
     if len(text_model) > 160 or (text_model and not text_model.isprintable()):
         raise VisionAPIError("翻译模型名称无效。")
-    if (not managed and not model and not text_model) or len(model) > 160:
-        raise VisionAPIError("请填写有效的视觉模型名称。")
+    if len(model) > 160 or (model and not model.isprintable()):
+        raise VisionAPIError("视觉模型名称无效。")
+    if not managed and not model and not text_model:
+        raise VisionAPIError("请至少填写视觉解析模型或文本翻译模型。")
     if managed:
-        # Saving a local name, switch or role never owns or requires the bridge credentials.
+        # Existing bindings may have been revoked. Keep them during rename/toggle,
+        # but a newly selected model must have a current grant for its role.
+        catalog = existing.get("available_models", {})
+        for field, choice in (("model", model), ("text_model", text_model)):
+            if not choice or choice == existing.get(field):
+                continue
+            if not existing.get("api_base"):
+                raise VisionAPIError("Magpie 已断开，请重新接入后更换模型。")
+            if choice not in catalog:
+                raise VisionAPIError(f"Magpie 未向 MEFinder 开放模型 {choice}。")
+            if field == "model" and not catalog[choice]:
+                raise VisionAPIError(f"{choice} 不支持图像输入，不能用于 PDF 视觉解析。")
         existing.pop("_discovered", None)
         data.pop("magpie_hidden", None)
     else:
@@ -256,7 +269,7 @@ def load_vision_provider(
         None,
     )
     if raw is None:
-        raise VisionAPIError("没有找到可用的其他解析 API。")
+        raise VisionAPIError("没有找到可用的自定义 API。")
     if not raw.get("enabled", True):
         raise VisionAPIError("所选解析 API 已停用。")
     api_key = str(raw.get("api_key") or "").strip()
@@ -351,23 +364,35 @@ def test_vision_provider(
     provider_id: str,
     config_path: Path = DEFAULT_VISION_CONFIG_PATH,
 ) -> Dict[str, object]:
-    row = next((p for p in vision_config_summary(config_path)["providers"] if p["id"] == provider_id), {})
+    """Probe each bound role without redirects; retain successes even if its sibling fails."""
+    row = next((p for p in vision_config_summary(config_path)["providers"] if p["id"] == provider_id), None)
+    if not row or not row["enabled"] or not (row["model"] or row["text_model"]):
+        raise VisionAPIError("请先启用接口并绑定要检测的模型。")
     started = time.monotonic()
-    response = ""
-    if row.get("model") or not row.get("text_model"):
-        config = load_vision_provider(provider_id, config_path)
-        response = OpenAICompatibleVisionClient(config).test_connection()
-    if row.get("text_model"):
-        config = bound_provider(config_path, provider_id, translation=True)
-        response = OpenAICompatibleVisionClient(config, allow_redirects=False).complete_text("Reply OK.", "Connection test.")
+    checks = {}
+    failures = []
+    for role, model, label in (("vision", row["model"], "视觉解析"), ("translation", row["text_model"], "文本翻译")):
+        if not model:
+            continue
+        result = {"model": model}
+        try:
+            config = bound_provider(config_path, provider_id, translation=role == "translation")
+            result["model"] = config.model
+            client = OpenAICompatibleVisionClient(config, allow_redirects=False)
+            reply = client.test_connection() if role == "vision" else client.complete_text("Reply OK.", "Connection test.")
+            result.update(ok=True, response_preview=reply[:80])
+        except VisionAPIError as exc:
+            result.update(ok=False, error=str(exc))
+            failures.append(f"{label}：{exc}")
+        checks[role] = result
 
+    # Legacy single-model callers keep their model/preview; A2 consumes checks.
+    primary = next(iter(checks.values()))
     return {
-        "ok": True,
-        "provider_id": config.provider_id,
-        "provider_name": config.name,
-        "model": config.model,
-        "latency_ms": round((time.monotonic() - started) * 1000),
-        "response_preview": response[:80],
+        "ok": not failures, "provider_id": row["id"], "provider_name": row["name"],
+        "model": primary["model"], "response_preview": primary.get("response_preview", ""),
+        "checks": checks, "latency_ms": round((time.monotonic() - started) * 1000),
+        **({"error": "；".join(failures)} if failures else {}),
     }
 
 
@@ -579,7 +604,7 @@ def parse_pdf_with_vision_provider(
         raise VisionAPIError("待解析 PDF 不存在。")
     fitz = load_pymupdf()
     if fitz is None:
-        raise VisionAPIError("其他视觉 API 解析需要 PyMuPDF 才能逐页渲染 PDF。")
+        raise VisionAPIError("自定义 API 解析需要 PyMuPDF 才能逐页渲染 PDF。")
     config_path = Path(config_path or resolve_vision_config_path(root))
     provider = load_vision_provider(provider_id, config_path)
     client = OpenAICompatibleVisionClient(provider)

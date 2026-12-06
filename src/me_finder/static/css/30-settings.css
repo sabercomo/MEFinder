@@ -864,7 +864,7 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
   user-select: none;
 }
 .vision-avatar svg { width: 16px; height: 16px; }
-.vision-avatar.has-icon { background: #FFFFFF; border: 1px solid var(--border-default); }
+.vision-avatar.has-icon { background: var(--surface-elevated); border: 1px solid var(--border-default); }
 .vision-avatar.has-icon img { width: 21px; height: 21px; display: block; }
 .vision-avatar-lg { width: 38px; height: 38px; border-radius: var(--radius-lg); font-size: 16px; }
 .vision-avatar-lg.has-icon img { width: 24px; height: 24px; }
@@ -1145,7 +1145,7 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
 }
 .mineru-local-notice svg { flex: 0 0 auto; width: 17px; height: 17px; margin-top: 1px; color: var(--accent); }
 .mineru-local-notice code { color: var(--text-primary); font-size: 10px; }
-/* 通用本地模型整体复用「其他解析 API」的 .settings-editor 卡片 + .settings-editor-form
+/* 通用本地模型整体复用「自定义 API」的 .settings-editor 卡片 + .settings-editor-form
    字段范式：浅色背景、标签左列、输入右列、底部带分隔线的操作条。 */
 .mineru-local-card { margin-top: 16px; }
 .mineru-local-card .action-btn:disabled { cursor: wait; opacity: .58; }
@@ -2423,10 +2423,10 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
 .vision-editor-form .settings-hint { min-width: 0; }
 #vision-api-settings .vision-editor-fields .settings-field > label { font-size: 13px; font-weight: 600; }
 #vision-api-settings .vision-editor-form .settings-input,
-#vision-api-settings .vision-editor-form #vision-model-refresh { height: 36px; }
+#vision-api-settings .vision-editor-form .settings-model-fetch { height: 36px; }
 #vision-api-settings .vision-editor-form .settings-model-row { align-items: center; flex-wrap: nowrap; }
 #vision-api-settings .vision-editor-form .settings-model-row .vision-model-combo { flex: 1 1 0; min-width: 0; }
-#vision-api-settings #vision-model-refresh { white-space: nowrap; flex: 0 0 auto; font-size: 12px; padding-inline: 10px; }
+#vision-api-settings .settings-model-fetch { white-space: nowrap; flex: 0 0 auto; font-size: 12px; padding-inline: 10px; }
 #vision-api-settings .vision-model-hint { margin: 0; font-size: 12px; color: var(--text-secondary); }
 #vision-api-settings .vision-model-hint:empty { display: none; }
 #vision-api-settings .vision-model-hint.is-error { color: var(--danger); }
@@ -2455,7 +2455,7 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
   #vision-api-settings .vision-ledger-toggle,
   #vision-api-settings .vision-ledger-actions button,
   #vision-api-settings .settings-editor-actions button,
-  #vision-api-settings #vision-model-refresh,
+  #vision-api-settings .settings-model-fetch,
   #vision-api-settings .vision-add-btn { min-height: 44px; }
 }
 

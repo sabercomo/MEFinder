@@ -1531,7 +1531,7 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.assertTrue(status["mineru_failed"])
         self.assertFalse(status["can_retry_with_provider"])
         self.assertTrue(status["needs_provider_config"])
-        self.assertIn("可在设置中配置其他解析 API", status["message"])
+        self.assertIn("可在设置中配置自定义 API", status["message"])
 
 
 if __name__ == "__main__":

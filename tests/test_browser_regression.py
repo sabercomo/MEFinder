@@ -412,6 +412,7 @@ class BrowserRegressionTests(unittest.TestCase):
         delete = panel.get_by_role("button", name="删除备用接口")
         delete.click()
         dialog = self.page.locator("#app-dialog")
+        dialog.wait_for()
         self.assertEqual(dialog.locator("#app-dialog-title").inner_text(), "删除「备用接口」？")
         cancel = dialog.get_by_role("button", name="取消")
         self.wait_until(lambda: cancel.evaluate("node => node === document.activeElement"),
@@ -1105,6 +1106,195 @@ class BrowserRegressionTests(unittest.TestCase):
         fetch()
         self.assertEqual(options.count(), 0)
         self.assertIn("图像", page.locator("#vision-model-hint").inner_text())
+
+    def test_role_pickers_share_keyboard_pointer_and_scoped_feedback(self) -> None:
+        p = self.page
+        catalog = [{"id": "img/alpha", "supports_images": True}, {"id": "txt/beta", "supports_images": False}]
+        p.route("**/api/vision-providers/models", lambda r: r.fulfill(json={"models": catalog}))
+        self.navigate("设置")
+        p.get_by_role("tab", name="自定义 API", exact=True).click()
+        p.locator("#vision-add-provider").click()
+        p.locator("#vision-api-base").fill("http://localhost/v1")
+        p.locator("#use-translation").check()
+        buttons = p.locator("#vision-model-refresh,#vision-fetch-text")
+        self.assertEqual(*buttons.evaluate_all("bs=>bs.map(b=>[b.offsetWidth,b.offsetHeight])"))
+        for field_id, menu_id, btn_id, query in (
+            ("vision-model", "vision-model-pop", "vision-model-refresh", "alpha"),
+            ("vision-text-model", "vision-text-options", "vision-fetch-text", "beta"),
+        ):
+            field = p.locator("#" + field_id)
+            self.assertEqual(field.get_attribute("role"), "combobox")
+            self.assertEqual(field.locator("..").locator("button svg").count(), 1)
+            p.locator("#" + btn_id).click()
+            options = p.locator("#" + menu_id).get_by_role("option")
+            options.first.wait_for()
+            field.fill(query)
+            self.assertEqual(options.count(), 1)
+            field.press("ArrowDown")
+            field.press("Enter")
+            self.assertIn(query, field.input_value())
+            self.assertTrue(p.locator("#vision-editor-card").is_visible())
+            field.locator("..").get_by_role("button").click()
+            options.first.click()
+            self.assertTrue(field.evaluate("e=>e===document.activeElement"))
+        p.locator("#use-vision").uncheck()
+        self.assertTrue(p.locator("#vision-model-hint").is_hidden())
+        p.route("**/api/vision-providers/models", lambda r: r.fulfill(status=400,json={"error":"目录不可用"}))
+        p.locator("#vision-fetch-text").click()
+        p.locator("#text-role-fields").get_by_text("目录不可用", exact=False).wait_for()
+        self.assertTrue(p.locator("#vision-model-hint").is_hidden())
+
+    def test_translation_badge_follows_binding_and_deletion_warns_for_saved_consumers(self) -> None:
+        p = self.page
+        for uid in ("a", "b"):
+            r = p.request.post(self.base_url + "/api/vision-providers", data={"action":"save_provider","provider":{
+                "id":uid,"name":uid,"api_base":"http://localhost/v1","model":"vision","text_model":"text"}})
+            self.assertTrue(r.ok)
+        p.request.post(self.base_url + "/api/text-translation", data={"enabled":True,"provider_id":"a"})
+        p.request.post(self.base_url + "/api/general-model", data={"enabled":True,"selected_provider_id":"b"})
+        # Deliver the ledger before its independent translation settings request.
+        snapshot = p.request.get(self.base_url + "/api/text-translation").json()
+        pending = []
+        hold = True
+
+        def delay_translation(route: Route) -> None:
+            if hold and route.request.method == "GET":
+                pending.append(route)
+            else:
+                route.continue_()
+
+        p.route("**/api/text-translation", delay_translation)
+        p.reload(wait_until="domcontentloaded")
+        self.navigate("设置")
+        api = p.get_by_role("tab", name="自定义 API", exact=True)
+        tr = p.get_by_role("tab", name="文本翻译", exact=True)
+        api.click()
+        p.locator('.vision-ledger-row[data-provider-id=a]').wait_for()
+        self.assertEqual(p.locator(".a2-chip.is-current").count(), 0)
+        self.wait_until(lambda: bool(pending), "translation settings should be loading")
+        hold = False
+        for route in pending:
+            route.fulfill(json=snapshot)
+        p.locator('.vision-ledger-row[data-provider-id=a] .a2-chip.is-current').wait_for()
+        tr.click()
+        p.locator("#tr-provider-trigger").click()
+        with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
+            p.get_by_role("option", name="b · text").click()
+        api.click()
+        row = p.locator('.vision-ledger-row[data-provider-id=b]')
+        row.locator(".a2-chip.is-current").wait_for(timeout=3000)
+        self.assertEqual(p.locator(".a2-chip.is-current").count(), 1)
+        row.get_by_role("button", name="删除b").click()
+        body = p.locator("#app-dialog")
+        body.wait_for()
+        self.assertIn("文本翻译", body.inner_text())
+        self.assertIn("通用本地模型", body.inner_text())
+        body.get_by_role("button", name="取消").click()
+        tr.click()
+        with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
+            p.get_by_text("启用翻译", exact=True).click()
+        api.click()
+        p.locator(".a2-chip.is-current").wait_for(state="detached", timeout=3000)
+
+    def test_general_empty_action_and_text_probe_survives_toggle(self) -> None:
+        p=self.page
+        self.navigate("设置")
+        p.get_by_role("tab", name="本地 OCR", exact=True).click()
+        panel = p.locator("#general-model-settings")
+        panel.get_by_text("暂无可用的视觉解析接口").wait_for(timeout=3000)
+        panel.get_by_role("button", name="前往添加接口").click()
+        p.locator("#vision-editor-card").wait_for()
+        p.locator("#vision-api-base").fill("http://localhost/v1")
+        p.locator("#vision-provider-name").fill("纯文本")
+        p.locator("#use-vision").uncheck()
+        p.locator("#use-translation").check()
+        p.locator("#vision-text-model").fill("t")
+        p.locator("#vision-save-provider").click()
+        row=p.locator(".vision-ledger-row",has_text="纯文本")
+        p.route("**/api/vision-providers/test",lambda r:r.fulfill(json={
+            "ok":True,"latency_ms":10,"checks":{"translation":{"model":"t","ok":True}}}))
+        row.get_by_role("button", name="检测纯文本").click()
+        p.locator("#app-dialog").get_by_role("button",name="检测",exact=True).click()
+        p.get_by_text("纯文本 文本翻译连接成功 · 10 ms",exact=True).wait_for()
+        row.locator(".ui-switch-track").click()
+        row.get_by_text("已停用",exact=True).wait_for()
+        row.locator(".ui-switch-track").click()
+        row.get_by_text("已连通",exact=True).wait_for(timeout=3000)
+        row.get_by_role("button",name="编辑纯文本").click()
+        p.locator("#vision-text-model").fill("t2")
+        p.locator("#vision-save-provider").click()
+        row.get_by_text("待测试",exact=True).wait_for()
+        row.get_by_role("button",name="检测纯文本").click()
+        p.locator("#app-dialog").get_by_role("button",name="检测",exact=True).click()
+        row.get_by_text("已连通",exact=True).wait_for()
+        row.get_by_role("button",name="编辑纯文本").click()
+        p.locator("#vision-api-key").fill("fixture-new-key")
+        p.locator("#vision-save-provider").click()
+        row.get_by_text("待测试",exact=True).wait_for()
+
+
+    def test_managed_status_distinguishes_revoked_model_and_disconnect(self) -> None:
+        p = self.page
+        bridge = self.fixture.db.parent / "agent.json"
+        config = {"base_url": "http://localhost/v1", "api_key": "fixture",
+                  "models": [{"id": "v", "images": True}, {"id": "t", "images": False}]}
+        ledger = self.base_url + "/api/vision-providers"
+        with mock.patch.dict(os.environ, {"ME_FINDER_MAGPIE_CONNECTION": str(bridge)}):
+            bridge.write_text(json.dumps(config))
+            self.navigate("设置")
+            api = p.get_by_role("tab", name="自定义 API", exact=True)
+            api.click()
+            row = p.locator('.vision-ledger-row[data-provider-id="magpie-agent"]')
+            row.get_by_text("待配置",exact=True).wait_for()
+            for overrides in ({"model":"t"}, {"text_model":"missing"}):
+                payload = {"action":"save_provider", "provider":{"id":"magpie-agent","name":"Magpie",**overrides}}
+                self.assertEqual(p.request.post(ledger, data=payload).status, 400)
+            self.assertTrue(p.request.post(ledger, data={"action":"save_provider","provider":{
+                "id":"magpie-agent","name":"Magpie","text_model":"t"}}).ok)
+            bridge.write_text(json.dumps({**config, "models":[]}))
+            p.reload(wait_until="networkidle")
+            self.navigate("设置")
+            api.click()
+            row.get_by_text("模型不可用",exact=True).wait_for()
+            bridge.unlink()
+            p.reload(wait_until="networkidle")
+            self.navigate("设置")
+            api.click()
+            row.get_by_text("待接入",exact=True).wait_for()
+
+    def test_touch_model_fetch_buttons_have_the_same_hit_area(self) -> None:
+        p = self.browser.new_page(has_touch=True, viewport={"width": 1000, "height": 800})
+        self.addCleanup(p.close)
+        p.goto(self.base_url + "/", wait_until="networkidle")
+        p.locator('[data-page="settings"]').click()
+        p.get_by_role("tab", name="自定义 API", exact=True).click()
+        p.locator("#vision-add-provider").click()
+        p.locator("#use-translation").check()
+        sizes = p.locator("#vision-model-refresh,#vision-fetch-text").evaluate_all(
+            "buttons => buttons.map(b => [b.offsetWidth,b.offsetHeight])")
+        self.assertEqual(sizes[0], sizes[1])
+        self.assertGreaterEqual(sizes[0][1], 44)
+
+    def test_general_model_picker_marks_saved_and_draft_selection(self) -> None:
+        p = self.page
+        ledger = self.base_url + "/api/vision-providers"
+        for uid in ("one","two"):
+            self.assertTrue(p.request.post(ledger, data={"action":"save_provider","provider":{
+                "id":uid,"name":uid,"model":"vl","api_base":"http://localhost/v1"}}).ok)
+        self.assertTrue(p.request.post(self.base_url + "/api/general-model",data={
+            "selected_provider_id":"one","enabled":True}).ok)
+        p.reload(wait_until="networkidle")
+        self.navigate("设置")
+        p.get_by_role("tab",name="本地 OCR",exact=True).click()
+        trigger = p.locator("#general-source-trigger")
+        trigger.get_by_text("one · vl",exact=True).wait_for()
+        trigger.click()
+        selected = p.locator('#general-source-options .is-selected[aria-selected=true]')
+        self.assertEqual(selected.inner_text(), "one · vl")
+        p.get_by_role("option",name="two · vl").click()
+        trigger.click()
+        self.assertEqual(selected.inner_text(), "two · vl")
+        self.assertTrue(p.locator("#general-source-empty").is_hidden())
 
     def test_general_model_source_and_manage_are_separate_click_targets(self) -> None:
         page = self.page

@@ -953,17 +953,29 @@
       generalModelDraftRevision += 1;
     });
     var picker = document.getElementById('general-source-picker');
-    picker.querySelector('button').addEventListener('click', function(e){toggleAppSelect(e,picker.id);});
-    picker.querySelector('[role=listbox]').addEventListener('click', function(e){
-      var opt=e.target.closest('[role=option]');
+    var menu = picker.querySelector('[role=listbox]');
+    picker.querySelector('button').addEventListener('click', function(e) { toggleAppSelect(e, picker.id); });
+    menu.addEventListener('mousedown', function(e) {
+      if (e.target.closest('[role=option]')) e.preventDefault();
+    });
+    menu.addEventListener('click', function(e) {
+      var opt = e.target.closest('[role=option]');
       if (!opt) return;
-      picker.dataset.value=opt.dataset.value;
-      picker.querySelector('.app-select-value').textContent=opt.textContent;
-      generalModelDraftRevision++;
+      picker.dataset.value = opt.dataset.value;
+      picker.querySelectorAll('[role=option]').forEach(function(item) {
+        item.setAttribute('aria-selected', String(item === opt));
+        item.classList.toggle('is-selected', item === opt);
+      });
+      picker.querySelector('.app-select-value').textContent = opt.textContent;
+      generalModelDraftRevision += 1;
       closeAppSelects();
       picker.querySelector('button').focus();
     });
     document.getElementById('general-manage').addEventListener('click',openVisionSettings);
+    document.getElementById('general-add-source').addEventListener('click', () => {
+      openVisionSettings();
+      startAddVisionProvider();
+    });
   }
   function generalModelFieldValues() {
     return {selected_provider_id:document.getElementById('general-source-picker').dataset.value || '',
@@ -994,17 +1006,35 @@
 
   function renderGeneralModel(summary, keepDraft) {
     if (!summary) return;
-    var picker=document.getElementById('general-source-picker');
-    var selected=keepDraft ? picker.dataset.value : summary.selected_provider_id;
-    var providers=(parserStore.visionConfig.providers||[]).filter(function(p){return p.enabled&&p.configured;});
-    picker.dataset.value=selected || '';
-    var match=providers.find(function(p){return p.id===selected;});
-    picker.querySelector('.app-select-value').textContent=match ? match.name+' · '+match.model : selected ? '原接口不可用' : '选择解析接口';
-    picker.querySelector('[role=listbox]').replaceChildren(...[{id:'',name:'不选择接口'}, ...providers].map(function(p){
-      var b=document.createElement('button');b.type='button';b.className='app-select-option';b.setAttribute('role','option');
-      b.setAttribute('aria-selected',String(p.id===selected));b.dataset.value=p.id;b.textContent=p.id ? p.name+' · '+p.model : p.name;return b;
-    }));
-    if(!keepDraft)document.getElementById('general-model-enabled').checked=!!summary.requested_enabled;
+    var picker = document.getElementById('general-source-picker');
+    var selected = keepDraft ? picker.dataset.value : summary.selected_provider_id;
+    var providers = (parserStore.visionConfig.providers || []).filter(function(p) {
+      return p.enabled && p.configured;
+    });
+    document.getElementById('general-source-empty').hidden = !parserStore.visionConfigLoaded || providers.length > 0;
+    picker.dataset.value = selected || '';
+    var match = providers.find(function(p) {
+      return p.id === selected;
+    });
+    picker.querySelector('.app-select-value').textContent = match
+      ? match.name + ' · ' + match.model
+      : selected ? '原接口不可用' : '选择解析接口';
+    var options = [{id: '', name: '不选择接口'}].concat(providers).map(function(p) {
+      var button = document.createElement('button');
+      var isSelected = p.id === picker.dataset.value;
+      button.type = 'button';
+      button.className = 'app-select-option';
+      button.setAttribute('role', 'option');
+      button.classList.toggle('is-selected', isSelected);
+      button.setAttribute('aria-selected', String(isSelected));
+      button.dataset.value = p.id;
+      button.textContent = p.id ? p.name + ' · ' + p.model : p.name;
+      return button;
+    });
+    picker.querySelector('[role=listbox]').replaceChildren(...options);
+    if (!keepDraft) {
+      document.getElementById('general-model-enabled').checked = !!summary.requested_enabled;
+    }
     updateGeneralModelStatus(summary);
     syncGeneralModelImportOption(!!summary.enabled);
   }

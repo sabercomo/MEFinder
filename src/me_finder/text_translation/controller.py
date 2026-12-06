@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
 import time
 from collections import OrderedDict
 from dataclasses import replace
@@ -14,7 +12,7 @@ from threading import Lock
 from urllib.error import HTTPError
 from urllib.parse import urlparse
 
-from ..parsers.api_registry import bound_provider
+from ..parsers.api_registry import bound_provider, private_json
 from ..errors import UserFacingError
 from ..http_route_table import RoutePair, route
 from ..parsers.general_model import (
@@ -134,17 +132,7 @@ class TextTranslationController:
             raise UserFacingError("本机翻译配置无法读取。") from exc
 
     def _write(self, config: dict) -> None:
-        self._settings_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", dir=self._settings_path.parent, delete=False,
-        ) as handle:
-            temporary = Path(handle.name)
-            try:
-                with handle:
-                    json.dump(config, handle, ensure_ascii=False, indent=2)
-                os.replace(temporary, self._settings_path)
-            finally:
-                temporary.unlink(missing_ok=True)
+        private_json(self._settings_path, config)
 
     def _reuse(self, provider_id: str) -> VisionProviderConfig:
         if provider_id == GENERAL_MODEL_PROVIDER_ID:
@@ -291,7 +279,7 @@ class TextTranslationController:
             with self._lock:
                 config = self._read()
                 if not config["enabled"]:
-                    return 409, {"code": "disabled", "error": "文本翻译插件尚未启用。"}
+                    return 409, {"code": "disabled", "error": "文本翻译尚未启用。"}
                 provider = self._connection(config)
                 metadata = {"provider_name": provider.name, "model": provider.model, "target_lang": config["target_lang"]}
                 key = hashlib.sha256(json.dumps([

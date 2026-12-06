@@ -34,7 +34,7 @@ PARSE_MODE_LABELS = {
     "mineru-local": "本地 MinerU",
     "general-local-model": "通用本地模型",
     "paddleocr-local": "本地 PaddleOCR",
-    "vision": "其他视觉 API",
+    "vision": "自定义 API",
 }
 
 Response = Tuple[int, object]
@@ -95,7 +95,7 @@ def assemble_zotero_sync(
         if mode == "vision":
             provider = vision_config_summary(resolve_vision_config_path(root)).get("default_provider_id")
             if not provider:
-                raise ValueError("PDF 解析方式是其他视觉 API，但还没有可用的接口")
+                raise ValueError("PDF 解析方式是自定义 API，但还没有可用的接口")
         return document_imports.import_local(
             [str(path) for path in files],
             [Path(path).parent for path in files],

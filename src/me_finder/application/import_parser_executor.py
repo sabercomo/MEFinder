@@ -120,7 +120,7 @@ class ImportParserExecutor:
             if use_vision:
                 job = jobs.job_status(job_id)
                 provider_name = str(
-                    (job or {}).get("provider_name") or "其他视觉 API"
+                    (job or {}).get("provider_name") or "自定义 API"
                 )
                 jobs.update_import_job(
                     job_id,
@@ -396,13 +396,13 @@ class ImportParserExecutor:
                 return False
             message = f"MinerU 解析失败：{exc}"
             if fallback:
-                fallback_display_name = fallback.get("name") or "其他解析 API"
+                fallback_display_name = fallback.get("name") or "自定义 API"
                 message += (
                     f"。可手动改用 {fallback_display_name}；"
                     "也可在设置中开启失败后自动切换。"
                 )
             else:
-                message += "。可在设置中配置其他解析 API 后自行切换。"
+                message += "。可在设置中配置自定义 API 后自行切换。"
             jobs.update_import_job(
                 job_id,
                 status="failed",
@@ -421,7 +421,7 @@ class ImportParserExecutor:
 
         for position, fallback in enumerate(providers):
             fallback_id = str(fallback.get("id"))
-            fallback_name = str(fallback.get("name") or "其他视觉 API")
+            fallback_name = str(fallback.get("name") or "自定义 API")
             switch_reason = "任务暂时中断" if transient else "解析失败"
             jobs.switch_import_job_route(
                 job_id,

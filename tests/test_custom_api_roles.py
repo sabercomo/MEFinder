@@ -10,7 +10,7 @@ from src.me_finder.parsers.api_upgrade import migrate_api_bindings
 from src.me_finder.parsers.general_model import resolve_general_model_config_path, save_general_model_config
 from src.me_finder.parsers.openai_compatible import VisionAPIError
 from src.me_finder.parsers.vision_api import (
-    delete_vision_provider, discover_vision_models, save_vision_provider, save_vision_policy, vision_config_summary,
+    delete_vision_provider, discover_vision_models, save_vision_provider, save_vision_policy, test_vision_provider, vision_config_summary,
 )
 
 
@@ -186,3 +186,39 @@ class RegistryLifecycleTests(unittest.TestCase):
         self.bridge.unlink()
         migrate_api_bindings(self.root)
         self.assertEqual([p["id"] for p in vision_config_summary(self.ledger)["providers"]], ["other", MAGPIE_ID])
+
+    def test_managed_changed_bindings_must_be_in_catalog_with_role_capability(self):
+        save_vision_provider(self.managed, self.ledger)
+        for wrong in ({"model": "t"}, {"model": "missing"}, {"text_model": "missing"}):
+            before = self.ledger.read_bytes()
+            with self.subTest(wrong=wrong), self.assertRaises(VisionAPIError):
+                save_vision_provider({**self.managed, **wrong}, self.ledger)
+            self.assertEqual(self.ledger.read_bytes(), before)
+        self.bridge.unlink()
+        with self.assertRaises(VisionAPIError):
+            save_vision_provider({**self.managed, "text_model": "new"}, self.ledger)
+        # Offline edits to local metadata are still valid.
+        save_vision_provider({**self.managed, "name": "离线改名"}, self.ledger)
+
+    def test_probe_reports_each_role_and_disallows_redirects_for_both(self):
+        save_vision_provider({**self.manual, "text_model": "translate"}, self.ledger)
+        with patch("src.me_finder.parsers.vision_api.OpenAICompatibleVisionClient") as client:
+            client.return_value.test_connection.return_value = "vision-ok"
+            client.return_value.complete_text.return_value = "text-ok"
+            result = test_vision_provider("other", self.ledger)
+            self.assertEqual([c.kwargs.get("allow_redirects") for c in client.call_args_list], [False, False])
+            self.assertEqual({k: (v["model"], v["response_preview"]) for k, v in result["checks"].items()},
+                             {"vision": ("m", "vision-ok"), "translation": ("translate", "text-ok")})
+            client.return_value.test_connection.side_effect = VisionAPIError("视觉模型失败")
+            result = test_vision_provider("other", self.ledger)
+            self.assertFalse(result["ok"])
+            self.assertFalse(result["checks"]["vision"]["ok"])
+            self.assertTrue(result["checks"]["translation"]["ok"])
+
+    def test_manual_provider_validates_control_chars_and_requires_any_role(self):
+        with self.assertRaisesRegex(VisionAPIError, "视觉模型名称无效"):
+            save_vision_provider({**self.manual, "model": "vl\x00bad"}, self.ledger)
+        with self.assertRaisesRegex(VisionAPIError, "翻译模型名称无效"):
+            save_vision_provider({**self.manual, "model": "", "text_model": "txt\x07bad"}, self.ledger)
+        with self.assertRaisesRegex(VisionAPIError, "视觉解析模型或文本翻译模型"):
+            save_vision_provider({**self.manual, "model": "", "text_model": ""}, self.ledger)

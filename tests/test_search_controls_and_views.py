@@ -621,8 +621,8 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn('id="vision-model"', HTML)
         self.assertIn('id="vision-model-pop"', HTML)
         self.assertIn('id="vision-model-refresh"', HTML)
-        self.assertIn("function renderVisionModelPop()", HTML)
-        self.assertIn("function fetchVisionModels(options)", HTML)
+        self.assertIn('data-model-role="vision"', HTML)
+        self.assertIn('data-model-role="translation"', HTML)
         self.assertIn("fetch('/api/vision-providers/models'", HTML)
         self.assertIn('"/api/vision-providers/models"', WEB_SOURCE)
         self.assertIn(

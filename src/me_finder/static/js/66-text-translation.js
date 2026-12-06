@@ -12,9 +12,27 @@
   let saved, revision = 0, busy = false;
   let dirty = false;
 
-  function pickerOption(value, label) {
-    const option = button(label, 'app-select-option');
+  const LANG_LABELS = {'zh-CN': '中文译文', 'zh-TW': '繁體譯文', en: 'English', ja: '日本語訳', de: 'Deutsch'};
+
+  function makeBrandIcon(providerId) {
+    const info = global.MEFinder.visionProviders?.brandIconForId?.(providerId);
+    if (!info) return null;
+    const img = document.createElement('img');
+    img.className = 'tr-provider-trigger-icon' + (info.cls ? ' ' + info.cls : '');
+    img.alt = '';
+    img.src = info.src;
+    return img;
+  }
+
+  function pickerOption(value, label, withBrand = false) {
+    const option = button('', 'app-select-option');
     option.dataset.value = value;
+    option.setAttribute('role', 'option');
+    if (withBrand) {
+      const icon = makeBrandIcon(value);
+      if (icon) option.appendChild(icon);
+    }
+    option.appendChild(node('span', '', label));
     return option;
   }
 
@@ -28,8 +46,30 @@
       if (matches) selected = option;
     }
     picker.dataset.value = selected ? value : '';
+    const trigger = picker.querySelector('.app-select-trigger');
+    const oldIcon = trigger?.querySelector('.tr-provider-trigger-icon');
+    if (oldIcon) oldIcon.remove();
     const label = picker.querySelector('.app-select-value');
+    if (id === 'provider' && selected && label) {
+      const icon = makeBrandIcon(value);
+      if (icon) trigger.insertBefore(icon, label);
+    }
     if (label) label.textContent = selected?.textContent || '选择已保存接口';
+  }
+
+  function refreshIcons() {
+    if (!saved) return;
+    const current = byId('provider').dataset.value;
+    byId('provider-options').replaceChildren(...saved.providers.map(item =>
+      pickerOption(item.id, item.name + ' · ' + item.model, true)));
+    setPickerValue('provider', current);
+  }
+
+  function clearEntries() {
+    for (const entry of entries.values()) {
+      entry.controller?.abort();
+    }
+    entries.clear();
   }
 
   function bindPicker(id, pick, input) {
@@ -89,15 +129,16 @@
 
   function accept(config, populate) {
     if (saved && ['enabled', 'mode', 'provider_id', 'api_base', 'model', 'target_lang', 'prompt', 'configured']
-      .some(key => saved[key] !== config[key])) entries.clear();
+      .some(key => saved[key] !== config[key])) clearEntries();
     saved = config;
+    global.MEFinder.visionProviders?.syncTranslationBadge();
     byId('enabled').checked = config.enabled;
     byId('enabled-label').textContent = config.enabled ? '开启' : '关闭';
     form.hidden = !config.enabled;
     cacheCount(config.cache_count);
     const selectedProvider = populate ? config.provider_id : byId('provider').dataset.value;
     byId('provider-options').replaceChildren(...config.providers.map(item =>
-      pickerOption(item.id, item.name + ' · ' + item.model)));
+      pickerOption(item.id, item.name + ' · ' + item.model, true)));
     setPickerValue('provider', selectedProvider);
     if (populate) {
       setPickerValue('lang', config.target_lang);
@@ -152,19 +193,35 @@
 
   let saveChain = Promise.resolve();
   function saveDraft() {
-    const values=data(), token=++revision;
-    dirty=true;
-    saveChain=saveChain.then(async()=>{
-      const config=await postJSON(endpoint,values);
-      if(token!==revision)return;
-      dirty=false; accept(config,true); status('已保存');
-    }).catch(error=>status(error.message,true));
+    const values = data();
+    const token = ++revision;
+    dirty = true;
+    saveChain = saveChain.then(async () => {
+      const config = await postJSON(endpoint, values);
+      if (token !== revision) return;
+      dirty = false;
+      accept(config, true);
+      status('已保存');
+    }).catch(error => status(error.message, true));
   }
-  for (const id of ['provider','lang']) bindPicker(id,value=>{setPickerValue(id,value);saveDraft();});
-  for (const id of ['prompt','slot-materials','slot-search']) byId(id).addEventListener('change',saveDraft);
-  form.addEventListener('submit',event=>{event.preventDefault();saveDraft();});
+  for (const id of ['provider', 'lang']) {
+    bindPicker(id, value => {
+      setPickerValue(id, value);
+      saveDraft();
+    });
+  }
+  for (const id of ['prompt', 'slot-materials', 'slot-search']) {
+    byId(id).addEventListener('change', saveDraft);
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    saveDraft();
+  });
   byId('goto-parser').addEventListener('click', openVisionSettings);
-  byId('switch-custom').addEventListener('click',()=>{openVisionSettings();startAddVisionProvider();});
+  byId('switch-custom').addEventListener('click', () => {
+    openVisionSettings();
+    startAddVisionProvider();
+  });
   byId('enabled').addEventListener('change', () => {
     const checked = byId('enabled').checked;
     if (busy) {
@@ -185,10 +242,10 @@
   });
   byId('clear-cache').addEventListener('click', () => perform(byId('clear-cache'), '正在清空…', async () => {
     const result = await postJSON(endpoint + '/cache/clear');
-    entries.clear();
+    clearEntries();
     cacheCount(result.cache_count);
     for (const view of Object.values(views)) render(view);
-    status('已清空本次会话的本机译文缓存。');
+    status('已清空本次会话的本机译文缓存');
   }));
 
   function update(surface) {
@@ -197,26 +254,40 @@
     return view;
   }
 
+  function cancelTranslate(view) {
+    const existing = entries.get(view.key);
+    if (!existing || existing.state !== 'loading') return;
+    existing.controller?.abort();
+    entries.delete(view.key);
+    update(view.surface);
+  }
+
   async function translate(view, force = false) {
     const {key, surface, text} = view;
     const existing = entries.get(key);
-    if (existing?.state === 'loading') return;
+    if (existing?.state === 'loading') {
+      cancelTranslate(view);
+      return;
+    }
     if (!force && existing?.state === 'done') {
       existing.open = !existing.open;
       update(surface);
       return;
     }
-    const entry = {state: 'loading', open: true, model: saved.model};
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const entry = {state: 'loading', open: true, model: saved.model, controller};
     entries.set(key, entry);
     if (entries.size > 128) entries.delete(entries.keys().next().value);
     update(surface);
     try {
-      const result = await postJSON(endpoint + '/translate', {text, force});
+      const opts = controller ? {signal: controller.signal} : undefined;
+      const result = await postJSON(endpoint + '/translate', {text, force}, opts);
       if (entries.get(key) !== entry) return;
-      Object.assign(entry, result, {state: 'done'});
+      Object.assign(entry, result, {state: 'done', controller: null});
       cacheCount(result.cache_count);
     } catch (failure) {
-      Object.assign(entry, {state: 'failed', code: failure.code, error: failure.message});
+      if (failure?.name === 'AbortError' || entries.get(key) !== entry) return;
+      Object.assign(entry, {state: 'failed', code: failure.code, error: failure.message, controller: null});
     } finally {
       const current = update(surface);
       if (current?.key === key && current.section.offsetHeight && entries.get(key) === entry) {
@@ -234,7 +305,7 @@
     entryPoint.hidden = !enabled;
     const entry = enabled && entries.get(key);
     section.hidden = !entry?.open;
-    entryPoint.disabled = entry?.state === 'loading';
+    entryPoint.disabled = false;
     entryPoint.textContent = entry?.state === 'loading' ? '翻译中…' : entry?.state === 'done'
       ? (entry.open ? '隐藏译文' : '显示译文') : '翻译';
     entryPoint.setAttribute('aria-expanded', String(!section.hidden));
@@ -243,30 +314,61 @@
     section.dataset.state = entry.state;
     const failed = entry.state === 'failed';
     const head = node('div', 'translation-result-head');
-    head.append(node('strong', '', failed ? '翻译未完成' : entry.state === 'loading' ? '正在翻译' : '译文'));
-    if (!failed && entry.model) head.append(node('span', '', [entry.provider_name,entry.model].filter(Boolean).join(' · ')));
-    section.append(head);
-    if (entry.state === 'loading') return;
-    const actions = node('div', 'translation-form-row');
+    const heading = failed
+      ? '翻译未完成'
+      : entry.state === 'loading'
+        ? '正在翻译'
+        : (LANG_LABELS[entry.target_lang] || '译文');
+    head.append(node('strong', '', heading));
+    if (!failed && entry.model) {
+      head.append(node('span', '', [entry.provider_name, entry.model].filter(Boolean).join(' · ')));
+    }
+    if (entry.state === 'loading') {
+      const headActions = node('span', 'translation-result-actions');
+      const cancel = button('取消', 'translation-inline-btn');
+      cancel.addEventListener('click', () => cancelTranslate(view));
+      headActions.append(cancel);
+      head.append(headActions);
+      const skeleton = node('div', 'translation-skeleton');
+      skeleton.setAttribute('aria-hidden', 'true');
+      skeleton.append(
+        node('span', 'translation-skel-line'),
+        node('span', 'translation-skel-line is-mid'),
+        node('span', 'translation-skel-line is-short')
+      );
+      section.append(head, skeleton);
+      return;
+    }
     if (failed) {
-      section.append(node('p', 'translation-result-text', entry.error));
+      section.append(head, node('p', 'translation-result-text', entry.error));
+      const actions = node('div', 'translation-form-row');
       const configure = entry.code === 'unconfigured' || entry.code === 'disabled';
       const retry = button(configure ? '前往设置' : '重试');
       retry.addEventListener('click', configure ? openSettings : () => translate(view, true));
       actions.append(retry);
-    } else {
-      const output = node('p', 'translation-result-text');
-      output.lang = entry.target_lang;
-      global.MEFinder.appendPassage(output, entry.text);
-      section.append(output);
-      const copy = button('复制译文');
-      const retry = button('重新翻译');
-      copy.addEventListener('click', () => navigator.clipboard.writeText(entry.text)
-        .then(() => showToast('已复制译文', 'success'), failure => showToast(failure.message, 'danger')));
-      retry.addEventListener('click', () => translate(view, true));
-      actions.append(copy, retry);
+      section.append(actions);
+      return;
     }
-    section.append(actions);
+    const headActions = node('span', 'translation-result-actions');
+    const copy = button('复制译文', 'translation-inline-btn');
+    copy.setAttribute('aria-label', '复制译文');
+    const retry = button('重新翻译', 'translation-inline-btn');
+    copy.addEventListener('click', () => navigator.clipboard.writeText(entry.text).then(() => {
+      copy.textContent = '✓ 已复制';
+      copy.classList.add('is-copied');
+      clearTimeout(copy._copiedTimer);
+      copy._copiedTimer = setTimeout(() => {
+        copy.textContent = '复制译文';
+        copy.classList.remove('is-copied');
+      }, 1800);
+    }, failure => showToast(failure.message, 'danger')));
+    retry.addEventListener('click', () => translate(view, true));
+    headActions.append(copy, retry);
+    head.append(headActions);
+    const output = node('p', 'translation-result-text');
+    output.lang = entry.target_lang;
+    global.MEFinder.appendPassage(output, entry.text);
+    section.append(head, output);
   }
 
   function attach(surface, id, text, inline, actions) {
@@ -290,6 +392,11 @@
     showSettingsCategory('text-translation-settings');
     load();
   });
-  global.MEFinder.textTranslation = Object.freeze({attach,load,currentProvider:()=>saved?.enabled?saved.provider_id:''});
+  global.MEFinder.textTranslation = Object.freeze({
+    attach,
+    load,
+    refreshIcons,
+    currentProvider: () => saved?.enabled && saved.configured ? saved.provider_id : '',
+  });
   load();
 }(window));

@@ -180,7 +180,7 @@
         q.route = data.parse_route || (data.detected_pdf_type === 'native_text' ? 'native' : 'mineru');
         q.step = 2;
         q.message = '检测结果：' + pdfTypeLabel(data.detected_pdf_type)
-          + (q.route === 'vision' ? '，将使用其他视觉 API'
+          + (q.route === 'vision' ? '，将使用自定义 API'
             : q.route === 'local_ocr' ? '，将使用本地 OCR'
             : q.route === 'mineru' && q.providerId === 'mineru-local' ? '，将使用本地 MinerU'
             : q.route === 'mineru' ? '，将使用 MinerU 在线解析' : '，使用本地快速解析');
@@ -428,11 +428,11 @@
     var provider = host.retryProvider(Object.assign({}, q));
     if (!provider) {
       host.openSettings();
-      host.toast('请先配置一个其他解析 API');
+      host.toast('请先配置一个自定义 API');
       return;
     }
     var providerId = provider.id;
-    var providerName = provider.name || '其他解析 API';
+    var providerName = provider.name || '自定义 API';
     if (!await host.askConfirm(
       '将改用「' + providerName + '」重新解析这份 PDF，可能产生费用',
       {title:'切换解析接口？', confirmText:'切换并重试', tone:'warning'}

@@ -132,7 +132,7 @@
     const count = texts.size + images.size;
     const message = (children ? '同时删除下方 ' + children + ' 个子标签。' : '')
       + (count ? '将从 ' + count + ' 条素材移除此处的标签。' : '此标签下没有素材。')
-      + '不会删除任何素材，仍可在「全部语料」中找到。';
+      + '不会删除任何素材，仍可在「全部语料」中找到';
     const ok = await showAppConfirm(message, {
       title: '删除标签「' + displayPath(path) + '」', tone: 'danger', compact: true,
       confirmText: children ? '删除标签及子标签' : '删除标签', focusCancel: true,

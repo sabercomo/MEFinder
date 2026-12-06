@@ -467,7 +467,7 @@ class FrontendAssetAssemblyTests(unittest.TestCase):
             "static/js/70-managed-mineru-view.js": 1,
             # MinerU 删除改用行内委托，移除旧模板需要的全局命令。
             "static/js/70-vision.js": 21,
-            "static/js/71-vision-providers.js": 9,
+            "static/js/71-vision-providers.js": 8,
             "static/js/72-vision-stats.js": 4,
             "static/js/78-import-jobs.js": 1,
             "static/js/79-import-batch.js": 6,
@@ -732,9 +732,9 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 设置页增加 ChatGPT 接入教程链接。
     # 0.6.7：同步装配后的版本号。
     BASELINE_SHA256 = (
-        "af7f311fc6f9fda01025a3a2ea646d80bacd42a371374b78d4e618e0b89b6c45"
+        "327ed6cad5e2a26313c8862404f4089d33f01341a471c69425c443ac248e2bc5"
     )
-    BASELINE_BYTES = 2012244
+    BASELINE_BYTES = 2027491
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

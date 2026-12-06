@@ -194,7 +194,7 @@ def _provider_identity(
     if parser in {"mineru", "precision"}:
         return MINERU_PROVIDER_ID, explicit_name or "MinerU", "api"
     if parser == "openai_compatible":
-        return "openai-compatible", explicit_name or "其他解析 API", "api"
+        return "openai-compatible", explicit_name or "自定义 API", "api"
     if parser == "pymupdf":
         return "pymupdf", "本地 PDF 文本提取", "local"
     if parser == "simple_pdf_text":

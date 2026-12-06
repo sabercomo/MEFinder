@@ -686,7 +686,7 @@ class DocumentImportCoordinator:
             else ""
         )
         if mode == "vision" and not provider_id:
-            raise UserFacingError("请选择一个其他解析 API。")
+            raise UserFacingError("请选择一个自定义 API。")
         return mode, provider_id
 
     def _validated_parse_options(

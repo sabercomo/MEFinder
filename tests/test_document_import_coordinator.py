@@ -245,7 +245,7 @@ class DocumentImportCoordinatorTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(
             UserFacingError,
-            "请选择一个其他解析 API",
+            "请选择一个自定义 API",
         ):
             self.coordinator.import_stream(
                 "paper.pdf",

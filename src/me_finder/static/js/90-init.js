@@ -46,8 +46,6 @@ document.addEventListener('input', function(event) {
   var base = document.getElementById('vision-api-base');
   var key = document.getElementById('vision-api-key');
   var name = document.getElementById('vision-provider-name');
-  var model = document.getElementById('vision-model');
-  var pop = document.getElementById('vision-model-pop');
   var basePop = document.getElementById('vision-base-pop');
   if (base) {
     base.addEventListener('change', visionProviders.invalidateModels);
@@ -62,19 +60,8 @@ document.addEventListener('input', function(event) {
   });
   if (key) key.addEventListener('change', visionProviders.invalidateModels);
   if (name) name.addEventListener('input', visionProviders.updateEditorHead);
-  if (model) {
-    model.addEventListener('focus', visionProviders.openModelPopup);
-    model.addEventListener('input', visionProviders.handleModelInput);
-    model.addEventListener('keydown', visionProviders.modelKeydown);
-  }
-  if (pop) pop.addEventListener('mousedown', function(event) {
-    event.preventDefault();
-    var item = event.target.closest('.vision-model-item');
-    if (item) visionProviders.pickModel(item.getAttribute('data-model'));
-  });
   document.addEventListener('click', function(event) {
     var combo = event.target.closest('.vision-model-combo');
-    if (!combo || !combo.querySelector('#vision-model')) visionProviders.closeModelPopup();
     if (!combo || !combo.querySelector('#vision-api-base')) visionProviders.closeBasePopup();
   });
 })();

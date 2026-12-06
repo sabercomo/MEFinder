@@ -670,7 +670,7 @@ class ParserSettingsController:
             return 400, {"error": str(exc)}
         except (OSError, json.JSONDecodeError):
             return 500, {
-                "error": "其他解析 API 配置无法保存，请检查配置目录。"
+                "error": "自定义 API 配置无法保存，请检查配置目录。"
             }
         return 200, {"ok": True, **summary}
 
@@ -708,7 +708,7 @@ class ParserSettingsController:
             )
         except VisionAPIError as exc:
             return 400, {"error": str(exc)}
-        return 200, result
+        return (200 if result["ok"] else 400), result
 
     # -- 通用本地模型：单个自部署 OpenAI 兼容端点，复用 vision 后端，独立配置 --
 

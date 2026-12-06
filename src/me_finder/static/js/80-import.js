@@ -562,7 +562,7 @@
           q.route = job.parse_route || (job.detected_pdf_type === 'native_text' ? 'native' : 'mineru');
           q.step = 2;
           q.message = '检测结果：' + pdfTypeLabel(job.detected_pdf_type)
-            + (q.route === 'vision' ? '，将使用其他视觉 API'
+            + (q.route === 'vision' ? '，将使用自定义 API'
               : q.route === 'local_ocr' ? '，将使用本地 OCR'
               : q.route === 'mineru' && q.providerId === 'mineru-local' ? '，将使用本地 MinerU'
               : q.route === 'mineru' ? '，将使用 MinerU 在线解析' : '，使用本地快速解析');
@@ -717,7 +717,7 @@
       if (q.type === 'pdf' && q.detectedType) {
         var routeClass = q.route === 'mineru' ? 'mineru' : q.route === 'vision' ? 'vision' : q.route === 'local_ocr' ? 'local-ocr' : 'native';
         var routeText = q.route === 'mineru' ? (q.providerId === 'mineru-local' ? '本地 MinerU' : '提交 MinerU')
-          : q.route === 'vision' ? (q.providerName || '其他视觉 API')
+          : q.route === 'vision' ? (q.providerName || '自定义 API')
             : q.route === 'local_ocr' ? (q.providerName || '本地 OCR') : '本地解析';
         header.appendChild(importNode('span', 'import-route-badge ' + routeClass, pdfTypeLabel(q.detectedType) + ' · ' + routeText));
       }
@@ -751,19 +751,19 @@
           retry.appendChild(importAction('改用 MinerU（免费）', 'retryImportWithMinerU', q.id));
         }
         if (q.status === 'error' && retryProvider) {
-          retry.appendChild(importAction('改用 ' + (retryProvider.name || '其他解析 API'), 'retryImportWithVision', q.id));
+          retry.appendChild(importAction('改用 ' + (retryProvider.name || '自定义 API'), 'retryImportWithVision', q.id));
         }
         if (localMineruButton) retry.appendChild(importAction('切换到本地部署', 'retryImportWithLocalMinerU', q.id));
         retry.appendChild(importAction('解析设置', 'openVisionSettings'));
       } else if (q.status === 'error' && retryProvider) {
-        retry.appendChild(importAction('改用 ' + (retryProvider.name || '其他解析 API'), 'retryImportWithVision', q.id, true));
+        retry.appendChild(importAction('改用 ' + (retryProvider.name || '自定义 API'), 'retryImportWithVision', q.id, true));
         if (q.type === 'pdf' && q.route === 'vision') retry.appendChild(importAction('改用 MinerU（免费）', 'retryImportWithMinerU', q.id));
         if (localMineruButton) retry.appendChild(importAction('切换到本地部署', 'retryImportWithLocalMinerU', q.id));
         retry.appendChild(importAction('切换设置', 'openVisionSettings'));
       } else if (q.status === 'error'
           && (q.canRetryLocalMineru || q.canRetryVision || q.needsProviderConfig || q.mineruFailed || q.visionFailed)) {
         if (localMineruButton) retry.appendChild(importAction('切换到本地部署', 'retryImportWithLocalMinerU', q.id));
-        retry.appendChild(importAction('配置其他解析 API', 'openVisionSettings'));
+        retry.appendChild(importAction('配置自定义 API', 'openVisionSettings'));
       }
       if (retry.childElementCount) item.appendChild(retry);
       itemsEl.appendChild(item);

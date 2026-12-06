@@ -12,13 +12,97 @@
 @media (max-width: 959px) { .pane-resizer { display: none; } }
 
 .translation-trigger { margin-inline-end: auto; }
-.translation-result { margin: 12px 0; padding: 12px; min-width: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-secondary); }
-.translation-result-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--text-secondary); font-size: 12px; }
-.translation-result-head strong { color: var(--text-primary); }
-.translation-result-text { margin: 7px 0 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.translation-result {
+  margin: 14px 0 4px;
+  padding: 14px 0 2px;
+  min-width: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+}
+.translation-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.translation-result-head strong { color: var(--text-secondary); font-weight: 600; }
+.translation-result-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+.translation-inline-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+@media (hover: hover) {
+  .translation-inline-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
+}
+.translation-inline-btn:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 1px; }
+.translation-inline-btn.is-copied { color: var(--success); }
+.translation-result-text {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.translation-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.translation-skel-line {
+  height: 12px;
+  border-radius: var(--radius-xs);
+  background: var(--skeleton-base);
+  animation: translation-shimmer 1.2s ease-in-out infinite;
+}
+.translation-skel-line.is-mid { width: 88%; }
+.translation-skel-line.is-short { width: 62%; }
+@keyframes translation-shimmer {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .translation-skel-line { animation: none; opacity: 0.7; }
+}
 .translation-result .translation-form-row { margin-top: 8px; }
-.translation-result .action-btn { height: 30px; padding-inline: 9px; }
-.translation-result[data-state="failed"] { border-color: var(--danger); }
+.translation-result .action-btn { height: 30px; padding-inline: 10px; }
+.translation-result[data-state="failed"] {
+  padding: 12px 14px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+}
+.translation-result[data-state="failed"] .translation-result-head strong { color: var(--danger); }
+.tr-provider-option { display: flex; align-items: center; gap: 7px; }
+.tr-provider-trigger-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex: none;
+  border-radius: var(--radius-xs);
+}
+.tr-provider-trigger-icon.a2-kimi,
+.tr-provider-trigger-icon.a2-openrouter {
+  background: var(--brand-dark-plate);
+  padding: 2px;
+}
 
 .translation-config.settings-editor {
   --translation-control-height: 36px;
@@ -45,8 +129,11 @@
 .translation-select .app-select-trigger { width: 100%; min-width: 0; }
 .translation-config .app-select-menu { width: auto; inset-inline: 0; max-height: min(42vh, 240px); overflow-y: auto; }
 .translation-config .app-select-option {
-  min-height: 32px; font-size: 13px; display: block;
+  min-height: 32px; font-size: 13px; display: flex; align-items: center; gap: 7px;
   position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline-end: 26px;
+}
+.translation-config .app-select-option > span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .translation-config .app-select-option.is-selected::after {
   position: absolute; inset-inline-end: 10px; inset-block-start: 50%;

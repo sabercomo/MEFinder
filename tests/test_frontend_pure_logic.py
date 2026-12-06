@@ -1155,7 +1155,7 @@ var libraryStore = {
 };
 var parserStore = {
   visionConfig:{providers:[], default_provider_id:null, auto_fallback_from_mineru:false},
-  visionTestResults:{}, visionModelOptions:[], visionModelRequestSerial:0,
+  visionTestResults:{},
   mineruAccounts:[], mineruStatistics:{}, parserStatistics:{},
   mineruSelectedAccountId:'', localOCRConfig:null, localOCRPollTimer:null,
   managedMineruPollTimer:null, managedMineruWasBusy:false, mineruLocalConfig:{}

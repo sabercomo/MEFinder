@@ -95,7 +95,11 @@
       var image = document.createElement('img');
       image.src = '/static/brands/' + brand.icon;
       image.alt = '';
-      if (brand.icon === 'openai.svg') image.className='a2-openai';
+      if (brand.icon === 'openai.svg' || brand.icon === 'grok.svg' || brand.icon === 'groq.svg') {
+        image.className = 'a2-mono-dark';
+      } else if (brand.icon === 'magpie.png') {
+        image.className = 'a2-magpie';
+      }
       icon.appendChild(image);
       return icon;
     }
@@ -128,7 +132,7 @@
   // 两套下拉（base 服务商 / model 模型）弹层的可见性样板完全同构：命中「关」时
   // 隐藏并清空、置 aria-expanded=false；命中「开」时显示、置 aria-expanded=true
   // 并把选中项滚入视野。抽出复用，两套 render 各自的分组构建、头像、
-  // visionModelFlat 填充等差异逻辑一律不动。
+  // 服务商选项与模型选项各自构造。
   function hideVisionPop(pop, input) {
     pop.hidden = true;
     pop.replaceChildren();
@@ -191,8 +195,8 @@
   }
 
   function openVisionBasePop() {
-    if(document.getElementById('vision-api-base').readOnly)return;
-    closeVisionModelPop();
+    if (document.getElementById('vision-api-base').readOnly) return;
+    rolePickers.forEach(picker => picker.close());
     visionBasePopOpen = true;
     renderVisionBasePop();
   }
@@ -255,152 +259,204 @@
     }
   }
 
-  function setVisionModelHint(message, state) {
-    var hint = document.getElementById('vision-model-hint');
-    if (!hint) return;
-    hint.textContent = message;
-    hint.className = 'vision-model-hint' + (state ? ' ' + state : '');
-  }
-
-  var visionModelPopOpen = false;
-  var visionModelActiveIndex = -1;
-  var visionModelFlat = [];
-
-  // A saved model is the draft selection, not a search in the new gateway's catalog.
-  var visionModelQuery = '';
-
-  function appendModelIcon(target,item) {
-    var model=(item.id+' '+(item.owned_by||'')).toLowerCase();
-    var icon=[['kimi','kimi-color.svg'],['qwen','qwen-color.svg'],['deepseek','deepseek-color.svg'],['glm','zhipu-color.svg'],['gpt','openai.svg'],['gemini','gemini-color.svg'],['claude','claude-color.svg']].find(function(r){return model.includes(r[0]);});
+  function appendModelIcon(target, item) {
+    var model = (item.id + ' ' + (item.owned_by || '')).toLowerCase();
+    var icon = [
+      ['kimi', 'kimi-color.svg'],
+      ['qwen', 'qwen-color.svg'],
+      ['deepseek', 'deepseek-color.svg'],
+      ['glm', 'zhipu-color.svg'],
+      ['gpt', 'openai.svg'],
+      ['gemini', 'gemini-color.svg'],
+      ['claude', 'claude-color.svg'],
+      ['grok', 'grok.svg'],
+      ['groq', 'groq.svg']
+    ].find(function(r) { return model.includes(r[0]); });
     if (!icon) return;
-    var image=document.createElement('img');image.className='a2-model-icon a2-'+icon[0];
-    image.alt='';image.src='/static/brands/'+icon[1];target.appendChild(image);
+    var image = document.createElement('img');
+    image.className = 'a2-model-icon a2-' + icon[0];
+    image.alt = '';
+    image.src = '/static/brands/' + icon[1];
+    target.appendChild(image);
   }
+
+  function brandIconInfo(providerId) {
+    var provider = (parserStore.visionConfig.providers || []).find(function(item) {
+      return item.id === providerId;
+    });
+    if (!provider) return null;
+    if (provider.managed) return {src: '/static/brands/magpie.png', cls: 'a2-magpie'};
+    var brand = visionBrandFromBase(provider.api_base);
+    if (!brand || !brand.icon) return null;
+    var cls = '';
+    if (brand.icon === 'kimi-color.svg') cls = 'a2-kimi';
+    else if (brand.icon === 'openrouter-color.svg') cls = 'a2-openrouter';
+    else if (brand.icon === 'openai.svg' || brand.icon === 'grok.svg' || brand.icon === 'groq.svg') cls = 'a2-mono-dark';
+    return {src: '/static/brands/' + brand.icon, cls: cls};
+  }
+  const rolePickers = [];
+
+  function bindRoleModelPicker(fields) {
+    const visual = fields.dataset.modelRole === 'vision';
+    const input = fields.querySelector('[role=combobox]');
+    const menu = fields.querySelector('[role=listbox]');
+    const arrow = fields.querySelector('.combo-toggle');
+    const refresh = fields.querySelector('.settings-model-fetch');
+    const refreshLabel = refresh.querySelector('.settings-model-fetch-label') || refresh;
+    const hint = fields.querySelector('[role=status]');
+    let catalog = [], matches = [], active = -1, serial = 0, wantsMenu = false;
+
+    function feedback(message, tone = '') {
+      hint.textContent = message;
+      hint.className = 'vision-model-hint' + (tone ? ' ' + tone : '');
+    }
+    function expanded(value) {
+      menu.hidden = !value;
+      input.setAttribute('aria-expanded', String(value));
+      arrow.setAttribute('aria-expanded', String(value));
+      arrow.classList.toggle('is-open', value);
+    }
+    function close() {
+      wantsMenu = false;
+      active = -1;
+      expanded(false);
+      input.removeAttribute('aria-activedescendant');
+      menu.replaceChildren();
+    }
+    function render(query = '') {
+      if (fields.hidden) return;
+      closeVisionBasePop();
+      wantsMenu = true;
+      active = -1;
+      input.removeAttribute('aria-activedescendant');
+      const eligible = visual ? catalog.filter(m => m.supports_images !== false) : catalog;
+      const term = query.trim().toLowerCase();
+      matches = eligible.filter(m => !term || m.id.toLowerCase().includes(term) ||
+        String(m.owned_by || '').toLowerCase().includes(term));
+      const label = visual ? '视觉解析' : '文本翻译';
+      if (catalog.length) {
+        feedback(!eligible.length ? '已获取 ' + catalog.length + ' 个模型，均未声明支持图像输入' :
+          !matches.length ? '没有匹配当前输入的' + label + '模型，可清空输入或重新获取' :
+          '已获取 ' + catalog.length + ' 个模型，' + label + '可选 ' + eligible.length + ' 个');
+      }
+      menu.replaceChildren(...matches.map((item, index) => {
+        const option = providerNode('div', 'vision-model-item');
+        option.id = menu.id + '-' + index;
+        option.dataset.model = item.id;
+        option.setAttribute('role', 'option');
+        option.setAttribute('aria-selected', String(input.value === item.id));
+        appendModelIcon(option, item);
+        option.appendChild(providerNode('span', 'vision-model-id', item.id));
+        if (!visual && item.supports_images === false) option.appendChild(providerNode('small', 'a2-model-kind', '仅文本'));
+        return option;
+      }));
+      expanded(matches.length > 0);
+    }
+    function pick(id) {
+      input.value = id;
+      input.focus({preventScroll:true});
+      close();
+      markSettingsSectionDirty('vision-save-hint');
+    }
+    function reset(message) {
+      ++serial;
+      catalog = [];
+      close();
+      refresh.disabled = false;
+      refreshLabel.textContent = '获取模型';
+      feedback(message);
+    }
+    async function fetchModels() {
+      const provider = currentVisionProviderDraft();
+      const managed = document.getElementById('vision-api-base').readOnly;
+      reset('');
+      if (managed && !provider.api_base) {
+        feedback('Magpie 已断开，请重新接入后再获取模型', 'is-error');
+        return;
+      }
+      if (!provider.api_base || !visionDraftHasUsableKey(provider)) {
+        feedback(!provider.api_base ? '请先填写 API 地址' : '请先填写 API Key', 'is-error');
+        return;
+      }
+      const request = serial;
+      input.focus({preventScroll:true}); // Disabling a focused refresh button would blur the whole picker.
+      wantsMenu = true;
+      refresh.disabled = true;
+      refreshLabel.textContent = '获取中…';
+      feedback('正在读取接口可用模型…', 'is-loading');
+      try {
+        const resp = await MEFinderApi.fetch('/api/vision-providers/models', {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({provider})
+        });
+        const data = await resp.json();
+        if (request !== serial) return;
+        if (!resp.ok || data.error) throw new Error(data.error || '获取模型失败');
+        catalog = (data.models || []).filter(m => m && typeof m.id === 'string' && m.id.trim())
+          .sort((a,b) => a.id.localeCompare(b.id, undefined, {sensitivity:'base'}));
+        feedback(catalog.length ? '已获取 ' + catalog.length + ' 个模型' : '接口未返回模型，请手动填写模型名');
+        if (wantsMenu && catalog.length && !fields.hidden) {
+          input.focus({preventScroll:true});
+          render(); // Fetch presents the whole role catalog, not a search for the old binding.
+        }
+      } catch (error) {
+        if (request === serial) feedback(error.message + '；仍可手动填写模型名称', 'is-error');
+      } finally {
+        if (request === serial) {
+          refresh.disabled = false;
+          refreshLabel.textContent = '获取模型';
+        }
+      }
+    }
+    refresh.addEventListener('click', fetchModels);
+    arrow.addEventListener('mousedown', e => e.preventDefault());
+    arrow.addEventListener('click', () => {
+      if (!menu.hidden) { close(); return; }
+      if (!catalog.length) { if (!refresh.disabled) fetchModels(); return; }
+      input.focus({preventScroll:true});
+      render();
+    });
+    input.addEventListener('focus', () => { if (catalog.length) render(); });
+    input.addEventListener('input', () => render(input.value));
+    input.addEventListener('keydown', e => {
+      if (e.isComposing) return;
+      if (e.key === 'Escape' && wantsMenu) { e.preventDefault(); close(); return; }
+      if (e.key === 'Enter' && !menu.hidden) {
+        e.preventDefault();
+        if (active !== -1) pick(matches[active].id); else close();
+        return;
+      }
+      if (!['ArrowDown','ArrowUp'].includes(e.key)) return;
+      e.preventDefault();
+      if (!catalog.length) { if (!refresh.disabled) fetchModels(); return; }
+      if (menu.hidden) render();
+      if (!matches.length) return;
+      if (active !== -1) menu.children[active].classList.remove('active');
+      const down = e.key === 'ArrowDown';
+      active = active === -1 ? (down ? 0 : matches.length-1) :
+        (active + (down ? 1 : -1) + matches.length) % matches.length;
+      const option = menu.children[active];
+      option.classList.add('active');
+      input.setAttribute('aria-activedescendant', option.id);
+      option.scrollIntoView({block:'nearest'});
+    });
+    menu.addEventListener('mousedown', e => e.preventDefault()); // WKWebView: keep input focus until click.
+    menu.addEventListener('click', e => {
+      const option = e.target.closest('[role=option]');
+      if (option) pick(option.dataset.model);
+    });
+    document.addEventListener('pointerdown', e => { if (!fields.contains(e.target)) close(); });
+    fields.addEventListener('focusout', e => { if (!fields.contains(e.relatedTarget)) close(); });
+    return {reset, close};
+  }
+
   function syncRoleFields() {
-    document.getElementById('vision-role-fields').hidden=!document.getElementById('use-vision').checked;
-    document.getElementById('text-role-fields').hidden=!document.getElementById('use-translation').checked;
-  }
-  function openTextMenu(event) {
-    var picker=document.getElementById('vision-text-picker');
-    var input=document.getElementById('vision-text-model');
-    var menu=document.getElementById('vision-text-options');
-    menu.replaceChildren(...parserStore.visionModelOptions.map(function(item){
-      var b=providerNode('button','app-select-option');b.type='button';b.dataset.value=item.id;
-      b.setAttribute('role','option');b.setAttribute('aria-selected',String(input.value===item.id));
-      b.classList.toggle('is-selected',input.value===item.id);appendModelIcon(b,item);
-      b.appendChild(providerNode('span','vision-model-id',item.id));
-      if(item.supports_images===false)b.appendChild(providerNode('small','a2-model-kind','仅文本'));
-      return b;
-    }));
-    if(menu.children.length)toggleAppSelect(event,picker.id);
-  }
-  function renderVisionModelPop() {
-    var pop = document.getElementById('vision-model-pop');
-    var input = document.getElementById('vision-model');
-    if (!pop) return;
-    var catalog = parserStore.visionModelOptions;
-    // Lack of capability metadata is not evidence that image input is unsupported.
-    var eligible = catalog.filter(item => item.supports_images !== false);
-    var items = visionModelQuery ? eligible.filter(item =>
-      item.id.toLowerCase().includes(visionModelQuery) ||
-      String(item.owned_by || '').toLowerCase().includes(visionModelQuery)
-    ) : eligible;
-    visionModelFlat = items;
-    if (visionModelPopOpen && catalog.length) {
-      var hint = !eligible.length ? '已获取 ' + catalog.length + ' 个模型，均未声明支持图像输入'
-        : !items.length ? '没有匹配当前输入的视觉模型，可清空输入或重新获取'
-        : '已获取 ' + catalog.length + ' 个模型，视觉解析可选 ' + eligible.length + ' 个';
-      setVisionModelHint(hint, '');
-    }
-    if (!visionModelPopOpen || !items.length) {
-      hideVisionPop(pop, input);
-      return;
-    }
-    pop.replaceChildren();
-    items.forEach(function(item, index) {
-      var option = providerNode('div', 'vision-model-item' + (index === visionModelActiveIndex ? ' active' : ''));
-      option.dataset.model = item.id;
-      option.setAttribute('role','option'); option.setAttribute('aria-selected',String(input.value===item.id));
-      appendModelIcon(option,item);
-      option.appendChild(providerNode('span', 'vision-model-id', item.id));
-      pop.appendChild(option);
-    });
-    revealVisionPop(pop, input);
-  }
-
-  function openVisionModelPop(query = '') {
-    visionModelQuery = query.trim().toLowerCase();
-    visionModelActiveIndex = -1;
-    closeVisionBasePop();
-    visionModelPopOpen = true;
-    renderVisionModelPop();
-  }
-
-  function closeVisionModelPop() {
-    if (!visionModelPopOpen) return;
-    visionModelPopOpen = false;
-    visionModelActiveIndex = -1;
-    renderVisionModelPop();
-  }
-
-  function pickVisionModel(modelId) {
-    var input = document.getElementById('vision-model');
-    if (input) input.value = modelId || '';
-    if (input) input.focus();
-    closeVisionModelPop();
-  }
-
-  function visionModelKeydown(event) {
-    if (event.key === 'Escape' && visionModelPopOpen) {
-      event.preventDefault();
-      closeVisionModelPop();
-      return;
-    }
-    if (!visionModelPopOpen) {
-      if (event.key === 'ArrowDown' && parserStore.visionModelOptions.length) {
-        event.preventDefault();
-        openVisionModelPop();
-      }
-      return;
-    }
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (!visionModelFlat.length) return;
-      var delta = event.key === 'ArrowDown' ? 1 : -1;
-      visionModelActiveIndex = (visionModelActiveIndex + delta + visionModelFlat.length) % visionModelFlat.length;
-      renderVisionModelPop();
-    } else if (event.key === 'Enter') {
-      if (visionModelActiveIndex >= 0 && visionModelActiveIndex < visionModelFlat.length) {
-        event.preventDefault();
-        pickVisionModel(visionModelFlat[visionModelActiveIndex].id);
-      }
+    for (const [check, id] of [['use-vision','vision-role-fields'],['use-translation','text-role-fields']]) {
+      document.getElementById(id).hidden = !document.getElementById(check).checked;
     }
   }
 
-  function clearVisionModelOptions(message) {
-    document.getElementById('vision-text-options').replaceChildren();
-    parserStore.visionModelOptions = [];
-    visionModelActiveIndex = -1;
-    renderVisionModelPop();
-    if (message) setVisionModelHint(message, '');
-  }
-
-  function resetVisionModelButton() {
-    for (const id of ['vision-model-refresh', 'vision-fetch-text']) {
-      const button = document.getElementById(id);
-      button.disabled = false;
-      button.textContent = '获取模型';
-    }
-  }
-
-  function renderVisionModelOptions(models) {
-    parserStore.visionModelOptions = (models || []).filter(function(item) {
-      return item && typeof item.id === 'string' && item.id.trim();
-    }).slice().sort(function(a, b) {
-      return a.id.localeCompare(b.id, undefined, {sensitivity: 'base'});
-    });
-    visionModelActiveIndex = -1;
-    renderVisionModelPop();
+  function invalidateVisionModels() {
+    rolePickers.forEach(picker => picker.reset('可获取模型列表，也可手动输入'));
   }
 
   function currentVisionProviderDraft() {
@@ -413,74 +469,16 @@
   }
 
   function visionDraftHasUsableKey(provider) {
-    try {if(['localhost','127.0.0.1','[::1]'].includes(new URL(provider.api_base).hostname))return true;}catch(e){}
+    try {
+      var host = new URL(provider.api_base).hostname;
+      if (['localhost', '127.0.0.1', '[::1]'].includes(host)) return true;
+    } catch (e) {}
     if (provider.api_key) return true;
     if (!provider.id) return false;
     var saved = (parserStore.visionConfig.providers || []).find(function(item) {
       return item.id === provider.id;
     });
     return !!(saved && saved.has_api_key && saved.api_base === provider.api_base.replace(/\/+$/, ''));
-  }
-
-  async function fetchVisionModels(options) {
-    options = options || {};
-    var silent = !!options.silent;
-    var provider = currentVisionProviderDraft();
-    if (!provider.api_base) {
-      setVisionModelHint('请先填写 API 地址；模型名称也可以手动输入', 'is-error');
-      if (!silent) showToast('请先填写 API 地址');
-      return;
-    }
-    if (!visionDraftHasUsableKey(provider)) {
-      setVisionModelHint('请先填写 API Key；模型名称也可以手动输入', 'is-error');
-      if (!silent) showToast('请先填写 API Key');
-      return;
-    }
-
-    resetVisionModelButton();
-    var requestSerial = ++parserStore.visionModelRequestSerial;
-    var button = document.getElementById(options.text ? 'vision-fetch-text' : 'vision-model-refresh');
-    if (button) {
-      button.disabled = true;
-      button.textContent = '获取中…';
-    }
-    setVisionModelHint('正在读取接口可用模型…', 'is-loading');
-    try {
-      var resp = await MEFinderApi.fetch('/api/vision-providers/models', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({provider: provider})
-      });
-      var data = await resp.json();
-      if (!resp.ok || data.error) throw new Error(data.error || '获取模型失败');
-      if (requestSerial !== parserStore.visionModelRequestSerial) return;
-      renderVisionModelOptions(data.models || []);
-      if (parserStore.visionModelOptions.length) {
-        setVisionModelHint('也可手动填写模型名', '');
-        if (!silent && options.text) openTextMenu(options.event);
-        else if (!silent) {
-          openVisionModelPop();
-        }
-      } else {
-        setVisionModelHint('接口未返回模型，请手动填写模型名', '');
-      }
-    } catch (e) {
-      if (requestSerial !== parserStore.visionModelRequestSerial) return;
-      clearVisionModelOptions();
-      setVisionModelHint((e.message || '无法自动获取模型') + ' 仍可手动填写模型名称', 'is-error');
-      if (!silent) showToast('获取模型失败：' + e.message);
-    } finally {
-      if (requestSerial === parserStore.visionModelRequestSerial && button) {
-        button.disabled = false;
-        button.textContent = '获取模型';
-      }
-    }
-  }
-
-  function invalidateVisionModels() {
-    parserStore.visionModelRequestSerial += 1;
-    resetVisionModelButton();
-    clearVisionModelOptions('可获取模型列表，也可手动输入');
   }
 
   function configuredVisionProviders() {
@@ -797,7 +795,8 @@
 
   // Signature of the fields that决定连通性；一旦地址或模型变了，上次测连结果作废。
   function visionProviderSig(provider) {
-    return JSON.stringify([provider.api_base,provider.model,provider.text_model]);
+    return JSON.stringify([provider.api_base, provider.model, provider.text_model, provider.has_api_key,
+      provider.configured, provider.text_configured]);
   }
 
   // Only ever返回 'ok' after a real 测试连接 succeeded for the current config.
@@ -815,7 +814,11 @@
   // 只有实际检测成功才显示「已连通」。
   function visionProviderStatus(provider) {
     if (!provider.enabled) return {label: '已停用', tone: ''};
-    if (!provider.configured && !provider.text_configured) return {label: provider.managed ? '待接入' : '待配置', tone: ' is-warning'};
+    if (provider.managed && !provider.api_base) return {label: '待接入', tone: ' is-warning'};
+    if (provider.managed && ((provider.model && !provider.configured) || (provider.text_model && !provider.text_configured))) {
+      return {label: provider.configured || provider.text_configured ? '部分模型不可用' : '模型不可用', tone: ' is-warning'};
+    }
+    if (!provider.configured && !provider.text_configured) return {label: '待配置', tone: ' is-warning'};
     var verified = visionVerifiedState(provider);
     if (verified === 'ok') return {label: '已连通', tone: ' is-ready'};
     if (verified === 'failed') return {label: '连接失败', tone: ' is-warning'};
@@ -838,7 +841,12 @@
       if (!response.ok || data.error) throw new Error(data.error || '保存失败');
       parserStore.visionConfig = data;
       parserStore.visionConfigLoaded = true;
-      delete parserStore.visionTestResults[payload.provider?.id || payload.provider_id];
+      const id = payload.provider?.id || payload.provider_id;
+      const tested = parserStore.visionTestResults[id];
+      const current = data.providers.find(p => p.id === id);
+      if (tested && (!current || payload.provider?.api_key || tested.sig !== visionProviderSig(current))) {
+        delete parserStore.visionTestResults[id];
+      }
       await global.MEFinder.textTranslation.load();
       await global.MEFinder.parserRuntime.loadGeneralModelConfig();
     } finally {
@@ -852,6 +860,15 @@
     });
   }
 
+  function syncTranslationBadge() {
+    const selected = global.MEFinder.textTranslation?.currentProvider();
+    document.querySelectorAll('#vision-provider-list [data-translation-provider]').forEach(chip => {
+      const current = chip.dataset.translationProvider === selected;
+      chip.classList.toggle('is-current', current);
+      chip.querySelector('[data-current-label]').hidden = !current;
+    });
+  }
+
   function renderVisionProviders() {
     var list = document.getElementById('vision-provider-list');
     var count = document.getElementById('vision-provider-count');
@@ -861,7 +878,14 @@
     var readyProviders = configuredVisionProviders();
     var fallbackProvider = readyProviders[0] || null;
     var providers = parserStore.visionConfig.providers || [];
-    if (count) count.textContent = providers.length+' 个接口 · 视觉解析可用 '+readyProviders.length+' 个 · 文本翻译可用 '+providers.filter(function(p){return p.enabled&&p.text_configured;}).length+' 个';
+    var readyTranslationCount = providers.filter(function(p) {
+      return p.enabled && p.text_configured;
+    }).length;
+    if (count) {
+      count.textContent = providers.length
+        + ' 个接口 · 视觉解析可用 ' + readyProviders.length
+        + ' 个 · 文本翻译可用 ' + readyTranslationCount + ' 个';
+    }
     if (status) status.textContent = '';
     if (list) {
       var card = document.getElementById('vision-editor-card');
@@ -873,32 +897,58 @@
         var icon = providerSvg(['M12 3 3 7.5 12 12l9-4.5L12 3z', 'M3 12l9 4.5 9-4.5', 'M3 16.5 12 21l9-4.5'], null, '0 0 24 24');
         icon.setAttribute('stroke-width', '1.5');
         empty.appendChild(icon);
-        empty.appendChild(providerNode('strong', null, '尚未添加其他解析接口'));
-        empty.appendChild(providerNode('span', null, 'MinerU 会继续作为默认的免费解析服务；点右上角「添加接口」可接入通义千问等视觉模型'));
+        empty.appendChild(providerNode('strong', null, '尚未添加自定义 API'));
+        empty.appendChild(providerNode('span', null, 'MinerU 会继续作为默认解析服务；点右上角「添加接口」可统一配置视觉解析与文本翻译'));
         list.replaceChildren(empty);
       } else {
         list.replaceChildren();
         providers.forEach(function(provider) {
           var connection = visionProviderStatus(provider);
-          var row = providerNode('div', 'vision-ledger-row');
+          var isEditing = !card.hidden && providerId === provider.id;
+          var row = providerNode('div', 'vision-ledger-row' + (provider.enabled ? '' : ' is-paused'));
           row.dataset.providerId = provider.id;
           var main = providerNode('div', 'vision-ledger-line');
           var copy = providerNode('div', 'vision-ledger-copy');
           main.appendChild(visionAvatarNode(provider));
-          var title=providerNode('div','a2-ledger-title');
-          title.appendChild(providerNode('strong','vision-ledger-name',provider.name));
-          title.appendChild(providerNode('span','vision-ledger-state'+connection.tone,connection.label));
+
+          var title = providerNode('div', 'a2-ledger-title');
+          title.appendChild(providerNode('strong', 'vision-ledger-name', provider.name));
+          title.appendChild(providerNode('span', 'vision-ledger-state' + connection.tone, connection.label));
           copy.appendChild(title);
-          copy.appendChild(providerNode('code','vision-ledger-host',provider.api_base+(provider.managed?' · Magpie 本机接入':provider.has_api_key?' · 已保存密钥':'')));
-          var roles=providerNode('div','a2-chips');
-          [[provider.model,'视觉解析'],[provider.text_model,'文本翻译']].forEach(function(pair){
-            if(!pair[0])return;
-            var current=pair[1]==='文本翻译'&&global.MEFinder.textTranslation?.currentProvider()===provider.id;
-            var chip=providerNode('span','a2-chip'+(current?' is-current':''));
-            chip.append(providerNode('span','',pair[1]),providerNode('code','',pair[0]));
-            if(current)chip.appendChild(providerNode('span','','· 当前'));roles.appendChild(chip);
+
+          var hostLine = providerNode('div', 'a2-host-line');
+          var displayBase = (provider.api_base || '').replace(/^https?:\/\//, '');
+          var originLabel = provider.managed
+            ? (displayBase ? 'Magpie 本机接入' : 'Magpie 本机接入（当前未连接）')
+            : (provider.has_api_key ? '已保存密钥' : '');
+          if (displayBase) {
+            hostLine.appendChild(providerNode('code', 'vision-ledger-host', displayBase));
+          }
+          if (displayBase && originLabel) {
+            hostLine.appendChild(providerNode('span', 'a2-host-sep', '·'));
+          }
+          if (originLabel) {
+            hostLine.appendChild(providerNode('span', 'a2-host-meta', originLabel));
+          }
+          copy.appendChild(hostLine);
+
+          var roles = providerNode('div', 'a2-chips');
+          [[provider.model, '视觉解析'], [provider.text_model, '文本翻译']].forEach(function(pair) {
+            if (!pair[0]) return;
+            var chip = providerNode('span', 'a2-chip');
+            chip.append(providerNode('span', '', pair[1]), providerNode('code', '', pair[0]));
+            if (pair[1] === '文本翻译') {
+              chip.dataset.translationProvider = provider.id;
+              const marker = providerNode('span', '', '· 当前');
+              marker.dataset.currentLabel = '';
+              marker.hidden = true;
+              chip.appendChild(marker);
+            }
+            roles.appendChild(chip);
           });
-          copy.appendChild(roles);main.appendChild(copy);
+          if (roles.childNodes.length) copy.appendChild(roles);
+          main.appendChild(copy);
+
           var switchLabel = providerNode('label', 'ui-switch vision-ledger-toggle');
           switchLabel.title = provider.enabled ? '停用这个接口' : '启用这个接口';
           var input = document.createElement('input');
@@ -922,23 +972,27 @@
             ['编辑', 'editVisionProvider', 'action-btn vision-quiet-action'],
             ['删除', 'deleteVisionProvider', 'action-btn a2-delete']
           ].forEach(function(action) {
-            var button = providerNode('button', action[2], action[0]);
+            var isEditBtn = action[1] === 'editVisionProvider';
+            var labelText = isEditBtn && isEditing ? '收起' : action[0];
+            var button = providerNode('button', action[2], labelText);
             button.type = 'button';
             button.dataset.action = action[1];
             button.dataset.providerId = provider.id;
             button.setAttribute('aria-label', action[0] + provider.name);
-            if (action[1] === 'editVisionProvider') {
+            if (isEditBtn) {
               button.setAttribute('aria-controls', card.id);
-              button.setAttribute('aria-expanded', String(!card.hidden && providerId === provider.id));
+              button.setAttribute('aria-expanded', String(isEditing));
             }
             actions.appendChild(button);
           });
-          main.append(actions,switchLabel);
+          main.append(actions, switchLabel);
           row.appendChild(main);
-          if (!card.hidden && providerId === provider.id) row.appendChild(card);
+          if (isEditing) row.appendChild(card);
           list.appendChild(row);
         });
       }
+      syncTranslationBadge();
+      global.MEFinder.textTranslation?.refreshIcons?.();
       if (editorFocus && editorFocus !== document.activeElement) editorFocus.focus({preventScroll:true});
     }
     if (autoFallback) {
@@ -949,7 +1003,9 @@
       if (!fallbackProvider) {
         fallbackSummary.textContent = '请先添加并启用一个解析接口，之后即可开启自动切换';
       } else if (parserStore.visionConfig.auto_fallback_from_mineru) {
-        fallbackSummary.textContent = '切换顺序：' + readyProviders.map(function(p){return p.name;}).join(' → ');
+        fallbackSummary.textContent = '切换顺序：' + readyProviders.map(function(p) {
+          return p.name;
+        }).join(' → ');
       } else {
         fallbackSummary.textContent = '仅在已启用「PDF 视觉解析」的接口间依次切换';
       }
@@ -1032,9 +1088,7 @@
   }
 
   function resetVisionProviderForm() {
-    parserStore.visionModelRequestSerial += 1;
-    resetVisionModelButton();
-    closeVisionModelPop();
+    rolePickers.forEach(picker => picker.reset('也可手动填写模型名'));
     closeVisionBasePop();
     var key = document.getElementById('vision-api-key');
     key.type = 'password';
@@ -1047,24 +1101,31 @@
       if (input) input.value = '';
     });
     visionNameAutoValue = '';
-    document.getElementById('vision-text-model').value='';
-    document.getElementById('use-vision').checked=true;document.getElementById('use-translation').checked=false;
-    document.getElementById('vision-managed').hidden=true;
-    document.getElementById('vision-api-key').closest('.settings-field').hidden=false;
-    document.getElementById('vision-api-base').readOnly=false;document.getElementById('vision-base-toggle').hidden=false;
+    document.getElementById('vision-text-model').value = '';
+    document.getElementById('use-vision').checked = true;
+    document.getElementById('use-translation').checked = false;
+    document.getElementById('vision-managed').hidden = true;
+    document.getElementById('vision-api-key').closest('.settings-field').hidden = false;
+    document.getElementById('vision-api-base').readOnly = false;
+    document.getElementById('vision-base-toggle').hidden = false;
     syncRoleFields();
+    var enabledWrap = document.getElementById('vision-provider-enabled-wrap');
+    if (enabledWrap) enabledWrap.hidden = false;
     var enabled = document.getElementById('vision-provider-enabled');
     if (enabled) enabled.checked = true;
     var hint = document.getElementById('vision-save-hint');
     if (hint) hint.textContent = '';
-    clearVisionModelOptions('也可手动填写模型名');
     updateVisionEditorHead();
   }
 
   function placeVisionEditor(trigger) {
     var card = document.getElementById('vision-editor-card');
     document.querySelectorAll('[aria-controls="vision-editor-card"]').forEach(function(button) {
-      button.setAttribute('aria-expanded', String(button === trigger));
+      var expanded = button === trigger;
+      button.setAttribute('aria-expanded', String(expanded));
+      if (button.dataset.action === 'editVisionProvider') {
+        button.textContent = expanded ? '收起' : '编辑';
+      }
     });
     if (trigger && trigger.dataset.providerId) {
       trigger.closest('.vision-ledger-row').appendChild(card);
@@ -1094,18 +1155,27 @@
   function editVisionProvider(trigger) {
     var provider = (parserStore.visionConfig.providers || []).find(function(item) { return item.id === trigger.dataset.providerId; });
     if (!provider || visionWritePending) return;
+    var card = document.getElementById('vision-editor-card');
+    if (card && !card.hidden && document.getElementById('vision-provider-id').value === provider.id) {
+      closeVisionProviderEditor(true);
+      return;
+    }
     resetVisionProviderForm();
     document.getElementById('vision-provider-id').value = provider.id;
     document.getElementById('vision-provider-name').value = provider.name || '';
     document.getElementById('vision-api-base').value = provider.api_base || '';
     document.getElementById('vision-model').value = provider.model || '';
-    document.getElementById('vision-text-model').value=provider.text_model||'';
-    document.getElementById('use-vision').checked=!!provider.model;document.getElementById('use-translation').checked=!!provider.text_model;
-    document.getElementById('vision-managed').hidden=!provider.managed;
-    document.getElementById('vision-api-key').closest('.settings-field').hidden=!!provider.managed;
-    document.getElementById('vision-api-base').readOnly=!!provider.managed;document.getElementById('vision-base-toggle').hidden=!!provider.managed;
+    document.getElementById('vision-text-model').value = provider.text_model || '';
+    document.getElementById('use-vision').checked = !!provider.model;
+    document.getElementById('use-translation').checked = !!provider.text_model;
+    document.getElementById('vision-managed').hidden = !provider.managed;
+    document.getElementById('vision-api-key').closest('.settings-field').hidden = !!provider.managed;
+    document.getElementById('vision-api-base').readOnly = !!provider.managed;
+    document.getElementById('vision-base-toggle').hidden = !!provider.managed;
     syncRoleFields();
     if (provider.has_api_key) document.getElementById('vision-api-key').placeholder = '地址不变时留空沿用原 Key';
+    var enabledWrap = document.getElementById('vision-provider-enabled-wrap');
+    if (enabledWrap) enabledWrap.hidden = true;
     document.getElementById('vision-provider-enabled').checked = !!provider.enabled;
     updateVisionEditorHead();
     placeVisionEditor(trigger);
@@ -1127,6 +1197,11 @@
         action: 'save_provider',
         provider: {id: provider.id, name: provider.name, api_base: provider.api_base, model: provider.model, enabled: enabled}
       });
+      var editingId = document.getElementById('vision-provider-id');
+      var editingEnabled = document.getElementById('vision-provider-enabled');
+      if (editingId && editingEnabled && editingId.value === provider.id) {
+        editingEnabled.checked = enabled;
+      }
       renderVisionProviders();
       showToast(provider.name + (enabled ? ' 已启用' : ' 已停用'));
     } catch (e) {
@@ -1159,11 +1234,19 @@
       document.getElementById('vision-api-key').focus();
       return;
     }
-    var vision=document.getElementById('use-vision').checked, text=document.getElementById('use-translation').checked;
-    provider.text_model=text ? document.getElementById('vision-text-model').value.trim() : '';
-    if(!vision)provider.model='';
-    if(!managed&&!vision&&!text){showToast('请至少选择一种用途');return;}
-    if(text&&!provider.text_model){showToast('请选择文本翻译模型');document.getElementById('vision-text-model').focus();return;}
+    var vision = document.getElementById('use-vision').checked;
+    var text = document.getElementById('use-translation').checked;
+    provider.text_model = text ? document.getElementById('vision-text-model').value.trim() : '';
+    if (!vision) provider.model = '';
+    if (!managed && !vision && !text) {
+      showToast('请至少选择一种用途');
+      return;
+    }
+    if (text && !provider.text_model) {
+      showToast('请选择文本翻译模型');
+      document.getElementById('vision-text-model').focus();
+      return;
+    }
     if (vision && !provider.model) {
       showToast('请填写或选择视觉模型');
       document.getElementById('vision-model').focus();
@@ -1196,16 +1279,35 @@
   }
 
   async function deleteVisionProvider(button) {
-    if (visionWritePending) return;
+    if (visionWritePending || button.getAttribute('aria-disabled') === 'true') return;
     var providerId = button.dataset.providerId;
     var provider = (parserStore.visionConfig.providers || []).find(function(item) { return item.id === providerId; });
     if (!provider) return;
-    button.focus({preventScroll:true});
-    if (!await showAppConfirm(
-      '将移除此接口及本机保存的 API Key',
-      {title:'删除「' + provider.name + '」？', confirmText:'删除', tone:'danger', focusCancel:true, compact:true}
-    ) || visionWritePending) return;
+    let message = provider.managed ? '将移除此接口的本地用途绑定' : '将移除此接口及本机保存的 API Key';
     button.setAttribute('aria-disabled', 'true');
+    // Read persisted bindings, not unsaved drafts or a possibly stale startup snapshot.
+    try {
+      const [translation, general] = await Promise.all([
+        MEFinderApi.getJSON('/api/text-translation'),
+        MEFinderApi.getJSON('/api/general-model')
+      ]);
+      const uses = [];
+      if (translation.mode !== 'custom' && translation.provider_id === providerId) uses.push('文本翻译');
+      if (general.selected_provider_id === providerId) uses.push('通用本地模型');
+      if (uses.length) message += '。' + uses.join('、') + '已绑定此接口，删除后需重新选择';
+    } catch (error) {
+      button.removeAttribute('aria-disabled');
+      showToast('未能核对接口用途，未删除：' + error.message, 'danger');
+      return;
+    }
+    button.focus({preventScroll: true});
+    if (!await showAppConfirm(
+      message,
+      {title: '删除「' + provider.name + '」？', confirmText: '删除', tone: 'danger', focusCancel: true, compact: true}
+    ) || visionWritePending) {
+      button.removeAttribute('aria-disabled');
+      return;
+    }
     button.textContent = '删除中…';
     try {
       await saveVisionConfiguration({action: 'delete_provider', provider_id: providerId});
@@ -1214,11 +1316,11 @@
       renderVisionProviders();
       if (restoreFocus) {
         var next = document.querySelector('#vision-provider-list [data-action="deleteVisionProvider"]');
-        (next || document.getElementById('vision-add-provider')).focus({preventScroll:true});
+        (next || document.getElementById('vision-add-provider')).focus({preventScroll: true});
       }
       showToast('已删除「' + provider.name + '」', 'success');
     } catch (e) {
-      showToast('删除解析接口失败：' + e.message, 'danger');
+      showToast('删除接口失败：' + e.message, 'danger');
     } finally {
       button.removeAttribute('aria-disabled');
       button.textContent = '删除';
@@ -1228,14 +1330,16 @@
   async function testVisionProvider(providerId) {
     var provider = (parserStore.visionConfig.providers || []).find(function(item) { return item.id === providerId; });
     if (!provider) return;
-    if (!provider.configured && !provider.text_configured) {
-      showToast('请先保存 API Key、地址和模型名称');
+    if (!provider.enabled || (!provider.configured && !provider.text_configured)) {
+      showToast('请先启用接口并绑定可用模型');
       return;
     }
+    var probeParts = [provider.model ? '视觉测试图' : '', provider.text_model ? '翻译测试句' : ''].filter(Boolean).join('和');
     if (!await showAppConfirm(
-      provider.name+' · '+[provider.model?'视觉测试图':'',provider.text_model?'翻译测试句':''].filter(Boolean).join('、'),
-      {title:'检测接口？', confirmText:'检测'}
+      '向「' + provider.name + '」发送固定' + probeParts + '，验证当前绑定是否可用',
+      {title: '检测接口？', confirmText: '检测'}
     )) return;
+    const testedRevision = visionWriteRevision;
     showToast('正在测试 ' + provider.name + '…');
     try {
       var resp = await MEFinderApi.fetch('/api/vision-providers/test', {
@@ -1244,11 +1348,19 @@
         body: JSON.stringify({provider_id: providerId})
       });
       var data = await resp.json();
-      if (!resp.ok || data.error) throw new Error(data.error || '测试失败');
+      if (testedRevision !== visionWriteRevision) return;
+      const checks = Object.entries(data.checks || {});
+      const label = role => role === 'vision' ? '视觉解析' : '文本翻译';
+      if (!resp.ok || !data.ok) {
+        const detail = checks.map(([role, check]) =>
+          label(role) + (check.ok ? '成功' : '失败：' + check.error)).join('；');
+        throw new Error(detail || data.error || '测试失败');
+      }
       recordVisionTestResult(provider, true);
       renderVisionProviders();
-      showToast(provider.name + ' 视觉连接成功 · ' + data.latency_ms + ' ms');
+      showToast(provider.name + ' ' + checks.map(([role]) => label(role)).join('、') + '连接成功 · ' + data.latency_ms + ' ms');
     } catch (e) {
+      if (testedRevision !== visionWriteRevision) return;
       recordVisionTestResult(provider, false);
       renderVisionProviders();
       showToast(provider.name + ' 连接失败：' + e.message);
@@ -1290,45 +1402,28 @@
     openVisionBasePop();
   }
 
-  function handleVisionModelInput(event) {
-    openVisionModelPop(event.target.value);
-  }
-
   var visionProvidersAPI = {
-    initGatewayPresets: function(){
+    initGatewayPresets: function() {
       initVisionGatewayPresets();
-      var picker=document.getElementById('vision-text-picker');
-      var input=document.getElementById('vision-text-model');
-      var trigger=picker.querySelector('button');
-      trigger.addEventListener('click',function(e){
-        if(parserStore.visionModelOptions.length)openTextMenu(e);
-        else fetchVisionModels({text:true,event:e});
+      document.querySelectorAll('[data-model-role]').forEach(fields => rolePickers.push(bindRoleModelPicker(fields)));
+      ['use-vision', 'use-translation'].forEach(function(id) {
+        document.getElementById(id).addEventListener('change', syncRoleFields);
       });
-      input.addEventListener('keydown',function(e){if(e.key==='ArrowDown'){e.preventDefault();trigger.click();}});
-      picker.querySelector('[role=listbox]').addEventListener('click',function(e){
-        var item=e.target.closest('[role=option]');if(!item)return;
-        input.value=item.dataset.value;closeAppSelects();input.focus();
-      });
-      document.getElementById('vision-fetch-text').addEventListener('click',function(e){fetchVisionModels({text:true,event:e});});
-      ['use-vision','use-translation'].forEach(function(id){document.getElementById(id).addEventListener('change',syncRoleFields);});
     },
     load: loadVisionProviders,
     render: renderVisionProviders,
+    syncTranslationBadge: syncTranslationBadge,
+    brandIconForId: brandIconInfo,
     configured: configuredVisionProviders,
     selectedRecoveryProviderId: selectedImportRecoveryProviderId,
     syncRecoveryProvider: syncImportRecoveryProvider,
     positionImportMenu: positionImportVisionMenu,
     handleBaseInput: handleVisionBaseInput,
-    handleModelInput: handleVisionModelInput,
     invalidateModels: invalidateVisionModels,
     openBasePopup: openVisionBasePop,
     closeBasePopup: closeVisionBasePop,
     baseKeydown: visionBaseKeydown,
     pickBase: pickVisionBase,
-    openModelPopup: () => openVisionModelPop(),
-    closeModelPopup: closeVisionModelPop,
-    modelKeydown: visionModelKeydown,
-    pickModel: pickVisionModel,
     updateEditorHead: updateVisionEditorHead
   };
   global.MEFinder = global.MEFinder || {};
@@ -1367,7 +1462,6 @@
 
   // 模板与动态 HTML 的内联处理器必须保持浏览器全局可见。
   global.toggleVisionBaseList = toggleVisionBaseList;
-  global.fetchVisionModels = fetchVisionModels;
   global.toggleImportRecoveryProvider = toggleImportRecoveryProvider;
   global.toggleImportVisionProvider = toggleImportVisionProvider;
   global.importVisionTriggerKeydown = importVisionTriggerKeydown;

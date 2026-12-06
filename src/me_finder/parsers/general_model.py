@@ -2,7 +2,7 @@
 
 This reuses the vision (OpenAI-compatible) parsing backend in :mod:`vision_api`
 — the same client, model discovery and connection test — but keeps its own
-one-record config file so it stays *separate* from the "其他解析 API" provider
+one-record config file so it stays *separate* from the "自定义 API" provider
 list and is surfaced under 本地 OCR instead.
 
 Two deliberate differences from a hosted vision provider:
