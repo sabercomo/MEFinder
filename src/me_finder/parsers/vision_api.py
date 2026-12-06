@@ -27,7 +27,7 @@ from ..import_resume import (
 )
 from ..pdf.extractors import load_pymupdf
 
-from .api_registry import bound_provider, credential_ready, registry_data, resolve_vision_config_path, role_available, write_registry
+from .api_registry import MAGPIE_ID, bound_provider, credential_ready, registry_data, resolve_vision_config_path, role_available, write_registry
 from .general_model import (
     GENERAL_MODEL_PROVIDER_ID,
     general_model_config_path_for,
@@ -142,35 +142,43 @@ def save_vision_provider(
         None,
     )
     if existing is None:
+        if provider_id == MAGPIE_ID:
+            raise VisionAPIError("Magpie 接入已断开，请重新接入。")
         if len(providers) >= MAX_PROVIDER_COUNT:
             raise VisionAPIError(f"最多只能保存 {MAX_PROVIDER_COUNT} 个解析接口。")
         existing = {"id": provider_id}
         providers.append(existing)
 
-    name = str(updates.get("name") or "").strip()
-    model = str(updates.get("model") or "").strip()
+    managed = existing.get("managed") == "magpie"
+    defaults = existing if managed else {}
+    name = str(updates.get("name", defaults.get("name")) or "").strip()
+    model = str(updates.get("model", defaults.get("model")) or "").strip()
     api_key = str(updates.get("api_key") or "").strip()
     if not name or len(name) > 80:
         raise VisionAPIError("请填写 1–80 个字符的显示名称（会根据 API 地址自动生成，也可以自己修改）。")
     text_model = str(updates.get("text_model", existing.get("text_model", "")) or "").strip()
     if len(text_model) > 160 or (text_model and not text_model.isprintable()):
         raise VisionAPIError("翻译模型名称无效。")
-    if (not model and not text_model) or len(model) > 160:
+    if (not managed and not model and not text_model) or len(model) > 160:
         raise VisionAPIError("请填写有效的视觉模型名称。")
-    api_base = validated_url(existing.get("api_base") if existing.get("managed") else updates.get("api_base"))
-    api_key = api_key or stored_key_for_base(existing, api_base)
-    if len(api_key) > 8192:
-        raise VisionAPIError("API Key 过长。")
+    if managed:
+        # Saving a local name, switch or role never owns or requires the bridge credentials.
+        existing.pop("_discovered", None)
+        data.pop("magpie_hidden", None)
+    else:
+        api_base = validated_url(updates.get("api_base"))
+        api_key = api_key or stored_key_for_base(existing, api_base)
+        if len(api_key) > 8192:
+            raise VisionAPIError("API Key 过长。")
+        existing.update(api_base=api_base, api_key=api_key)
     existing.update(
         {
             "id": provider_id,
             "name": name,
             "api_type": "openai_compatible",
-            "api_base": api_base,
-            "api_key": api_key,
             "model": model,
             "text_model": text_model,
-            "enabled": bool(updates.get("enabled", True)),
+            "enabled": bool(updates.get("enabled", defaults.get("enabled", True))),
         }
     )
 
@@ -194,8 +202,11 @@ def delete_vision_provider(
         for item in data.get("providers", [])
         if isinstance(item, dict) and str(item.get("id")) != provider_id
     ]
-    if any(r.get("id") == provider_id and r.get("managed") == "magpie" for r in data["providers"]):
-        data["magpie_hidden"] = True
+    for row in data["providers"]:
+        if row.get("id") == provider_id and row.get("managed") == "magpie":
+            data.pop("magpie_hidden", None)
+            if row.get("_bridge_revision"):
+                data["magpie_hidden"] = row["_bridge_revision"]
     data["providers"] = providers
     eligible_ids = _eligible_provider_ids(providers)
     data["default_provider_id"] = eligible_ids[0] if eligible_ids else None

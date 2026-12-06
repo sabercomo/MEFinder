@@ -91,7 +91,7 @@ def read_general_model_config(
         try:
             provider = bound_provider(ledger, selected)
         except VisionAPIError:
-            return {**empty, "selected_provider_id": selected}
+            return {**empty, "selected_provider_id": selected, "requested_enabled": bool(data.get("enabled"))}
         return {**empty, "api_base": provider.api_base, "model": provider.model, "api_key": provider.api_key,
                 "use_env_proxy": provider.use_env_proxy, "enabled": bool(data.get("enabled")), "name": provider.name,
                 "selected_provider_id": selected}
@@ -123,6 +123,7 @@ def general_model_summary(
         "selected_provider_id": str(record.get("selected_provider_id") or ""),
         "configured": configured,
         "enabled": bool(record.get("enabled")) and configured,
+        "requested_enabled": bool(record.get("requested_enabled", record.get("enabled"))),
         "name": str(record.get("name") or "").strip() or DEFAULT_GENERAL_MODEL_NAME,
         "api_base": api_base,
         "model": model,
@@ -165,7 +166,7 @@ def save_general_model_config(
     path = Path(path)
     if "selected_provider_id" in updates:
         selected = str(updates.get("selected_provider_id") or "")
-        if selected or updates.get("enabled"):
+        if updates.get("enabled"):
             bound_provider(resolve_vision_config_path(path.parent.parent), selected)
         private_json(path, {"selected_provider_id": selected, "enabled": bool(updates.get("enabled"))})
         return general_model_summary(path)

@@ -13,6 +13,7 @@ from .openai_compatible import VisionAPIError, VisionProviderConfig, validated_u
 
 VISION_STORE = Path("config/vision_api.local.json")
 MAGPIE_ID = "magpie-agent"
+_DISCOVERED_MAGPIE = {"id": MAGPIE_ID, "name": "Magpie", "managed": "magpie", "enabled": True}
 
 
 def resolve_vision_config_path(root: Path | None = None) -> Path:
@@ -47,14 +48,18 @@ def magpie_connection() -> dict:
     """Read the one local Agent plugin connection; never forward it to a nonlocal host."""
     path = Path(os.environ.get("ME_FINDER_MAGPIE_CONNECTION") or Path.home() / ".config/mefinder/magpie-agent.json")
     try:
-        config = json.loads(path.read_text(encoding="utf-8"))
+        with path.open(encoding="utf-8") as stream:
+            config = json.load(stream)
+            stat = os.fstat(stream.fileno())
         base = validated_url(config["base_url"])
         key, models = config.get("api_key"), config.get("models")
         if not credential_ready(base, "") or not isinstance(key, str) or not key or not isinstance(models, list):
             return {}
         catalog = {m["id"]: m.get("images") is True for m in models
                    if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]}
-        return {"api_base": base, "api_key": key, "available_models": catalog}
+        # Scope a local dismissal to this bridge publication, not to a key or URL.
+        return {"api_base": base, "api_key": key, "available_models": catalog,
+                "_bridge_revision": f"{stat.st_dev}:{stat.st_ino}:{stat.st_mtime_ns}"}
     except (KeyError, OSError, TypeError, ValueError, VisionAPIError):
         return {}
 
@@ -70,8 +75,8 @@ def role_available(row: Mapping, *, translation: bool = False) -> bool:
     return model in catalog and (translation or catalog[model])
 
 
-def registry_data(path: Path) -> dict:
-    """Read the registry with an optional Magpie-managed connection overlaid."""
+def stored_registry(path: Path) -> dict:
+    """Read local preferences only, without adopting a discovered connection."""
     empty = {"providers": [], "auto_fallback_from_mineru": False, "default_provider_id": None}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -84,12 +89,31 @@ def registry_data(path: Path) -> dict:
     rows = data.setdefault("providers", [])
     if any(not isinstance(row, dict) for row in rows):
         raise VisionAPIError("自定义 API 列表含无效记录。")
+    return data
+
+
+def repair_legacy_agent_state(data: dict) -> bool:
+    """Remove only the untouched A2 discovery stub and its unscoped dismissal."""
+    rows = data["providers"]
+    repaired = _DISCOVERED_MAGPIE in rows
+    if repaired:
+        data["providers"] = [r for r in rows if r != _DISCOVERED_MAGPIE]
+    if isinstance(data.get("magpie_hidden"), bool):
+        del data["magpie_hidden"]
+        repaired = True
+    return repaired
+
+
+def registry_data(path: Path) -> dict:
+    """Overlay live connection data for use, keeping it separate from preferences."""
+    data = stored_registry(path)
+    repair_legacy_agent_state(data)
+    rows = data["providers"]
     bridge = magpie_connection()
-    managed = next((r for r in rows if isinstance(r, dict) and r.get("managed") == "magpie"), None)
-    if bridge and not managed and not data.get("magpie_hidden") and not any(
-        isinstance(r, dict) and r.get("id") == MAGPIE_ID for r in rows
-    ):
-        managed = {"id": MAGPIE_ID, "name": "Magpie", "managed": "magpie", "enabled": True}
+    managed = next((r for r in rows if r.get("managed") == "magpie"), None)
+    if (bridge and not managed and data.get("magpie_hidden") != bridge["_bridge_revision"]
+            and not any(r.get("id") == MAGPIE_ID for r in rows)):
+        managed = {**_DISCOVERED_MAGPIE, "_discovered": True}
         rows.append(managed)
     if managed:
         managed.update({"api_base": "", "api_key": "", **bridge})
@@ -98,8 +122,8 @@ def registry_data(path: Path) -> dict:
 
 def write_registry(path: Path, data: dict) -> None:
     """Save bindings, never copying the Agent's connection into the user's ledger."""
-    rows = [{k: v for k, v in r.items() if k not in ("api_key", "api_base", "available_models")}
-            if r.get("managed") == "magpie" else r for r in data["providers"]]
+    rows = [{k: v for k, v in r.items() if k not in ("api_key", "api_base", "available_models", "_bridge_revision")}
+            if r.get("managed") == "magpie" else r for r in data["providers"] if not r.get("_discovered")]
     private_json(path, {**data, "providers": rows})
 
 

@@ -1148,12 +1148,13 @@
       api_key: document.getElementById('vision-api-key').value.trim(),
       enabled: document.getElementById('vision-provider-enabled').checked
     };
-    if (!provider.api_base) {
+    var managed = document.getElementById('vision-api-base').readOnly;
+    if (!managed && !provider.api_base) {
       showToast('请先填写 API 地址');
       document.getElementById('vision-api-base').focus();
       return;
     }
-    if (!visionDraftHasUsableKey(provider)) {
+    if (!managed && !visionDraftHasUsableKey(provider)) {
       showToast('请填写 API Key');
       document.getElementById('vision-api-key').focus();
       return;
@@ -1161,7 +1162,7 @@
     var vision=document.getElementById('use-vision').checked, text=document.getElementById('use-translation').checked;
     provider.text_model=text ? document.getElementById('vision-text-model').value.trim() : '';
     if(!vision)provider.model='';
-    if(!vision&&!text){showToast('请至少选择一种用途');return;}
+    if(!managed&&!vision&&!text){showToast('请至少选择一种用途');return;}
     if(text&&!provider.text_model){showToast('请选择文本翻译模型');document.getElementById('vision-text-model').focus();return;}
     if (vision && !provider.model) {
       showToast('请填写或选择视觉模型');

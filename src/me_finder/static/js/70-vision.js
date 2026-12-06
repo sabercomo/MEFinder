@@ -999,12 +999,12 @@
     var providers=(parserStore.visionConfig.providers||[]).filter(function(p){return p.enabled&&p.configured;});
     picker.dataset.value=selected || '';
     var match=providers.find(function(p){return p.id===selected;});
-    picker.querySelector('.app-select-value').textContent=match ? match.name+' · '+match.model : '选择解析接口';
-    picker.querySelector('[role=listbox]').replaceChildren(...providers.map(function(p){
+    picker.querySelector('.app-select-value').textContent=match ? match.name+' · '+match.model : selected ? '原接口不可用' : '选择解析接口';
+    picker.querySelector('[role=listbox]').replaceChildren(...[{id:'',name:'不选择接口'}, ...providers].map(function(p){
       var b=document.createElement('button');b.type='button';b.className='app-select-option';b.setAttribute('role','option');
-      b.setAttribute('aria-selected',String(p.id===selected));b.dataset.value=p.id;b.textContent=p.name+' · '+p.model;return b;
+      b.setAttribute('aria-selected',String(p.id===selected));b.dataset.value=p.id;b.textContent=p.id ? p.name+' · '+p.model : p.name;return b;
     }));
-    if(!keepDraft)document.getElementById('general-model-enabled').checked=!!summary.enabled;
+    if(!keepDraft)document.getElementById('general-model-enabled').checked=!!summary.requested_enabled;
     updateGeneralModelStatus(summary);
     syncGeneralModelImportOption(!!summary.enabled);
   }

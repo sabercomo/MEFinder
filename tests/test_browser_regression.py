@@ -1106,6 +1106,70 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertEqual(options.count(), 0)
         self.assertIn("图像", page.locator("#vision-model-hint").inner_text())
 
+    def test_general_model_source_and_manage_are_separate_click_targets(self) -> None:
+        page = self.page
+        self.navigate("设置")
+        for width in (1280, 720):
+            page.set_viewport_size({"width": width, "height": 800})
+            page.get_by_role("tab", name="本地 OCR", exact=True).click()
+            manage = page.locator("#general-manage")
+            manage.scroll_into_view_if_needed()
+            trigger = page.locator("#general-source-trigger")
+            a, b = trigger.bounding_box(), manage.bounding_box()
+            self.assertTrue(a["x"] + a["width"] <= b["x"] + 1 or a["y"] + a["height"] <= b["y"] + 1,
+                            (width, a, b))
+            trigger.click()
+            clear = page.locator("#general-source-picker").get_by_role("option", name="不选择接口")
+            clear.click()
+            manage.click()
+            page.locator("#vision-api-settings").wait_for()
+            self.assertEqual(page.get_by_role("tab", name="自定义 API", exact=True).get_attribute("aria-selected"), "true")
+
+    def test_general_model_disables_after_its_source_was_deleted(self) -> None:
+        page = self.page
+        ledger = self.base_url + "/api/vision-providers"
+        general = self.base_url + "/api/general-model"
+        self.assertTrue(page.request.post(ledger, data={"action": "save_provider", "provider": {
+            "id": "source", "name": "本地模型", "api_base": "http://localhost/v1", "model": "vl",
+        }}).ok)
+        self.assertTrue(page.request.post(general, data={"enabled": True, "selected_provider_id": "source"}).ok)
+        self.assertTrue(page.request.post(ledger, data={"action": "delete_provider", "provider_id": "source"}).ok)
+        self.navigate("设置")
+        page.get_by_role("tab", name="本地 OCR", exact=True).click()
+        page.locator("#general-source-trigger").get_by_text("原接口不可用").wait_for()
+        self.assertTrue(page.locator("#general-model-enabled").is_checked())
+        page.locator('label[for=general-model-enabled]').click()
+        with page.expect_response(lambda r: r.url == general and r.request.method == "POST") as response:
+            page.locator("#general-model-save").click()
+        self.assertTrue(response.value.ok)
+        saved = response.value.json()
+        self.assertEqual((saved["selected_provider_id"], saved["enabled"], saved["requested_enabled"]),
+                         ("source", False, False))
+
+    def test_disconnected_agent_can_be_renamed_and_toggled_in_settings(self) -> None:
+        bridge = self.fixture.db.parent / "bridge.json"
+        with mock.patch.dict(os.environ, {"ME_FINDER_MAGPIE_CONNECTION": str(bridge)}):
+            bridge.write_text(json.dumps({"base_url": "http://localhost/v1", "api_key": "fixture",
+                                          "models": [{"id": "vl", "images": True}]}))
+            page = self.page
+            url = self.base_url + "/api/vision-providers"
+            self.assertTrue(page.request.post(url, data={"action": "save_provider", "provider": {
+                "id": "magpie-agent", "name": "Magpie", "model": "vl",
+            }}).ok)
+            bridge.unlink()
+            self.navigate("设置")
+            page.get_by_role("tab", name="自定义 API", exact=True).click()
+            row = page.locator('.vision-ledger-row[data-provider-id="magpie-agent"]')
+            row.get_by_role("button", name="编辑Magpie").click()
+            page.locator("#vision-provider-name").fill("离线网关")
+            page.locator("#vision-save-provider").click()
+            row.get_by_role("button", name="编辑离线网关").wait_for(timeout=3000)
+            row.locator(".ui-switch-track").click()
+            row.get_by_text("已停用", exact=True).wait_for()
+            result = page.request.get(url).json()["providers"][0]
+            self.assertEqual((result["name"], result["model"], result["enabled"], result["configured"]),
+                             ("离线网关", "vl", False, False))
+
     def test_a2_gateway_roles_and_empty_translation_state(self) -> None:
         self.navigate("设置")
         page = self.page

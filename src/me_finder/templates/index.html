@@ -897,11 +897,13 @@
                   <div class="settings-editor mineru-local-card">
                   <div class="settings-form settings-editor-form">
                     <div class="settings-field"><label for="general-source-trigger">解析接口</label>
-                      <div class="app-select translation-select" id="general-source-picker">
-                        <button id="general-source-trigger" class="app-select-trigger" aria-haspopup="listbox" aria-expanded="false" type="button"><span class="app-select-value">选择解析接口</span>⌄</button>
-                        <div role="listbox" aria-label="解析接口" class="app-select-menu"></div>
+                      <div class="translation-form-row">
+                        <div class="app-select translation-select" id="general-source-picker">
+                          <button id="general-source-trigger" class="app-select-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="general-source-options" type="button"><span class="app-select-value">选择解析接口</span>⌄</button>
+                          <div id="general-source-options" role="listbox" aria-label="解析接口" class="app-select-menu"></div>
+                        </div>
+                        <button type="button" id="general-manage" class="action-btn">管理自定义 API</button>
                       </div>
-                      <button type="button" id="general-manage" class="action-btn">管理自定义 API</button>
                     </div>
                     <div class="settings-field">
                       <label for="general-model-enabled">启用</label>

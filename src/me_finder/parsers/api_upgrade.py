@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from .api_registry import private_json, registry_data, resolve_vision_config_path, write_registry
+from .api_registry import private_json, repair_legacy_agent_state, resolve_vision_config_path, stored_registry, write_registry
 from .general_model import GENERAL_MODEL_PROVIDER_ID, resolve_general_model_config_path
 
 
@@ -16,7 +16,8 @@ def migrate_api_bindings(root: Path) -> None:
     general = resolve_general_model_config_path(root)
     translation = root / "config/text_translation.local.json"
     updates = []
-    data = registry_data(vision)
+    data = stored_registry(vision)
+    repaired = repair_legacy_agent_state(data)
     rows = data["providers"]
     def add(old: dict, origin: str, name: str, model: str, text: str) -> dict:
         existing = next((r for r in rows if r.get("migration_source") == origin), None)
@@ -52,7 +53,7 @@ def migrate_api_bindings(root: Path) -> None:
                 record["text_model"] = model
         updates.append((translation, {**tr, "mode": "bound", "provider_id": target,
                                       "model": "", "api_base": "", "api_key": ""}))
-    if updates:
+    if updates or repaired:
         write_registry(vision, data)
         for path, record in updates:
             private_json(path, record)
