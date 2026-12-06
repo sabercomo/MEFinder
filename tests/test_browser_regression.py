@@ -1052,6 +1052,60 @@ class BrowserRegressionTests(unittest.TestCase):
         page.set_viewport_size({"width": 375, "height": 720})
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth === innerWidth"))
 
+    def test_refresh_magpie_models_ignores_old_binding_but_typing_filters(self) -> None:
+        page = self.page
+        base = self.base_url + "/api/vision-providers"
+        self.assertTrue(page.request.post(base, data={"action": "save_provider", "provider": {
+            "id": "qwen", "name": "通义千问", "api_base": "https://example.invalid/v1",
+            "api_key": "fixture-only", "model": "qwen3.8-max",
+        }}).ok)
+        catalog = [{"id": "demo/camera-a", "supports_images": True}, {"id": "demo/camera-b"},
+                   {"id": "demo/text-only", "supports_images": False}]
+        requests = []
+
+        def models(route: Route) -> None:
+            requests.append(route.request.post_data_json["provider"])
+            route.fulfill(json={"models": catalog})
+
+        page.route("**/api/vision-providers/models", models)
+        self.navigate("设置")
+        page.get_by_role("tab", name="自定义 API", exact=True).click()
+        page.get_by_role("button", name="编辑通义千问").click()
+        page.get_by_role("button", name="API 地址预设").click()
+        page.get_by_role("option", name="Magpie（本机）").click()
+        field = page.locator("#vision-model")
+        refresh = page.locator("#vision-model-refresh")
+        options = page.locator("#vision-model-pop [role=option]")
+
+        def fetch() -> None:
+            with page.expect_response(lambda r: r.url.endswith("/vision-providers/models")):
+                refresh.click()
+            page.wait_for_function("!document.getElementById('vision-model-refresh').disabled")
+
+        self.assertEqual(requests, [])
+        fetch()
+        self.assertEqual(requests[0]["api_base"], "http://127.0.0.1:3425/v1")
+        self.assertEqual(requests[0]["api_key"], "")
+        self.assertEqual(field.input_value(), "qwen3.8-max")
+        self.assertEqual(options.all_text_contents(), ["demo/camera-a", "demo/camera-b"])
+        self.assertIn("已获取 3 个模型，视觉解析可选 2 个", page.locator("#vision-model-hint").inner_text())
+        field.fill("camera-b")
+        self.assertEqual(options.all_text_contents(), ["demo/camera-b"])
+        field.fill("no-match")
+        self.assertEqual(options.count(), 0)
+        self.assertIn("没有匹配当前输入", page.locator("#vision-model-hint").inner_text())
+        fetch()
+        self.assertEqual(options.count(), 2)
+        options.first.click()
+        self.assertEqual(field.input_value(), "demo/camera-a")
+        self.assertTrue(page.locator("#vision-model-pop").is_hidden())
+        self.assertEqual(page.request.get(base).json()["providers"][0]["model"], "qwen3.8-max")
+
+        catalog[:] = [{"id": "text-only", "supports_images": False}]
+        fetch()
+        self.assertEqual(options.count(), 0)
+        self.assertIn("图像", page.locator("#vision-model-hint").inner_text())
+
     def test_a2_gateway_roles_and_empty_translation_state(self) -> None:
         self.navigate("设置")
         page = self.page

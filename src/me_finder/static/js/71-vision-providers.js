@@ -266,17 +266,8 @@
   var visionModelActiveIndex = -1;
   var visionModelFlat = [];
 
-  function visionModelFiltered() {
-    var input = document.getElementById('vision-model');
-    var query = input ? input.value.trim().toLowerCase() : '';
-    if (!query) return parserStore.visionModelOptions;
-    var exactMatch = parserStore.visionModelOptions.some(function(item) { return item.id.toLowerCase() === query; });
-    if (exactMatch) return parserStore.visionModelOptions;
-    return parserStore.visionModelOptions.filter(function(item) {
-      return item.id.toLowerCase().indexOf(query) >= 0
-        || String(item.owned_by || '').toLowerCase().indexOf(query) >= 0;
-    });
-  }
+  // A saved model is the draft selection, not a search in the new gateway's catalog.
+  var visionModelQuery = '';
 
   function appendModelIcon(target,item) {
     var model=(item.id+' '+(item.owned_by||'')).toLowerCase();
@@ -307,10 +298,20 @@
     var pop = document.getElementById('vision-model-pop');
     var input = document.getElementById('vision-model');
     if (!pop) return;
-    // 模型列表保持纯平铺：不做能力分组、不打能力徽章。
-    // 模型名换代太快，任何硬编码清单都会过时误导；是否可用交给真实测连。
-    var items = visionModelFiltered().filter(function(m){return m.supports_images !== false;});
+    var catalog = parserStore.visionModelOptions;
+    // Lack of capability metadata is not evidence that image input is unsupported.
+    var eligible = catalog.filter(item => item.supports_images !== false);
+    var items = visionModelQuery ? eligible.filter(item =>
+      item.id.toLowerCase().includes(visionModelQuery) ||
+      String(item.owned_by || '').toLowerCase().includes(visionModelQuery)
+    ) : eligible;
     visionModelFlat = items;
+    if (visionModelPopOpen && catalog.length) {
+      var hint = !eligible.length ? '已获取 ' + catalog.length + ' 个模型，均未声明支持图像输入'
+        : !items.length ? '没有匹配当前输入的视觉模型，可清空输入或重新获取'
+        : '已获取 ' + catalog.length + ' 个模型，视觉解析可选 ' + eligible.length + ' 个';
+      setVisionModelHint(hint, '');
+    }
     if (!visionModelPopOpen || !items.length) {
       hideVisionPop(pop, input);
       return;
@@ -327,7 +328,9 @@
     revealVisionPop(pop, input);
   }
 
-  function openVisionModelPop() {
+  function openVisionModelPop(query = '') {
+    visionModelQuery = query.trim().toLowerCase();
+    visionModelActiveIndex = -1;
     closeVisionBasePop();
     visionModelPopOpen = true;
     renderVisionModelPop();
@@ -343,8 +346,8 @@
   function pickVisionModel(modelId) {
     var input = document.getElementById('vision-model');
     if (input) input.value = modelId || '';
-    closeVisionModelPop();
     if (input) input.focus();
+    closeVisionModelPop();
   }
 
   function visionModelKeydown(event) {
@@ -457,7 +460,6 @@
         if (!silent && options.text) openTextMenu(options.event);
         else if (!silent) {
           openVisionModelPop();
-          if (!visionModelFlat.length) setVisionModelHint('该接口没有返回支持图像输入的模型');
         }
       } else {
         setVisionModelHint('接口未返回模型，请手动填写模型名', '');
@@ -1287,9 +1289,8 @@
     openVisionBasePop();
   }
 
-  function handleVisionModelInput() {
-    visionModelActiveIndex = -1;
-    openVisionModelPop();
+  function handleVisionModelInput(event) {
+    openVisionModelPop(event.target.value);
   }
 
   var visionProvidersAPI = {
@@ -1323,7 +1324,7 @@
     closeBasePopup: closeVisionBasePop,
     baseKeydown: visionBaseKeydown,
     pickBase: pickVisionBase,
-    openModelPopup: openVisionModelPop,
+    openModelPopup: () => openVisionModelPop(),
     closeModelPopup: closeVisionModelPop,
     modelKeydown: visionModelKeydown,
     pickModel: pickVisionModel,
