@@ -644,6 +644,14 @@
   .detail-back-button svg { width: 16px; height: 16px; }
 }
 
+@media (min-width: 960px) {
+  .results-list-pane {
+    width: clamp(220px, var(--search-list-width, 420px), calc(100% - 320px));
+    min-width: 0;
+    border-right: 0;
+  }
+}
+
 /* ── Empty / placeholder states ────────────────────────────── */
 .empty-state {
   display: flex;

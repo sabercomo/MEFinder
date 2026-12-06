@@ -33,8 +33,10 @@ from src.me_finder.database import replace_source_in_database
 from src.me_finder.structured_reader import get_document_window
 from src.me_finder.alignment.text_alignment import generate_alignment
 from src.me_finder.components.alignment_runtime import ManagedAlignmentRuntime
+from src.me_finder.parsers.vision_api import save_vision_provider
 from src.me_finder.web import ManagedThreadingHTTPServer, make_handler
 from tests import test_materials, test_text_alignment
+from tests.test_text_translation import TranslationEndpoint
 
 try:
     from playwright.sync_api import Page, Route, sync_playwright
@@ -377,7 +379,7 @@ class BrowserRegressionTests(unittest.TestCase):
             self.assertEqual(reply.status, 200, reply.text())
         self.page.route("**/api/vision-providers/models", lambda route: route.fulfill(json={"models": []}))
         self.navigate("设置")
-        self.page.get_by_role("tab", name="其他解析 API").click()
+        self.page.get_by_role("tab", name="自定义 API").click()
         self.page.get_by_role("button", name="删除备用接口").wait_for()
         panel = self.page.locator("#vision-api-settings")
         editor = panel.locator("#vision-editor-card")
@@ -396,11 +398,12 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertTrue(edit_row.locator("#vision-editor-card").is_visible())
         self.assertEqual(edit.get_attribute("aria-expanded"), "true")
         self.assertEqual(editor.locator("#vision-api-key").input_value(), "")
-        fields = editor.locator(".settings-input, #vision-model-refresh")
+        fields = editor.locator(".settings-input:visible, #vision-model-refresh")
         self.assertEqual(fields.evaluate_all(
             "nodes => nodes.map(node => node.getBoundingClientRect().height)"
         ), [36] * 5)
         empty_models = editor.get_by_text("接口未返回模型，请手动填写模型名")
+        editor.locator("#vision-model-refresh").click()
         empty_models.wait_for()
         self.assertNotIn("is-ready", empty_models.get_attribute("class"))
         name = editor.locator("#vision-provider-name")
@@ -965,6 +968,213 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertTrue(page.locator("#appearance-card").is_visible())
         self.assertEqual(len(settings_posts), post_count)
 
+    def test_reading_settings_link_directly_to_translation_and_alignment(self) -> None:
+        page = self.page
+        self.navigate("设置")
+        nav = page.get_by_role("tablist", name="设置分类")
+        reading = nav.locator(".settings-nav-group", has_text="阅读")
+        tabs_in_reading = reading.evaluate("""heading => {
+            const labels = [];
+            for (let item = heading.nextElementSibling; item?.matches('[role=tab]'); item = item.nextElementSibling) {
+                labels.push(item.textContent.trim());
+            }
+            return labels;
+        }""")
+        self.assertTrue(reading.is_visible())
+        self.assertEqual(tabs_in_reading, ["阅读与检索", "文本翻译", "译本对齐"])
+        self.assertEqual(nav.get_by_role("tab", name="插件", exact=True).count(), 0)
+
+        nav.get_by_role("tab", name="文本翻译", exact=True).click()
+        self.assertTrue(page.get_by_role("tabpanel", name="文本翻译").is_visible())
+        self.assertTrue(page.locator("#tr-config").is_hidden())
+        nav.get_by_role("tab", name="译本对齐", exact=True).click()
+        self.assertTrue(page.locator("#text-alignment-settings").is_visible())
+        self.assertTrue(page.locator("#text-translation-settings").is_hidden())
+        self.assertTrue(page.get_by_role("button", name="译本对照", exact=True).is_visible())
+
+    def test_translation_settings_fill_the_available_width(self) -> None:
+        page = self.page
+        page.set_viewport_size({"width": 1660, "height": 900})
+        self.navigate("设置")
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        page.get_by_text("启用翻译", exact=True).click()
+        form = page.locator(".translation-config")
+        page.locator("#tr-config").wait_for()
+
+        def assert_width(mode: str, width: int) -> None:
+            bounds = form.evaluate("""form => {
+                const right = node => node.getBoundingClientRect().right;
+                const edge = right(form.parentElement);
+                return {
+                    formGap: edge - right(form),
+                    slotsGap: edge - right(form.querySelector('.translation-slots')),
+                    languageGap: right(form.querySelector('#tr-lang').parentElement) - right(form.querySelector('#tr-lang-trigger')),
+                    exteriorGap: right(form.closest('.settings-content')) - edge,
+                    documentWidth: document.documentElement.scrollWidth,
+                    overflow: form.scrollWidth - form.clientWidth,
+                };
+            }""")
+            self.assertAlmostEqual(bounds["formGap"], 0, delta=1, msg=(mode, width, bounds))
+
+            self.assertAlmostEqual(bounds["languageGap"], 0, delta=1, msg=(mode, width, bounds))
+            self.assertAlmostEqual(bounds["slotsGap"], 0, delta=1, msg=(mode, width, bounds))
+            self.assertGreater(bounds["exteriorGap"], 0)
+            self.assertEqual(bounds["documentWidth"], width)
+            self.assertLessEqual(bounds["overflow"], 1)
+
+        self.assertEqual(form.locator('input[type=url],input[type=password]').count(), 0)
+        assert_width("bound", 1660)
+        page.set_viewport_size({"width": 375, "height": 750})
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        assert_width("bound", 375)
+
+    def test_translation_prompt_is_a_full_multiline_editor(self) -> None:
+        page = self.page
+        self.navigate("设置")
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        page.get_by_text("启用翻译", exact=True).click()
+        page.locator(".translation-advanced summary").click()
+
+        prompt = page.get_by_role("textbox", name="系统提示词")
+        height = "node => node.offsetHeight"
+        self.assertEqual(prompt.evaluate(height), 192)
+        self.assertEqual(page.locator("#tr-lang-trigger").evaluate(height), 36)
+        self.assertEqual(prompt.evaluate("node => getComputedStyle(node).resize"), "vertical")
+        prompt.evaluate("node => node.scrollIntoView({block: 'center'})")
+        box = prompt.bounding_box()
+        x, y = box["x"] + box["width"] - 3, box["y"] + box["height"] - 3
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 48, steps=6)
+        page.mouse.up()
+        self.assertGreater(prompt.evaluate(height), 192)
+
+        page.set_viewport_size({"width": 375, "height": 720})
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth === innerWidth"))
+
+    def test_a2_gateway_roles_and_empty_translation_state(self) -> None:
+        self.navigate("设置")
+        page = self.page
+        page.get_by_role("tab", name="自定义 API", exact=True).click()
+        page.locator("#vision-add-provider").click()
+        editor = page.locator("#vision-editor-card")
+        page.locator("#vision-model").fill("chosen-vision")
+        for name, address in (("Magpie（本机）", "http://127.0.0.1:3425/v1"),
+                              ("CC Switch（本机）", "http://127.0.0.1:15721/v1/responses")):
+            editor.get_by_role("button", name="API 地址预设").click()
+            editor.get_by_role("option", name=name).click()
+            self.assertEqual(page.locator("#vision-api-base").input_value(), address)
+            self.assertEqual(page.locator("#vision-model").input_value(), "chosen-vision")
+        page.locator("#use-translation").check()
+        page.locator("#vision-text-model").fill("chosen-text")
+        page.locator("#use-vision").uncheck()
+        page.locator("#vision-provider-name").fill("测试网关")
+        page.locator("#vision-save-provider").click()
+        row = page.locator(".vision-ledger-row", has_text="测试网关")
+        row.wait_for()
+        self.assertFalse(page.locator("#vision-auto-fallback").is_enabled())
+        self.assertNotIn("chosen-vision", row.inner_text())
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        page.get_by_text("启用翻译", exact=True).click()
+        page.locator("#tr-provider-trigger").click()
+        with page.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method == "POST"):
+            page.get_by_role("option", name="测试网关 · chosen-text").click()
+        page.get_by_role("tab", name="自定义 API", exact=True).click()
+        row.locator(".ui-switch-track").click()
+        row.get_by_text("已停用", exact=True).wait_for()
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        page.get_by_role("button", name="前往添加接口").click()
+        editor.wait_for()
+        self.assertEqual(page.locator("#vision-provider-id").input_value(), "")
+
+    def test_a2_bound_translation_in_materials_and_search(self) -> None:
+        provider = TranslationEndpoint(self)
+        original = "Synthetic spectroscopy preserves 800 cm⁻¹ [23]."
+        replace_source_in_database(test_materials.document([original]), self.fixture.db, backup_existing=False)
+        page = self.page
+        self.assertTrue(page.request.post(self.base_url + "/api/materials", data={
+            "action": "collect", "tags": ["实验/表征"], "selections": [test_materials.selection(original)],
+        }).ok)
+        self.assertTrue(page.request.post(self.base_url + "/api/vision-providers", data={
+            "action": "save_provider", "provider": {"id": "local", "name": "本地", "model": "visual",
+            "text_model": "text-only", "api_base": provider.url, "api_key": "fixture-key"},
+        }).ok)
+        self.assertTrue(page.request.post(self.base_url + "/api/text-translation", data={
+            "enabled": True, "mode": "bound", "provider_id": "local",
+        }).ok)
+        page.reload()
+        self.navigate("素材库")
+        page.locator(".materials-excerpt-title").click()
+        detail = page.locator("#materials-detail")
+        detail.locator(".translation-trigger").click()
+        detail.get_by_text("本地 · text-only", exact=True).wait_for()
+        self.assertEqual(detail.locator(".materials-quote").inner_text(), original)
+        self.navigate("文献检索")
+        page.locator("#query").fill("Synthetic spectroscopy")
+        page.locator("#query").press("Enter")
+        page.locator(".result-row").first.click()
+        self.assertTrue(page.request.post(self.base_url + "/api/text-translation/cache/clear", data={}).ok)
+        provider.status = 503
+        page.locator("#detail-panel .translation-trigger").click()
+        retry = page.locator("#search-translation-result").get_by_role("button", name="重试")
+        retry.wait_for()
+        provider.status = 200
+        retry.focus()
+        retry.press("Enter")
+        page.locator("#search-translation-result").get_by_text(provider.output, exact=True).wait_for()
+        self.assertEqual(provider.requests[-1][2]["messages"][1]["content"], original)
+        self.assertEqual(provider.requests[-1][2]["model"], "text-only")
+        self.assertEqual(provider.requests[-1][1], "Bearer fixture-key")
+        result_list = page.locator("#search-results-pane")
+        initial_width = result_list.bounding_box()["width"]
+        page.locator("#search-resizer").press("ArrowLeft")
+        self.assertLess(result_list.bounding_box()["width"], initial_width)
+
+    def test_material_tag_delete_collapse_and_pane_resize(self) -> None:
+        page = self.page
+        original = "Synthetic passage for material tag deletion."
+        replace_source_in_database(test_materials.document([original]), self.fixture.db, backup_existing=False)
+        materials = self.base_url + "/api/materials"
+        self.assertTrue(page.request.post(materials, data={
+            "action": "collect", "tags": ["实验/表征", "保留"], "selections": [test_materials.selection(original)],
+        }).ok)
+        self.navigate("素材库")
+        page.locator(".materials-excerpt-title").click()
+        sidebar = page.locator("#materials-sidebar")
+        sidebar.wait_for()
+        initial = sidebar.bounding_box()["width"]
+        splitter = page.locator("#materials-tags-resizer")
+        splitter.press("ArrowRight")
+        self.assertGreater(sidebar.bounding_box()["width"], initial)
+        splitter.press("Home")
+        self.assertEqual(sidebar.bounding_box()["width"], initial)
+        detail = page.locator("#materials-detail")
+        detail.wait_for()
+        detail_width = detail.bounding_box()["width"]
+        grip = page.locator("#materials-detail-resizer").bounding_box()
+        page.mouse.move(grip["x"] + 2, grip["y"] + 40)
+        page.mouse.down()
+        page.mouse.move(grip["x"] - 52, grip["y"] + 40, steps=5)
+        page.mouse.up()
+        self.assertGreater(detail.bounding_box()["width"], detail_width)
+
+        page.get_by_role("button", name="收起标签目录").click()
+        self.assertTrue(sidebar.is_hidden())
+        self.assertTrue(splitter.is_hidden())
+        page.get_by_role("button", name="展开标签").click()
+        self.assertTrue(sidebar.is_visible())
+        page.get_by_role("button", name="删除标签 实验", exact=True).click()
+        dialog = page.locator("#app-dialog")
+        self.assertIn("1 个子标签", dialog.inner_text())
+        self.assertIn("1 条素材", dialog.inner_text())
+        dialog.get_by_role("button", name="取消").click()
+        page.get_by_role("button", name="删除标签 实验", exact=True).click()
+        dialog.get_by_role("button", name="删除标签及子标签").click()
+        page.get_by_role("button", name="删除标签 实验", exact=True).wait_for(state="detached")
+        self.assertEqual(page.request.get(materials).json()["material_tags"], [{"path": "保留"}])
+        self.assertEqual(page.locator(".materials-text-preview").inner_text(), original)
+        self.assert_hidden_really_hidden("material pane actions")
+
     def test_saved_material_formulas_render_without_changing_the_excerpt(self) -> None:
         source = (
             r"加入 \(\mathrm{H}_{2}\mathrm{O}_{2}\)，复核 H₂O₂。成本 $10 至 $20，未识别的公式 $\unknown_{2}$。"
@@ -1512,6 +1722,7 @@ class BrowserRegressionTests(unittest.TestCase):
 
     def test_switching_alignment_model_keeps_exactly_one_choice_and_persists(self) -> None:
         self.navigate("设置")
+        self.page.get_by_role("tab", name="译本对齐", exact=True).click()
         radios = self.model_radios()
         radios.first.wait_for()
         self.wait_until(lambda: self.checked_models() == ["minilm-l12-v2"], "default model not selected")
@@ -1566,6 +1777,7 @@ class BrowserRegressionTests(unittest.TestCase):
         self.page.reload(wait_until="domcontentloaded")
         self.wait_until(lambda: bool(held), "start-up did not request preferences")
         self.navigate("设置")
+        self.page.get_by_role("tab", name="译本对齐", exact=True).click()
         self.model_radios().first.wait_for()
         self.assertTrue(self.page.evaluate("() => !!settingsStore.preferencesLoadPromise"))
         self.wait_until(lambda: self.checked_models() == ["minilm-l12-v2"], "default model not selected")

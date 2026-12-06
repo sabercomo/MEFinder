@@ -80,6 +80,9 @@ LEGACY_BODY_LIMITS = {
     "/api/import-upload/finish": (64 * 1024, False),
     "/api/import-upload/cancel": (64 * 1024, False),
     "/api/materials": (36 * 1024 * 1024, False),
+    "/api/text-translation": (32 * 1024, False),
+    "/api/text-translation/models": (32 * 1024, False),
+    "/api/text-translation/translate": (128 * 1024, False),
 }
 
 
@@ -111,7 +114,8 @@ class AssembledRouteTableTests(unittest.TestCase):
     def test_derived_policy_sets_equal_the_legacy_hand_written_sets(self) -> None:
         self.assertEqual(self.table.raw_body_post_paths, LEGACY_RAW_BODY_POST_PATHS)
         self.assertEqual(
-            self.table.data_root_mutating_post_paths, LEGACY_DATA_ROOT_MUTATING_POST_PATHS | {"/api/materials"}
+            self.table.data_root_mutating_post_paths,
+            LEGACY_DATA_ROOT_MUTATING_POST_PATHS | {"/api/materials", "/api/text-translation"},
         )
 
     def test_body_limits_are_declared_on_their_routes(self) -> None:

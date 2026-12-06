@@ -1,0 +1,95 @@
+"""A2: the model used for translation must not leak into PDF parsing."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from src.me_finder.parsers.api_registry import MAGPIE_ID, bound_provider
+from src.me_finder.parsers.api_upgrade import migrate_api_bindings
+from src.me_finder.parsers.general_model import resolve_general_model_config_path
+from src.me_finder.parsers.openai_compatible import VisionAPIError
+from src.me_finder.parsers.vision_api import (
+    delete_vision_provider, discover_vision_models, save_vision_provider, save_vision_policy, vision_config_summary,
+)
+
+
+class RoleBindingsTests(unittest.TestCase):
+    def test_text_only_excluded_from_fallback(self):
+        with TemporaryDirectory() as root:
+            path = Path(root) / "providers.json"
+            summary = save_vision_provider({"id": "text", "name": "翻译", "api_base": "http://localhost/v1",
+                                            "model": "", "text_model": "text-1"}, path)
+            self.assertFalse(summary["has_configured_provider"])
+            self.assertEqual(bound_provider(path, "text", translation=True).model, "text-1")
+            with self.assertRaises(VisionAPIError):
+                bound_provider(path, "text")
+            with self.assertRaises(VisionAPIError):
+                save_vision_policy({"auto_fallback_from_mineru": True}, path)
+
+    def test_managed_agent_preserves_roles_across_disconnect_and_catalog_changes(self):
+        with TemporaryDirectory() as tmp:
+            bridge = Path(tmp) / "agent.json"
+            path = Path(tmp) / "providers.json"
+            original = {"base_url": "http://localhost/v1", "api_key": "synthetic-agent-key",
+                        "models": [{"id": "vision", "images": True}, {"id": "translate", "images": False}]}
+            with patch.dict("os.environ", {"ME_FINDER_MAGPIE_CONNECTION": str(bridge)}):
+                bridge.write_text(json.dumps(original))
+                row = {"id": MAGPIE_ID, "name": "Magpie", "model": "vision", "text_model": "translate"}
+                saved = save_vision_provider(row, path)
+                self.assertEqual(len(saved["providers"]), 1)
+                self.assertTrue(saved["providers"][0]["text_configured"])
+                self.assertEqual(bound_provider(path, MAGPIE_ID).api_key, original["api_key"])
+                self.assertNotIn(original["api_key"], path.read_text())
+                self.assertNotIn(original["api_key"], json.dumps(saved))
+                discovered = discover_vision_models({"id": MAGPIE_ID}, path)["models"]
+                self.assertEqual({x["id"]: x["supports_images"] for x in discovered}, {"translate": False, "vision": True})
+                bridge.write_text(json.dumps({**original, "models": original["models"][:1]}))
+                with self.assertRaises(VisionAPIError):
+                    bound_provider(path, MAGPIE_ID, translation=True)
+                self.assertEqual(bound_provider(path, MAGPIE_ID).model, "vision")
+                bridge.unlink()
+                with self.assertRaises(VisionAPIError):
+                    bound_provider(path, MAGPIE_ID)
+                bridge.write_text(json.dumps(original))
+                self.assertEqual(bound_provider(path, MAGPIE_ID, translation=True).model, "translate")
+                delete_vision_provider(MAGPIE_ID, path)
+                self.assertEqual(vision_config_summary(path)["providers"], [])
+
+    def test_migration_keeps_separate_credentials_and_is_idempotent(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "config"
+            folder.mkdir()
+            ledger = folder / "vision_api.local.json"
+            addr = "http://localhost/v1"
+            save_vision_provider({"id": "prior", "name": "解析", "api_base": addr, "api_key": "first",
+                                  "model": "vision"}, ledger)
+            general = resolve_general_model_config_path(root)
+            general.write_text(json.dumps({"api_base": addr, "api_key": "second", "model": "local-vl", "enabled": True}))
+            tr = folder / "text_translation.local.json"
+            tr.write_text(json.dumps({"mode": "custom", "api_base": addr, "api_key": "third",
+                                      "model": "text", "enabled": True, "target_lang": "en"}))
+            migrate_api_bindings(root)
+            before = [f.read_bytes() for f in (ledger, tr, general)]
+            migrate_api_bindings(root)
+            self.assertEqual(before, [f.read_bytes() for f in (ledger, tr, general)])
+            self.assertEqual(len(vision_config_summary(ledger)["providers"]), 3)
+            self.assertEqual(bound_provider(ledger, "prior").api_key, "first")
+            self.assertEqual(bound_provider(ledger, json.loads(general.read_text())["selected_provider_id"]).api_key, "second")
+            config = json.loads(tr.read_text())
+            self.assertEqual((config["mode"], config["target_lang"], config["api_key"]), ("bound", "en", ""))
+            self.assertEqual(bound_provider(ledger, config["provider_id"], translation=True).api_key, "third")
+            self.assertNotIn("api_key", json.loads(general.read_text()))
+
+    def test_migration_reuses_exact_id_without_replacing_vision_model(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / "config/vision_api.local.json"
+            save_vision_provider({"id": "shared", "name": "接口", "api_base": "http://localhost/v1",
+                                  "model": "old-vl"}, ledger)
+            (ledger.parent / "text_translation.local.json").write_text(json.dumps(
+                {"mode": "reuse", "provider_id": "shared", "model": "old-text"}))
+            migrate_api_bindings(root)
+            self.assertEqual(bound_provider(ledger, "shared").model, "old-vl")
+            self.assertEqual(bound_provider(ledger, "shared", translation=True).model, "old-text")

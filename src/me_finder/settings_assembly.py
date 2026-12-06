@@ -21,10 +21,12 @@ from .parsers.mineru_api import (
     test_mineru_connection, test_mineru_credential,
 )
 from .parser_settings_controller import ParserSettingsController
+from .parsers.api_upgrade import migrate_api_bindings
 from .parsers.statistics import build_parser_statistics
 from .pdf.import_service import scan_directories_for_documents
 from .preferences import read_preferences, resolve_preferences_path, save_preferences
 from .preferences_controller import PreferencesController
+from .text_translation.controller import TextTranslationController
 from .parsers.vision_api import (
     delete_vision_provider, discover_vision_models, resolve_vision_config_path,
     save_vision_policy, save_vision_provider, test_vision_provider,
@@ -37,6 +39,7 @@ class SettingsAssembly:
     preferences_controller: PreferencesController
     parser_settings_controller: ParserSettingsController
     managed: ManagedComponents
+    text_translation: TextTranslationController
 
 
 def assemble_settings(
@@ -48,6 +51,10 @@ def assemble_settings(
     """Build local settings and managed components in the original order."""
 
     root = context.paths.runtime_root
+    try:
+        migrate_api_bindings(root)
+    except (OSError, ValueError, RuntimeError):
+        logging.exception("Custom API migration deferred; original settings retained")
     index_runtime = imports.index_runtime
     mineru_account_service = imports.mineru_account_service
     preferences_controller = PreferencesController(
@@ -120,6 +127,7 @@ def assemble_settings(
         preferences_controller=preferences_controller,
         parser_settings_controller=parser_settings_controller,
         managed=managed,
+        text_translation=TextTranslationController(root),
     )
 
 

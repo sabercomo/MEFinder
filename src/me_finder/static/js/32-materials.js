@@ -8,6 +8,11 @@
   const side = document.getElementById('materials-tags');
   const list = document.getElementById('materials-excerpts');
   const detail = document.getElementById('materials-detail');
+  const detailResizer = document.getElementById('materials-detail-resizer');
+  const sidebar = document.getElementById('materials-sidebar');
+  const tagsResizer = document.getElementById('materials-tags-resizer');
+  const collapseTags = document.getElementById('materials-collapse-tags');
+  const expandTags = document.getElementById('materials-expand-tags');
   const filter = document.getElementById('materials-filter');
   const typeFilter = document.getElementById('materials-type');
   const typeTrigger = typeFilter.querySelector('.app-select-trigger');
@@ -29,6 +34,7 @@
   let locating = false;
   let request = 0;
   let loadRequest = 0;
+  let focusTagAfterRefresh = null;
 
   const notice = (message, type = 'success') => showToast(message, type);
   const report = message => notice(message, 'danger');
@@ -118,6 +124,47 @@
     render();
   }
 
+  async function deleteTag(path, trigger) {
+    const inBranch = value => value === path || value.startsWith(path + '/');
+    const children = snapshot.material_tags.filter(row => row.path !== path && inBranch(row.path)).length;
+    const texts = new Set(snapshot.material_excerpt_tags.filter(row => inBranch(row.path)).map(row => row.excerpt_id));
+    const images = new Set(snapshot.material_image_tags.filter(row => inBranch(row.path)).map(row => row.digest));
+    const count = texts.size + images.size;
+    const message = (children ? '同时删除下方 ' + children + ' 个子标签。' : '')
+      + (count ? '将从 ' + count + ' 条素材移除此处的标签。' : '此标签下没有素材。')
+      + '不会删除任何素材，仍可在「全部语料」中找到。';
+    const ok = await showAppConfirm(message, {
+      title: '删除标签「' + displayPath(path) + '」', tone: 'danger', compact: true,
+      confirmText: children ? '删除标签及子标签' : '删除标签', focusCancel: true,
+    });
+    if (!ok) return;
+    trigger.disabled = true;
+    try {
+      const {deleted_tags} = await post({action: 'delete_tag', path});
+      for (const tag of expanded) if (inBranch(tag)) expanded.delete(tag);
+      if (inBranch(active)) {
+        active = parentPath(path);
+        reveal(active);
+      }
+      focusTagAfterRefresh = active;
+      global.dispatchEvent(new Event('mefinder-materials-change'));
+      notice(deleted_tags ? '已删除 ' + deleted_tags + ' 个标签' : '该标签已不存在');
+    } catch (failure) {
+      report(failure.message);
+    } finally {
+      trigger.disabled = false;
+    }
+  }
+
+  function setTagsCollapsed(collapsed) {
+    sidebar.hidden = tagsResizer.hidden = collapsed;
+    expandTags.hidden = !collapsed;
+    layout.classList.toggle('tags-collapsed', collapsed);
+    collapseTags.setAttribute('aria-expanded', String(!collapsed));
+    expandTags.setAttribute('aria-expanded', String(!collapsed));
+    (collapsed ? expandTags : collapseTags).focus({preventScroll: true});
+  }
+
   function tagLine(path, total, children) {
     const line = node('div', 'materials-tag-line');
     line.classList.toggle('active', active === path);
@@ -151,6 +198,24 @@
       add.setAttribute('aria-label', '在 ' + displayPath(path) + ' 下新建子标签');
       add.addEventListener('click', () => createTag(path));
       line.appendChild(add);
+    }
+    if (path) {
+      const remove = button('', 'materials-tree-control materials-delete-tag');
+      remove.title = '删除标签';
+      remove.setAttribute('aria-label', '删除标签 ' + displayPath(path));
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      icon.setAttribute('viewBox', '0 0 20 20');
+      icon.setAttribute('aria-hidden', 'true');
+      const outline = document.createElementNS(icon.namespaceURI, 'path');
+      outline.setAttribute('d', 'M4 6h12M8 6V4h4v2m-7 0 1 10h8l1-10M8 9v4m4-4v4');
+      outline.setAttribute('fill', 'none');
+      outline.setAttribute('stroke', 'currentColor');
+      outline.setAttribute('stroke-linecap', 'round');
+      outline.setAttribute('stroke-linejoin', 'round');
+      icon.append(outline);
+      remove.append(icon);
+      remove.addEventListener('click', () => deleteTag(path, remove));
+      line.appendChild(remove);
     }
     return line;
   }
@@ -191,6 +256,12 @@
     }
     side.replaceChildren(tagLine('', items.length, false), branch(''));
     side.scrollTop = scroll;
+    if (focusTagAfterRefresh !== null) {
+      const focusedPath = focusTagAfterRefresh === active ? active : '';
+      focusTagAfterRefresh = null;
+      Array.from(side.querySelectorAll('[data-tag-path]'))
+        .find(el => el.dataset.tagPath === focusedPath)?.focus({preventScroll: true});
+    }
     const query = filter.value.trim().toLowerCase();
     visible = itemsWithTags.filter(excerpt => (!active || excerpt.includes.has(active))
       && (typeFilter.dataset.value === 'all' || typeFilter.dataset.value === (excerpt.digest ? 'image' : 'text'))
@@ -258,28 +329,41 @@
     return group;
   }
 
+  function detailSection(label, action, body) {
+    const section = node('section', 'materials-detail-section');
+    const header = node('div', 'materials-detail-section-head');
+    header.append(node('h4', '', label), action);
+    section.append(header, body);
+    return section;
+  }
+
   function renderDetail(excerpt) {
+    const excerptId = excerpt ? String(excerpt.excerpt_id) : '';
+    const scrollTop = detail.dataset.excerptId === excerptId
+      ? detail.querySelector('.materials-detail-scroll')?.scrollTop || 0 : 0;
+    detail.dataset.excerptId = excerptId;
     detail.replaceChildren();
-    detail.hidden = !excerpt;
+    detail.hidden = detailResizer.hidden = !excerpt;
+    detail.classList.toggle('materials-text-detail', !!excerpt);
     if (!excerpt) return;
-    detail.append(node('h3', '', excerpt.title), node('p', 'materials-secondary', citation(excerpt)));
-    if (locating) detail.appendChild(node('p', 'materials-secondary', '正在核对出处…'));
+    const content = node('div', 'materials-detail-scroll');
+    content.append(node('h3', '', excerpt.title), node('p', 'materials-secondary', citation(excerpt)));
+    if (locating) content.appendChild(node('p', 'materials-secondary', '正在核对出处…'));
     const warning = location?.status === 'source_deleted' ? '原书已删除'
       : location?.status === 'text_changed' ? '原文已变，无法确认当前位置'
         : location?.error;
-    if (warning) detail.appendChild(node('p', 'materials-error', warning + ' · 保留收集时的出处'));
+    if (warning) content.appendChild(node('p', 'materials-error', warning + ' · 保留收集时的出处'));
     const quote = node('blockquote', 'materials-quote');
     appendPassage(quote, excerpt.text);
-    detail.append(quote, node('h4', '', '标签'), chips(excerpt.tags));
-    detail.append(node('h4', '', '备注'),
-      node('p', 'materials-note', excerpt.note || '暂无备注'));
-    const actions = node('div', 'materials-form-actions');
+    content.append(quote);
+    const actions = node('div', 'materials-form-actions materials-detail-actions');
+    global.MEFinder.textTranslation?.attach('materials', excerpt.excerpt_id, excerpt.text, content, actions);
     const copy = button('复制出处');
     copy.addEventListener('click', () => navigator.clipboard.writeText(citation(excerpt))
       .then(() => notice('已复制出处'), failure => report(failure.message)));
-    const edit = button('编辑标签');
+    const edit = button('编辑标签', 'materials-detail-edit');
     edit.addEventListener('click', () => openDialog({excerpt, onSaved: () => notice('已保存标签'), onError: report}));
-    const note = button('编辑备注');
+    const note = button('编辑备注', 'materials-detail-edit');
     note.addEventListener('click', () => editNote(excerpt));
     const open = button('打开原文', 'action-btn primary');
     open.disabled = locating || !location?.reader;
@@ -293,8 +377,12 @@
         if (resolved.reader) await global.MEFinderReader.open({...resolved.reader, returnLabel: '素材库'});
       } catch (failure) { report(failure.message); }
     });
-    actions.append(copy, edit, note, open);
-    detail.appendChild(actions);
+    content.append(detailSection('标签', edit, excerpt.tags.length ? chips(excerpt.tags)
+      : node('p', 'materials-secondary', '无标签')),
+    detailSection('备注', note, node('p', 'materials-note', excerpt.note || '暂无备注')));
+    actions.append(copy, open);
+    detail.append(content, actions);
+    content.scrollTop = scrollTop;
   }
 
   function editNote(excerpt) {
@@ -364,7 +452,7 @@
       if (sequence === request) {
         locating = false;
         render();
-        if (matchMedia('(max-width: 940px)').matches) {
+        if (matchMedia('(max-width: 959px)').matches) {
           detail.scrollIntoView({block: 'nearest'});
         }
       }
@@ -424,7 +512,8 @@
   }
 
   function renderImageDetail(image) {
-    detail.hidden = false;
+    detail.hidden = detailResizer.hidden = false;
+    detail.classList.remove('materials-text-detail');
     const origin = JSON.parse(image.origin);
     detail.replaceChildren(node('h3', '', image.title), imageDetailPreview(image));
     if (origin.source_id) {
@@ -882,6 +971,8 @@
 
   document.getElementById('materials-nav').addEventListener('click', () => navigateTo('materials'));
   document.getElementById('materials-new-tag').addEventListener('click', () => createTag(''));
+  collapseTags.addEventListener('click', () => setTagsCollapsed(true));
+  expandTags.addEventListener('click', () => setTagsCollapsed(false));
   filter.addEventListener('input', render);
   bindMaterialSelect(typeFilter, value => {
     selectMaterialOption(typeFilter, value, '素材类型');

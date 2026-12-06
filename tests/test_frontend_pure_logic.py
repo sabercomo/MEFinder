@@ -1838,13 +1838,15 @@ class MineruLocalDisplayTests(unittest.TestCase):
             "stopHidden": True,
         })
 
-    def test_save_generates_provider_and_model_name(self):
+    def test_shared_endpoint_name_does_not_include_its_vision_model(self):
         tail = r"""
         var fields = {
           'vision-provider-id':{value:''},
           'vision-provider-name':{value:''},
           'vision-api-base':{value:'https://dashscope.aliyuncs.com/compatible-mode/v1'},
           'vision-model':{value:'qwen-vl-ocr'},
+          'use-vision':{checked:true}, 'use-translation':{checked:false},
+          'vision-text-model':{value:''},
           'vision-api-key':{value:'secret'},
           'vision-provider-enabled':{checked:true},
           'vision-save-hint':{textContent:''},
@@ -1869,7 +1871,7 @@ class MineruLocalDisplayTests(unittest.TestCase):
         """
         self.assertEqual(
             _vision_eval(tail),
-            ["通义千问 · qwen-vl-ocr", "通义千问 · qwen-vl-ocr"],
+            ["通义千问", "通义千问"],
         )
 
     def test_vlm_option_is_hidden_only_when_hardware_is_not_qualified(self):

@@ -186,8 +186,8 @@ class VisionAPIConfigTests(unittest.TestCase):
             save_vision_provider(
                 {
                     "id": provider_id,
-                    "name": "千问（中转）",
-                    "api_base": "https://relay.example.test/v1",
+                    "name": "千问（重命名）",
+                    "api_base": "https://example.test/v1/",
                     "model": "qwen-vl-test",
                     "api_key": "",
                     "enabled": True,
@@ -196,6 +196,25 @@ class VisionAPIConfigTests(unittest.TestCase):
             )
             stored = read_vision_config_data(path)
             self.assertEqual(stored["providers"][0]["api_key"], "secret-key")
+
+    def test_changing_vision_gateway_does_not_reuse_saved_key(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "vision_api.local.json"
+            summary = self._save_provider(path, name="旧接口", host="old.example.test")
+            update = {
+                "id": summary["providers"][0]["id"],
+                "name": "新网关",
+                "api_base": "http://127.0.0.1:15721/v1/responses",
+                "model": "chosen-vision-model",
+            }
+            with patch("src.me_finder.parsers.vision_api.list_models") as list_models:
+                discover_vision_models(update, path)
+                self.assertEqual(list_models.call_args.args[:2], (update["api_base"], ""))
+                discover_vision_models({**update, "api_key": "new-key"}, path)
+                self.assertEqual(list_models.call_args.args[:2], (update["api_base"], "new-key"))
+            saved = save_vision_provider(update, path)["providers"][0]
+            self.assertFalse(saved["has_api_key"])
+            self.assertEqual(saved["model"], update["model"])
 
     def test_paid_fallback_automatically_uses_the_first_configured_provider(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -681,7 +700,7 @@ class VisionAPIConfigTests(unittest.TestCase):
                 result = discover_vision_models(
                     {
                         "id": provider_id,
-                        "api_base": "https://relay.example.test/v1",
+                        "api_base": "https://example.test/v1/",
                         "api_key": "",
                     },
                     path,
@@ -694,7 +713,7 @@ class VisionAPIConfigTests(unittest.TestCase):
             )
             self.assertEqual(
                 opener.request.full_url,
-                "https://relay.example.test/v1/models",
+                "https://example.test/v1/models",
             )
             self.assertNotIn(
                 "stored-secret",

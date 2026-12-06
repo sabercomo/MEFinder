@@ -27,6 +27,7 @@ from ..import_resume import (
 )
 from ..pdf.extractors import load_pymupdf
 
+from .api_registry import bound_provider, credential_ready, registry_data, resolve_vision_config_path, role_available, write_registry
 from .general_model import (
     GENERAL_MODEL_PROVIDER_ID,
     general_model_config_path_for,
@@ -37,6 +38,7 @@ from .openai_compatible import (
     VisionAPIError,
     VisionProviderConfig,
     list_models,
+    stored_key_for_base,
     validated_url,
 )
 
@@ -54,36 +56,8 @@ MAX_PROVIDER_COUNT = 12
 ProgressCallback = Callable[[Dict[str, object]], None]
 
 
-def resolve_vision_config_path(root: Optional[Path] = None) -> Path:
-    override = os.environ.get("ME_FINDER_VISION_CONFIG", "").strip()
-    if override:
-        return Path(override)
-    if root is not None:
-        return Path(root) / DEFAULT_VISION_CONFIG_PATH
-    return DEFAULT_VISION_CONFIG_PATH
-
-
-def read_vision_config_data(
-    path: Path = DEFAULT_VISION_CONFIG_PATH,
-) -> Dict[str, object]:
-    path = Path(path)
-    if not path.exists():
-        return {
-            "providers": [],
-            "default_provider_id": None,
-            "auto_fallback_from_mineru": False,
-        }
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise VisionAPIError("其他解析 API 配置文件无法读取。") from exc
-    if not isinstance(data, dict):
-        raise VisionAPIError("其他解析 API 配置必须是 JSON 对象。")
-    providers = data.get("providers")
-    if not isinstance(providers, list):
-        data["providers"] = []
-    data["auto_fallback_from_mineru"] = bool(data.get("auto_fallback_from_mineru"))
-    return data
+def read_vision_config_data(path: Path = DEFAULT_VISION_CONFIG_PATH) -> Dict[str, object]:
+    return registry_data(Path(path))
 
 
 def _provider_summary(provider: Mapping[str, object]) -> Dict[str, object]:
@@ -95,11 +69,10 @@ def _provider_summary(provider: Mapping[str, object]) -> Dict[str, object]:
         "api_base": str(provider.get("api_base") or ""),
         "model": str(provider.get("model") or ""),
         "enabled": bool(provider.get("enabled", True)),
-        "configured": bool(
-            api_key
-            and str(provider.get("api_base") or "").strip()
-            and str(provider.get("model") or "").strip()
-        ),
+        "managed": provider.get("managed") == "magpie",
+        "text_model": str(provider.get("text_model") or ""),
+        "text_configured": role_available(provider, translation=True),
+        "configured": role_available(provider),
         "has_api_key": bool(api_key),
     }
 
@@ -147,25 +120,8 @@ def _eligible_provider_ids(providers: object) -> list[str]:
         if isinstance(item, dict)
         and str(item.get("id") or "").strip()
         and item.get("enabled", True)
-        and str(item.get("api_key") or "").strip()
-        and str(item.get("api_base") or "").strip()
-        and str(item.get("model") or "").strip()
+        and role_available(item)
     ]
-
-
-def _write_vision_config(path: Path, data: Mapping[str, object]) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(dict(data), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    try:
-        temporary.chmod(0o600)
-    except OSError:
-        pass
-    temporary.replace(path)
 
 
 def save_vision_provider(
@@ -196,31 +152,34 @@ def save_vision_provider(
     api_key = str(updates.get("api_key") or "").strip()
     if not name or len(name) > 80:
         raise VisionAPIError("请填写 1–80 个字符的显示名称（会根据 API 地址自动生成，也可以自己修改）。")
-    if not model or len(model) > 160:
+    text_model = str(updates.get("text_model", existing.get("text_model", "")) or "").strip()
+    if len(text_model) > 160 or (text_model and not text_model.isprintable()):
+        raise VisionAPIError("翻译模型名称无效。")
+    if (not model and not text_model) or len(model) > 160:
         raise VisionAPIError("请填写有效的视觉模型名称。")
+    api_base = validated_url(existing.get("api_base") if existing.get("managed") else updates.get("api_base"))
+    api_key = api_key or stored_key_for_base(existing, api_base)
+    if len(api_key) > 8192:
+        raise VisionAPIError("API Key 过长。")
     existing.update(
         {
             "id": provider_id,
             "name": name,
             "api_type": "openai_compatible",
-            "api_base": validated_url(updates.get("api_base")),
+            "api_base": api_base,
+            "api_key": api_key,
             "model": model,
+            "text_model": text_model,
             "enabled": bool(updates.get("enabled", True)),
         }
     )
-    if api_key:
-        if len(api_key) > 8192:
-            raise VisionAPIError("API Key 过长。")
-        existing["api_key"] = api_key
-    elif "api_key" not in existing:
-        existing["api_key"] = ""
 
     data["providers"] = providers
     eligible_ids = _eligible_provider_ids(providers)
     data["default_provider_id"] = eligible_ids[0] if eligible_ids else None
     if not eligible_ids or not previously_eligible_ids:
         data["auto_fallback_from_mineru"] = False
-    _write_vision_config(Path(path), data)
+    write_registry(Path(path), data)
     return vision_config_summary(Path(path))
 
 
@@ -235,12 +194,14 @@ def delete_vision_provider(
         for item in data.get("providers", [])
         if isinstance(item, dict) and str(item.get("id")) != provider_id
     ]
+    if any(r.get("id") == provider_id and r.get("managed") == "magpie" for r in data["providers"]):
+        data["magpie_hidden"] = True
     data["providers"] = providers
     eligible_ids = _eligible_provider_ids(providers)
     data["default_provider_id"] = eligible_ids[0] if eligible_ids else None
     if not eligible_ids:
         data["auto_fallback_from_mineru"] = False
-    _write_vision_config(Path(path), data)
+    write_registry(Path(path), data)
     return vision_config_summary(Path(path))
 
 
@@ -259,7 +220,7 @@ def save_vision_policy(
         raise VisionAPIError("开启自动切换前，请先添加并启用一个解析接口。")
     data["default_provider_id"] = provider_id or None
     data["auto_fallback_from_mineru"] = auto_fallback
-    _write_vision_config(Path(path), data)
+    write_registry(Path(path), data)
     return vision_config_summary(Path(path))
 
 
@@ -289,7 +250,7 @@ def load_vision_provider(
         raise VisionAPIError("所选解析 API 已停用。")
     api_key = str(raw.get("api_key") or "").strip()
     model = str(raw.get("model") or "").strip()
-    if not api_key or not model:
+    if not role_available(raw):
         raise VisionAPIError("所选解析 API 尚未配置完整。")
     return VisionProviderConfig(
         provider_id=requested,
@@ -331,15 +292,15 @@ def _model_discovery_credentials(
             ),
             {},
         )
-    api_base = str(provider.get("api_base") or existing.get("api_base") or "").strip()
-    api_key = str(provider.get("api_key") or existing.get("api_key") or "").strip()
+    api_base = validated_url(provider.get("api_base") or existing.get("api_base"))
+    api_key = str(provider.get("api_key") or "").strip() or stored_key_for_base(existing, api_base)
     name = str(provider.get("name") or existing.get("name") or "该接口").strip()
-    if not api_key:
+    if not credential_ready(api_base, api_key):
         raise VisionAPIError("请先填写 API Key，再获取模型列表。")
     if len(api_key) > 8192:
         raise VisionAPIError("API Key 过长。")
     return (
-        validated_url(api_base),
+        api_base,
         api_key,
         name[:80] or "该接口",
         bool(existing.get("use_env_proxy")),
@@ -354,6 +315,14 @@ def discover_vision_models(
 ) -> Dict[str, object]:
     """List a *configured* provider's models, filling blanks from stored config."""
 
+    if provider.get("id"):
+        row = next((r for r in registry_data(config_path)["providers"] if r.get("id") == provider["id"]), {})
+        if row.get("managed") == "magpie":
+            if not row.get("api_base"):
+                raise VisionAPIError("Magpie 已断开。")
+            models = [{"id": key, "owned_by": key.partition("/")[0], "supports_images": images}
+                      for key, images in sorted(row["available_models"].items())]
+            return {"models": models, "count": len(models), "provider_name": row["name"]}
     api_base, api_key, provider_name, use_env_proxy = _model_discovery_credentials(
         provider,
         Path(config_path),
@@ -363,7 +332,7 @@ def discover_vision_models(
         api_key,
         provider_name,
         use_env_proxy=use_env_proxy,
-        timeout=timeout,
+        timeout=timeout, allow_redirects=False,
     )
 
 
@@ -371,9 +340,16 @@ def test_vision_provider(
     provider_id: str,
     config_path: Path = DEFAULT_VISION_CONFIG_PATH,
 ) -> Dict[str, object]:
-    config = load_vision_provider(provider_id, config_path)
+    row = next((p for p in vision_config_summary(config_path)["providers"] if p["id"] == provider_id), {})
     started = time.monotonic()
-    response = OpenAICompatibleVisionClient(config).test_connection()
+    response = ""
+    if row.get("model") or not row.get("text_model"):
+        config = load_vision_provider(provider_id, config_path)
+        response = OpenAICompatibleVisionClient(config).test_connection()
+    if row.get("text_model"):
+        config = bound_provider(config_path, provider_id, translation=True)
+        response = OpenAICompatibleVisionClient(config, allow_redirects=False).complete_text("Reply OK.", "Connection test.")
+
     return {
         "ok": True,
         "provider_id": config.provider_id,

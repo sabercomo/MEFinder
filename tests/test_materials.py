@@ -7,6 +7,7 @@ import threading
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -85,6 +86,7 @@ class MaterialsTests(unittest.TestCase):
     def controller(self) -> MaterialsController:
         runtime = Mock(spec=IndexRuntime)
         runtime.run_when_ready.side_effect = lambda operation: operation(self.db)
+        runtime.mutation.side_effect = nullcontext
         return MaterialsController(runtime, self.root, lambda _: self.fail("read opened an original file"))
 
     def test_narrow_material_reads_ignore_unrelated_rows(self) -> None:
@@ -178,6 +180,35 @@ class MaterialsTests(unittest.TestCase):
         self.assertEqual(sum(result["created"] for result in excerpts), 1)
         self.assertEqual(self.locate(excerpts[0]["excerpt_ids"][0])["excerpt"]["tags"],
                          ["实验/FTIR", "实验/XPS"])
+
+    def test_delete_tag_detaches_subtree_but_preserves_materials_and_other_tags(self) -> None:
+        first = self.collect(selection(TEXTS[0]), tags=["实验/A_", "实验/A_/FTIR", "实验/AB/FTIR"])
+        self.collect(selection(TEXTS[1], index=1), tags=["实验/A_/XPS"])
+        mutate_materials(self.db, {"action": "create_tag", "path": "实验/a_/空"})
+        with fitz.open() as pdf:
+            pdf.new_page(width=20, height=20)
+            png = pdf[0].get_pixmap().tobytes("png")
+        saved = collect_image(self.db, self.root, {
+            "title": "diagram.png", "note": "外部参考图", "tags": ["实验/A_/XPS"],
+            "data": base64.b64encode(png).decode("ascii"),
+        }, lambda _: self.fail("external image opened a PDF"))
+        before = list_materials(self.db)
+
+        request = {"action": "delete_tag", "path": " #实验／A_ "}
+        self.assertEqual(self.controller().mutate(request), (200, {"path": "实验/A_", "deleted_tags": 3}))
+        after = list_materials(self.db)
+        self.assertEqual({row["path"] for row in after["material_tags"]},
+                         {"实验", "实验/AB", "实验/AB/FTIR", "实验/a_", "实验/a_/空"})
+        self.assertEqual(after["material_excerpt_tags"],
+                         [{"excerpt_id": first["excerpt_ids"][0], "path": "实验/AB/FTIR"}])
+        self.assertEqual(after["material_image_tags"], [])
+        self.assertEqual(after["material_excerpts"], before["material_excerpts"])
+        self.assertEqual(after["material_images"], before["material_images"])
+        self.assertEqual(read_image(self.db, self.root, saved["digest"]), (png, "image/png"))
+        self.assertEqual(mutate_materials(self.db, request)["deleted_tags"], 0)
+        self.assertEqual(mutate_materials(self.db, {"action": "delete_tag", "path": "实验/a_/空"})["deleted_tags"], 1)
+        with self.assertRaises(UserFacingError):
+            mutate_materials(self.db, {"action": "delete_tag", "path": ""})
 
     def test_reimport_reanchors_exact_text_and_persists_new_printed_page(self) -> None:
         excerpt = self.collect(selection(TEXTS[0]))["excerpt_ids"][0]

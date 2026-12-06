@@ -24,11 +24,13 @@ import tempfile
 from pathlib import Path
 from typing import Dict, Mapping, Optional
 
+from .api_registry import bound_provider, private_json, resolve_vision_config_path
 from .openai_compatible import (
     OpenAICompatibleVisionClient,
     VisionAPIError,
     VisionProviderConfig,
     list_models,
+    stored_key_for_base,
     validated_url,
 )
 
@@ -83,6 +85,16 @@ def read_general_model_config(
         return dict(empty)
     if not isinstance(data, dict):
         return dict(empty)
+    if "selected_provider_id" in data:
+        selected = str(data.get("selected_provider_id") or "")
+        ledger = resolve_vision_config_path(path.parent.parent)
+        try:
+            provider = bound_provider(ledger, selected)
+        except VisionAPIError:
+            return {**empty, "selected_provider_id": selected}
+        return {**empty, "api_base": provider.api_base, "model": provider.model, "api_key": provider.api_key,
+                "use_env_proxy": provider.use_env_proxy, "enabled": bool(data.get("enabled")), "name": provider.name,
+                "selected_provider_id": selected}
     record = dict(empty)
     record.update(
         {
@@ -108,6 +120,7 @@ def general_model_summary(
     configured = bool(model and api_base)
     return {
         "provider_id": GENERAL_MODEL_PROVIDER_ID,
+        "selected_provider_id": str(record.get("selected_provider_id") or ""),
         "configured": configured,
         "enabled": bool(record.get("enabled")) and configured,
         "name": str(record.get("name") or "").strip() or DEFAULT_GENERAL_MODEL_NAME,
@@ -136,15 +149,10 @@ def _validated_general_updates(
         "enabled": bool(updates.get("enabled", False)),
         "use_env_proxy": bool(updates.get("use_env_proxy")),
     }
-    # api_key is optional (self-hosted endpoints often need none); a blank value
-    # on edit keeps the previously stored key.
-    api_key = str(updates.get("api_key") or "").strip()
-    if api_key:
-        if len(api_key) > _MAX_KEY_LENGTH:
-            raise VisionAPIError("API Key 过长。")
-        record["api_key"] = api_key
-    else:
-        record["api_key"] = str(existing.get("api_key") or "")
+    api_key = str(updates.get("api_key") or "").strip() or stored_key_for_base(existing, api_base)
+    if len(api_key) > _MAX_KEY_LENGTH:
+        raise VisionAPIError("API Key 过长。")
+    record["api_key"] = api_key
     return record
 
 
@@ -155,6 +163,12 @@ def save_general_model_config(
     """Validate and persist the single general-model record atomically."""
 
     path = Path(path)
+    if "selected_provider_id" in updates:
+        selected = str(updates.get("selected_provider_id") or "")
+        if selected or updates.get("enabled"):
+            bound_provider(resolve_vision_config_path(path.parent.parent), selected)
+        private_json(path, {"selected_provider_id": selected, "enabled": bool(updates.get("enabled"))})
+        return general_model_summary(path)
     existing = read_general_model_config(path)
     record = _validated_general_updates(updates, existing)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -209,13 +223,12 @@ def _config_from_payload(
     api_base = str(payload.get("api_base") or "").strip()
     if not model or not api_base:
         raise VisionAPIError("请先填写服务地址和模型再测试连接。")
-    api_key = str(payload.get("api_key") or "").strip()
-    if not api_key:
-        api_key = str(stored.get("api_key") or "")
+    api_base = validated_url(api_base)
+    api_key = str(payload.get("api_key") or "").strip() or stored_key_for_base(stored, api_base)
     return VisionProviderConfig(
         provider_id=GENERAL_MODEL_PROVIDER_ID,
         name=str(payload.get("name") or "").strip() or DEFAULT_GENERAL_MODEL_NAME,
-        api_base=validated_url(api_base),
+        api_base=api_base,
         api_key=api_key,
         model=model,
         enabled=True,
@@ -260,15 +273,14 @@ def discover_general_model_models(
     api_base = str(payload.get("api_base") or "").strip()
     if not api_base:
         raise VisionAPIError("请先填写服务地址再获取模型列表。")
-    api_key = str(payload.get("api_key") or "").strip()
-    if not api_key:
-        api_key = str(stored.get("api_key") or "")
+    api_base = validated_url(api_base)
+    api_key = str(payload.get("api_key") or "").strip() or stored_key_for_base(stored, api_base)
     name = (
         str(payload.get("name") or "").strip()
         or DEFAULT_GENERAL_MODEL_NAME
     )
     return list_models(
-        validated_url(api_base),
+        api_base,
         api_key,
         name,
         use_env_proxy=bool(payload.get("use_env_proxy")),

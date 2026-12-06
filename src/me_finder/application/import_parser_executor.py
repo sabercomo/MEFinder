@@ -419,62 +419,66 @@ class ImportParserExecutor:
             )
             return False
 
-        fallback_id = str(fallback.get("id"))
-        fallback_name = str(fallback.get("name") or "其他视觉 API")
-        switch_reason = "任务暂时中断" if transient else "解析失败"
-        jobs.switch_import_job_route(
-            job_id,
-            parse_route="vision",
-            force_mineru=False,
-            vision_provider_id=fallback_id,
-            provider_name=fallback_name,
-        )
-        jobs.update_import_job(
-            job_id,
-            phase="vision_processing",
-            message=(
-                f"MinerU {switch_reason}，已按设置自动切换到 "
-                f"{fallback_name}…"
-            ),
-            parse_route="vision",
-            provider_id=fallback_id,
-            provider_name=fallback_name,
-            mineru_failed=True,
-            mineru_interrupted=False,
-            fallback_used=True,
-            original_error=str(exc),
-        )
-        try:
-            self._parse_with_provider(
-                self._root,
-                target,
-                source_file_id,
-                fallback_id,
-                on_progress=lambda update: jobs.progress_import_job(
-                    job_id,
-                    update,
-                ),
+        for position, fallback in enumerate(providers):
+            fallback_id = str(fallback.get("id"))
+            fallback_name = str(fallback.get("name") or "其他视觉 API")
+            switch_reason = "任务暂时中断" if transient else "解析失败"
+            jobs.switch_import_job_route(
+                job_id,
+                parse_route="vision",
+                force_mineru=False,
+                vision_provider_id=fallback_id,
+                provider_name=fallback_name,
             )
-        except ImportJobCancelled:
-            raise
-        except Exception as fallback_exc:
             jobs.update_import_job(
                 job_id,
-                status="failed",
-                phase="failed",
+                phase="vision_processing",
                 message=(
-                    f"MinerU {switch_reason}；自动切换到 "
-                    f"{fallback_name} 后仍失败：{fallback_exc}"
+                    f"MinerU {switch_reason}，已按设置自动切换到 "
+                    f"{fallback_name}…"
                 ),
-                fallback_error=str(fallback_exc),
-                vision_failed=True,
-                can_retry_with_provider=True,
-                retry_provider_id=fallback_id,
-                retry_provider_name=fallback_name,
-                needs_provider_config=False,
+                parse_route="vision",
+                provider_id=fallback_id,
+                provider_name=fallback_name,
+                mineru_failed=True,
+                mineru_interrupted=False,
+                fallback_used=True,
+                original_error=str(exc),
             )
-            return False
-        return True
+            try:
+                self._parse_with_provider(
+                    self._root,
+                    target,
+                    source_file_id,
+                    fallback_id,
+                    on_progress=lambda update: jobs.progress_import_job(
+                        job_id,
+                        update,
+                    ),
+                )
+            except ImportJobCancelled:
+                raise
+            except Exception as fallback_exc:
+                if position + 1 < len(providers) and not getattr(fallback_exc, "stop_document", False):
+                    continue
+                jobs.update_import_job(
+                    job_id,
+                    status="failed",
+                    phase="failed",
+                    message=(
+                        f"MinerU {switch_reason}；自动切换到 "
+                        f"{fallback_name} 后仍失败：{fallback_exc}"
+                    ),
+                    fallback_error=str(fallback_exc),
+                    vision_failed=True,
+                    can_retry_with_provider=True,
+                    retry_provider_id=fallback_id,
+                    retry_provider_name=fallback_name,
+                    needs_provider_config=False,
+                )
+                return False
+            return True
+        return False
 
     def _record_vision_failure(
         self,

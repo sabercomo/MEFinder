@@ -399,7 +399,7 @@ class DesktopPortableTests(unittest.TestCase):
         )
         self.assertIn("MEFINDER_PYTHON_LICENSE", build_source)
 
-        self.assertIn('MEFINDER_DMG="release/${MEFINDER_PACKAGE}.dmg"', build_source)
+        self.assertIn('MEFINDER_DMG="$MEFINDER_RELEASE_DIR/${MEFINDER_PACKAGE}.dmg"', build_source)
         self.assertIn(
             'ln -s /Applications "$MEFINDER_DMG_STAGE/Applications"',
             build_source,

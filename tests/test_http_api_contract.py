@@ -18,6 +18,7 @@ WEB_PATH = ROOT / "src" / "me_finder" / "web.py"
 # Route literals live in domain assembly functions; web_runtime merges them.
 ROUTES_PATH = ROOT / "src" / "me_finder" / "http_routes.py"
 MATERIAL_ROUTES_PATH = ROOT / "src" / "me_finder" / "materials" / "controller.py"
+TRANSLATION_ROUTES_PATH = ROOT / "src" / "me_finder" / "text_translation" / "controller.py"
 # 原先写在 web_http 里的特殊处理路由，B2 后各自在 controller 模块里声明。
 EXTRA_ROUTE_PATHS = tuple(
     ROOT / "src" / "me_finder" / name
@@ -28,7 +29,7 @@ EXTRA_ROUTE_PATHS = tuple(
     )
 )
 HTTP_PATH = ROOT / "src" / "me_finder" / "web_http.py"
-CONTRACT_PATH = ROOT / "docs" / "contracts" / "v0.6.6-http-api.json"
+CONTRACT_PATH = ROOT / "docs" / "contracts" / "v0.6.7-http-api.json"
 WRITE_CONTRACT_PATH = (
     ROOT / "docs" / "contracts" / "v0.5.1-high-risk-write-api.json"
 )
@@ -80,13 +81,14 @@ def _dictionary_literal_keys(source_path: Path) -> tuple[set[str], set[str]]:
 class HTTPAPIContractTests(unittest.TestCase):
     def test_json_contract_matches_python_contract(self) -> None:
         contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(contract["release"], "0.6.6")
+        self.assertEqual(contract["release"], "0.6.7")
         self.assertEqual(contract["get"], sorted(GET_API_ROUTES))
         self.assertEqual(contract["post"], sorted(POST_API_ROUTES))
 
     def test_route_tables_and_special_handlers_are_frozen(self) -> None:
-        get_routes = _dictionary_keys(ROUTES_PATH, {"get_routes"}) | _dictionary_keys(MATERIAL_ROUTES_PATH, {"get_routes"})
-        post_routes = _dictionary_keys(ROUTES_PATH, {"post_routes"}) | _dictionary_keys(MATERIAL_ROUTES_PATH, {"post_routes"})
+        domains = (ROUTES_PATH, MATERIAL_ROUTES_PATH, TRANSLATION_ROUTES_PATH)
+        get_routes = set().union(*(_dictionary_keys(path, {"get_routes"}) for path in domains))
+        post_routes = set().union(*(_dictionary_keys(path, {"post_routes"}) for path in domains))
         for path in EXTRA_ROUTE_PATHS:
             get_routes |= _dictionary_literal_keys(path)[0]
             post_routes |= _dictionary_literal_keys(path)[1]

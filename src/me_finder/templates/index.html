@@ -154,7 +154,7 @@
       </div>
 
       <div class="results-area">
-        <div class="results-list-pane">
+        <div class="results-list-pane" id="search-results-pane">
           <div class="results-status" id="results-status" style="display:none"></div>
           <div id="results-list">
             <div class="empty-state">
@@ -166,6 +166,7 @@
             </div>
           </div>
         </div>
+        <div class="pane-resizer" id="search-resizer" role="separator" aria-orientation="vertical" aria-label="调节结果列表宽度" aria-controls="search-results-pane" tabindex="0" data-pane-width="--search-list-width" data-min="220" data-reserve="315" title="拖动调节宽度 · 双击还原"></div>
         <div class="results-detail-pane">
           <div id="detail-panel">
             <div class="empty-state">
@@ -186,15 +187,20 @@
       </div>
       <p class="materials-status" id="materials-status" role="status" hidden></p>
       <div class="materials-layout" id="materials-layout">
-        <aside class="materials-sidebar" aria-label="标签">
+        <aside class="materials-sidebar" id="materials-sidebar" aria-label="标签">
           <div class="materials-sidebar-header">
             <span>标签</span>
-            <button class="materials-tree-control" id="materials-new-tag" type="button" aria-label="新建标签" title="新建标签">＋</button>
+            <div class="materials-sidebar-actions">
+              <button class="materials-tree-control" id="materials-new-tag" type="button" aria-label="新建标签" title="新建标签">＋</button>
+              <button class="materials-tree-control" id="materials-collapse-tags" type="button" aria-controls="materials-sidebar" aria-expanded="true" aria-label="收起标签目录" title="收起标签目录"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12m6-8-2 2 2 2"/></svg></button>
+            </div>
           </div>
           <div class="materials-tags" id="materials-tags"></div>
         </aside>
+        <div class="pane-resizer" id="materials-tags-resizer" role="separator" aria-orientation="vertical" aria-label="调节标签目录宽度" aria-controls="materials-sidebar" tabindex="0" data-pane-width="--materials-tags-width" data-min="156" data-reserve="235" data-peer="materials-detail" title="拖动调节宽度 · 双击还原"></div>
         <section class="materials-excerpt-pane" aria-label="摘录">
           <div class="materials-list-header">
+            <button class="action-btn" id="materials-expand-tags" type="button" aria-controls="materials-sidebar" aria-expanded="false" hidden>展开标签</button>
             <h2 id="materials-active-tag">全部语料</h2>
             <span class="materials-secondary" id="materials-count"></span>
             <div class="app-select materials-type" id="materials-type" data-value="all">
@@ -213,6 +219,7 @@
           </div>
           <div class="materials-excerpts" id="materials-excerpts"></div>
         </section>
+        <div class="pane-resizer" id="materials-detail-resizer" role="separator" aria-orientation="vertical" aria-label="调节素材详情宽度" aria-controls="materials-detail" tabindex="0" data-pane-width="--materials-detail-width" data-min="260" data-reserve="235" data-peer="materials-sidebar" data-right title="拖动调节宽度 · 双击还原" hidden></div>
         <aside class="materials-detail" id="materials-detail" aria-label="素材详情" hidden></aside>
       </div>
       <section id="materials-image-import" hidden aria-label="添加图片"></section>
@@ -538,16 +545,18 @@
       <div class="settings-page-content">
         <!-- Settings icons: Lucide v0.468.0 (ISC); license: static/vendor/lucide.LICENSE.txt -->
         <nav class="settings-nav" role="tablist" aria-label="设置分类">
-          <div class="settings-nav-group plat-desktop" role="presentation">阅读</div>
+          <div class="settings-nav-group" role="presentation">阅读</div>
           <button class="settings-nav-item plat-desktop active" type="button" role="tab" aria-selected="true" data-target="pdf-reader-settings" data-action="templateClick071"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg><span>阅读与检索</span></button>
+          <button class="settings-nav-item" id="translation-settings-tab" type="button" role="tab" aria-selected="false" aria-controls="text-translation-settings" data-target="text-translation-settings"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M10 10H7v4h3m7-4h-3v4h3"/></svg><span>文本翻译</span></button>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="text-alignment-settings" data-action="templateClick072"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6" /><path d="m4 14 6-6 2-3" /><path d="M2 5h12" /><path d="M7 2h1" /><path d="m22 22-5-10-5 10" /><path d="M14 18h6" /></svg><span>译本对齐</span></button>
           <div class="settings-nav-group" role="presentation">来源</div>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="zotero-settings" data-action="templateClick073"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5h12L6 19h12"/></svg><span>Zotero</span></button>
           <div class="settings-nav-group" role="presentation">解析</div>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="mineru-api-settings" data-action="templateClick074"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><path d="M7 12h10" /></svg><span>MinerU API</span></button>
-          <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="vision-api-settings" data-action="templateClick075"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg><span>其他解析 API</span></button>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="local-ocr-settings" data-action="templateClick076"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><path d="M7 8h8" /><path d="M7 12h10" /><path d="M7 16h6" /></svg><span>本地 OCR</span></button>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="statistics-settings" data-action="templateClick077"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" x2="18" y1="20" y2="10" /><line x1="12" x2="12" y1="20" y2="4" /><line x1="6" x2="6" y1="20" y2="14" /></svg><span>解析统计</span></button>
+          <div class="settings-nav-group" role="presentation">接口</div>
+          <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="vision-api-settings" data-action="templateClick075"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg><span>自定义 API</span></button>
           <div class="settings-nav-group" role="presentation">引用</div>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="citation-format-settings" data-action="templateClick078"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" /><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" /></svg><span>引文格式</span></button>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="bib-completion-settings" data-action="templateClick079"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /></svg><span>书目补全</span></button>
@@ -791,6 +800,10 @@
               </section>
             </div>
           </section>
+          <template id="local-gateway-presets">
+            <button class="app-select-option" type="button" data-value="http://127.0.0.1:3425/v1">Magpie（本机）</button>
+            <button class="app-select-option" type="button" data-value="http://127.0.0.1:15721/v1/responses">CC Switch（本机）</button>
+          </template>
           <section class="settings-section" id="local-ocr-settings" role="tabpanel">
             <div class="settings-section-head">
               <span class="settings-section-heading-copy"><span class="settings-section-title">本地 OCR 组件</span><span class="settings-section-note">离线识别日文扫描件与古籍；自动导入只使用已启用的组件</span></span>
@@ -881,34 +894,21 @@
                   <span id="general-model-status" class="settings-status">未配置</span>
                 </div>
                 <div class="mineru-local-body">
-                  <div class="mineru-local-notice"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 8v5M10 5.5h.01"/></svg><span>填服务地址和模型即可；API Key 可留空（本地部署通常无需）。启用后，导入页会多出「通用本地模型」选项，不会自动使用</span></div>
                   <div class="settings-editor mineru-local-card">
                   <div class="settings-form settings-editor-form">
-                    <div class="settings-field">
-                      <label for="general-model-base">服务地址</label>
-                      <input id="general-model-base" class="settings-input settings-input--mono" type="url" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:8000/v1">
-                      <small>OpenAI 兼容的 /v1 接口地址</small>
-                    </div>
-                    <div class="settings-field">
-                      <label for="general-model-key">API Key <span class="settings-field-optional">（可选）</span></label>
-                      <div class="settings-secret"><input id="general-model-key" class="settings-input settings-input--mono" type="password" autocomplete="off" spellcheck="false" placeholder="本地部署通常留空"><button id="general-model-key-toggle" class="settings-secret-toggle" type="button" aria-label="显示" data-action="templateClick138"><svg class="icon-eye" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10Z"/><circle cx="10" cy="10" r="2.3"/></svg><svg class="icon-eye-off" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.2 5.2A7 7 0 0 1 10 5c5 0 8 5 8 5a13 13 0 0 1-2.3 2.7M5.2 6.4A13 13 0 0 0 2 10s3 5 8 5c1.1 0 2.1-.2 3-.6M3 3l14 14"/></svg></button></div>
-                      <small>只保存在本机；编辑时留空即保留原 Key</small>
-                    </div>
-                    <div class="settings-field">
-                      <label for="general-model-name">显示名称 <span class="settings-field-optional">（可选）</span></label>
-                      <input id="general-model-name" class="settings-input settings-input--sm" type="text" maxlength="80" placeholder="通用本地模型">
-                    </div>
-                    <div class="settings-field">
-                      <label for="general-model-model">模型</label>
-                      <div class="settings-model-row"><input id="general-model-model" class="settings-input" type="text" maxlength="160" spellcheck="false" autocomplete="off" list="general-model-model-list" placeholder="选择或手动输入模型名"><datalist id="general-model-model-list"></datalist><button id="general-model-fetch" class="action-btn settings-model-fetch" type="button" data-action="templateClick139"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 6.5A7 7 0 1 0 17 10M16 3.5v3h-3"/></svg>获取模型</button></div>
-                      <small id="general-model-model-hint" class="vision-model-hint">填好地址后可自动读取模型列表；读取失败也可手动输入型号</small>
+                    <div class="settings-field"><label for="general-source-trigger">解析接口</label>
+                      <div class="app-select translation-select" id="general-source-picker">
+                        <button id="general-source-trigger" class="app-select-trigger" aria-haspopup="listbox" aria-expanded="false" type="button"><span class="app-select-value">选择解析接口</span>⌄</button>
+                        <div role="listbox" aria-label="解析接口" class="app-select-menu"></div>
+                      </div>
+                      <button type="button" id="general-manage" class="action-btn">管理自定义 API</button>
                     </div>
                     <div class="settings-field">
                       <label for="general-model-enabled">启用</label>
                       <div class="mineru-local-enable-control"><label class="ui-switch"><input id="general-model-enabled" type="checkbox"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text">启用为导入解析选项</span></label></div>
                       <small>启用后，导入页可以选择「通用本地模型」；不会自动使用</small>
                     </div>
-                    <div class="settings-editor-actions"><span id="general-model-hint" class="settings-hint" role="status" aria-live="polite"></span><button id="general-model-test" class="action-btn" type="button" data-action="templateClick140">检测连接</button><button id="general-model-save" class="action-btn primary" type="button" data-action="templateClick141">保存设置</button></div>
+                    <div class="settings-editor-actions"><span id="general-model-hint" class="settings-hint" role="status" aria-live="polite"></span><button id="general-model-save" class="action-btn primary" type="button" data-action="templateClick141">保存设置</button></div>
                   </div>
                   </div>
                 </div>
@@ -940,11 +940,11 @@
           </section>
           <section class="settings-section" id="vision-api-settings" role="tabpanel">
             <div class="settings-section-head">
-            <span class="settings-section-heading-copy"><span class="settings-section-title">其他解析 API</span><span class="settings-section-note">可接入支持 OpenAI 协议的视觉模型与中转服务</span></span>
+            <span class="settings-section-heading-copy"><span class="settings-section-title">自定义 API</span><span class="settings-section-note">管理 OpenAI 兼容接口，分别绑定视觉解析与文本翻译模型</span></span>
             <button class="action-btn primary vision-add-btn" id="vision-add-provider" type="button" data-action="templateClick143" aria-controls="vision-editor-card" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg><span>添加接口</span></button>
             </div>
             <div class="settings-collapse-body" id="vision-api-body">
-            <h2 class="vision-ledger-head">接口 <small id="vision-provider-count" role="status"></small><small id="vision-config-status" role="status">读取中…</small></h2>
+            <h2 class="vision-ledger-head">已保存接口 <small id="vision-provider-count" role="status"></small><small id="vision-config-status" role="status">读取中…</small></h2>
             <div id="vision-provider-list" class="vision-provider-list"></div>
             <div class="settings-editor vision-editor-card" id="vision-editor-card" hidden aria-labelledby="vision-editor-title">
               <div class="settings-editor-head">
@@ -952,13 +952,14 @@
               </div>
               <div class="settings-form settings-editor-form vision-editor-form">
                 <input id="vision-provider-id" type="hidden">
+                <p class="a2-managed" id="vision-managed" hidden>接入来源：Magpie → Agents → MEFinder</p>
                 <div class="vision-editor-fields">
                 <div class="settings-field">
                   <label for="vision-api-base">API 地址</label>
                   <div class="vision-model-combo vision-base-combo">
                     <input id="vision-api-base" class="settings-input settings-input--mono" type="url" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="vision-base-pop" placeholder="选择服务商，或粘贴接口地址">
-                    <button id="vision-base-toggle" class="combo-toggle" type="button" tabindex="-1" aria-label="展开常见服务商列表" title="换一个服务商" data-action="templateClick144"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
-                    <div id="vision-base-pop" class="vision-model-pop" hidden></div>
+                    <button id="vision-base-toggle" class="combo-toggle" type="button" tabindex="-1" aria-label="API 地址预设" title="API 地址预设" aria-controls="vision-base-pop" aria-haspopup="listbox" aria-expanded="false" data-action="templateClick144"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+                    <div id="vision-base-pop" class="vision-model-pop" role="listbox" aria-label="API 地址预设" hidden></div>
                   </div>
                 </div>
                 <div class="settings-field">
@@ -972,17 +973,29 @@
                   <label for="vision-provider-name">显示名称 <span class="settings-field-optional">（可选）</span></label>
                   <input id="vision-provider-name" class="settings-input settings-input--sm" type="text" maxlength="80" placeholder="按地址自动生成">
                 </div>
+                <div class="a2-role-group"><strong>绑定用途与模型</strong>
                 <div class="settings-field">
-                  <label for="vision-model">视觉模型</label>
-                  <div class="settings-model-row">
+                  <label class="a2-role"><input type="checkbox" id="use-vision" checked>用于 PDF 视觉解析</label>
+                  <div class="settings-model-row" id="vision-role-fields">
                     <div class="vision-model-combo">
-                      <input id="vision-model" class="settings-input" type="text" maxlength="160" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="vision-model-pop" placeholder="例如 qwen-vl-plus">
-                      <div id="vision-model-pop" class="vision-model-pop" hidden></div>
+                      <input aria-label="视觉解析模型" id="vision-model" class="settings-input" type="text" maxlength="160" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="vision-model-pop" placeholder="例如 qwen-vl-plus">
+                      <div role="listbox" aria-label="视觉解析模型" id="vision-model-pop" class="vision-model-pop" hidden></div>
                     </div>
                     <button id="vision-model-refresh" class="action-btn settings-model-fetch" type="button" data-action="templateClick146"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 6.5A7 7 0 1 0 17 10M16 3.5v3h-3"/></svg>获取模型</button>
                   </div>
                   <small id="vision-model-hint" class="vision-model-hint" role="status">也可手动填写模型名</small>
                 </div>
+                <div class="settings-field">
+                  <label class="a2-role"><input type="checkbox" id="use-translation">用于文本翻译</label>
+                  <div id="text-role-fields" class="settings-model-row" hidden>
+                    <div class="app-select translation-select a2-text-picker" id="vision-text-picker">
+                      <input id="vision-text-model" class="settings-input" aria-label="文本翻译模型" placeholder="选择或输入文本模型" autocomplete="off" maxlength="160">
+                      <button class="app-select-trigger combo-toggle" type="button" aria-label="选择文本翻译模型" aria-expanded="false" aria-haspopup="listbox" aria-controls="vision-text-options">⌄</button>
+                      <div id="vision-text-options" class="app-select-menu" role="listbox" aria-label="文本翻译模型"></div>
+                    </div>
+                    <button class="action-btn" type="button" id="vision-fetch-text">获取模型</button>
+                  </div>
+                </div></div>
                 </div>
                 <div class="settings-editor-actions">
                   <label class="ui-switch" title="启用后可在导入页选择这个接口">
@@ -999,12 +1012,12 @@
             <div class="vision-fallback-toggle">
               <div class="vision-policy-copy">
                 <strong>MinerU 失败后自动切换</strong>
-                <small id="vision-fallback-summary">关闭时只提示失败；开启后自动改用首个可用接口，可能产生调用费用</small>
+                <small id="vision-fallback-summary">仅切换到已启用「PDF 视觉解析」的接口</small>
               </div>
               <label class="ui-switch vision-auto-check">
                 <input id="vision-auto-fallback" type="checkbox" aria-describedby="vision-fallback-summary" data-action-change="templateChange148">
                 <span class="ui-switch-track" aria-hidden="true"></span>
-                <span class="ui-switch-text">自动切换</span>
+                <span class="visually-hidden">自动切换</span>
               </label>
             </div>
             </div>
@@ -1063,6 +1076,76 @@
               </div>
               <small class="auto-match-hint">选「中文」时，简体中文、繁体中文等细类排在外语前；选「外文」时，英语、德语等排在中文前。这里只影响文献库语言筛选的排序，不改变联网补全的数据源——中文期刊始终查知网</small>
             </div>
+            </div>
+          </section>
+          <section class="settings-section" id="text-translation-settings" role="tabpanel" aria-labelledby="translation-settings-tab">
+            <div class="settings-section-head">
+              <span class="settings-section-heading-copy"><span class="settings-section-title">文本翻译</span><span class="settings-section-note">手动翻译素材库或文献检索里的摘录</span></span>
+            </div>
+            <div class="settings-collapse-body">
+              <div class="settings-editor translation-config">
+                <label class="setting-switch-row">
+                  <span class="setting-switch-copy"><strong id="tr-enabled-name">启用翻译</strong><small id="tr-enabled-note">译文显示在原文下方，不改动原句或页码</small></span>
+                  <input id="tr-enabled" type="checkbox" class="setting-switch-input" role="switch" aria-labelledby="tr-enabled-name" aria-describedby="tr-enabled-note" disabled>
+                  <span class="setting-switch-track" aria-hidden="true"><span class="setting-switch-thumb"></span></span>
+                  <span id="tr-enabled-label" class="setting-switch-state" aria-hidden="true">关闭</span>
+                </label>
+                <p class="settings-hint translation-feedback" id="tr-switch-status" role="status"></p>
+                <form id="tr-config" hidden>
+                  <div class="translation-fields">
+                    <div class="settings-field translation-wide" id="tr-reuse-fields">
+                      <label for="tr-provider-trigger">使用接口</label>
+                      <div class="translation-form-row" id="tr-provider-row">
+                        <div class="app-select translation-select" id="tr-provider" data-value="">
+                          <button class="app-select-trigger" id="tr-provider-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="tr-provider-options">
+                            <span class="app-select-value">选择已保存接口</span>
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg>
+                          </button>
+                          <div class="app-select-menu" id="tr-provider-options" role="listbox" aria-label="已保存接口"></div>
+                        </div>
+                        <button class="action-btn" id="tr-goto-parser" type="button">管理自定义 API</button>
+                      </div>
+                      <div class="translation-form-row" id="tr-provider-empty" hidden>
+                        <small>暂无已启用的翻译接口</small>
+                        <button class="action-btn" id="tr-switch-custom" type="button">前往添加接口</button>
+                      </div>
+                      <small id="tr-provider-hint"></small>
+                    </div>
+                    <div class="settings-field">
+                      <label for="tr-lang-trigger">默认目标语言</label>
+                      <div class="app-select translation-select" id="tr-lang" data-value="zh-CN">
+                        <button class="app-select-trigger" id="tr-lang-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="tr-lang-options">
+                          <span class="app-select-value">简体中文</span>
+                          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg>
+                        </button>
+                        <div class="app-select-menu" id="tr-lang-options" role="listbox" aria-label="默认目标语言">
+                          <button class="app-select-option is-selected" type="button" data-value="zh-CN">简体中文</button>
+                          <button class="app-select-option" type="button" data-value="zh-TW">繁體中文</button>
+                          <button class="app-select-option" type="button" data-value="en">English</button>
+                          <button class="app-select-option" type="button" data-value="ja">日本語</button>
+                          <button class="app-select-option" type="button" data-value="de">Deutsch</button>
+                        </div>
+                      </div>
+                    </div>
+                    <fieldset class="translation-slots">
+                      <legend>显示入口</legend>
+                      <label><input type="checkbox" id="tr-slot-materials"> 素材库详情左下角</label>
+                      <label><input type="checkbox" id="tr-slot-search"> 文献检索详情左下角</label>
+                    </fieldset>
+                  </div>
+                  <details class="translation-advanced settings-advanced">
+                    <summary><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg>高级：翻译提示词与本机缓存</summary>
+                    <label class="settings-field">系统提示词<textarea class="settings-input" id="tr-prompt" maxlength="4000" rows="4"></textarea></label>
+                    <div class="translation-form-row">
+                      <button class="action-btn" id="tr-clear-cache" type="button">清空译文缓存</button>
+                      <small id="tr-cache-count">本次会话已缓存 0 条译文</small>
+                    </div>
+                  </details>
+                  <div class="settings-editor-actions">
+                    <p class="settings-hint translation-feedback" id="tr-status" role="status"></p>
+                  </div>
+                </form>
+              </div>
             </div>
           </section>
           <section class="settings-section" id="appearance-card" role="tabpanel">

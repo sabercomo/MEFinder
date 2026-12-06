@@ -423,13 +423,14 @@ class ThemeMarkupTests(unittest.TestCase):
         )
         self.assertNotRegex(
             HTML,
-            r"#(?:mineru-api|vision-api)-settings\.active[^{}]*\{[^}]*"
+            r"#mineru-api-settings\.active[^{}]*\{[^}]*"
             r"max-width:\s*\d",
         )
         self.assertRegex(
             HTML,
             r"#appearance-card\.active\s*\{[^}]*max-width:\s*none",
         )
+        self.assertRegex(HTML, r"#vision-api-settings\.active\s*\{[^}]*width: 100%; max-width: 920px")
         self.assertRegex(HTML, r"\.theme-options\s*\{[^}]*gap:\s*16px")
         self.assertRegex(HTML, r"\.theme-option\s*\{[^}]*padding:\s*12px")
         # 样张按固定比例（而非写死高度）自适应卡片宽度。

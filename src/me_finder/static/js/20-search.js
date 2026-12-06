@@ -888,6 +888,10 @@
     var actions = searchNode('div', 'detail-actions');
     actions.setAttribute('role', 'toolbar');
     actions.setAttribute('aria-label', '检索结果操作');
+    const translationAnchor = searchNode('div');
+    hit.after(translationAnchor);
+    global.MEFinder.textTranslation?.attach('search',
+      item.source_file_id + ':' + item.paragraph_id, item.paragraph_text, translationAnchor, actions);
     var format = searchNode('span', 'app-select detail-format-control');
     format.id = 'detail-format-control';
     var trigger = detailAction('', 'toggleDetailFormatSelect');

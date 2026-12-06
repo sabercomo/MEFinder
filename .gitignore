@@ -45,3 +45,4 @@ config/mineru_accounts.local.json
 components/
 !src/me_finder/components/
 config/general_model.local.json
+config/text_translation.local.json

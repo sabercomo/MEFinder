@@ -238,6 +238,8 @@ function cacheOldCatalog() {
     loadResumableImports: noop, loadActiveImports: noop, initDropZone: noop};
   MEFinder.library.setupKeyboardNav = noop;
   MEFinder.library.syncViewButtons = noop;
+  MEFinder.visionProviders.initGatewayPresets = noop;
+  MEFinder.parserRuntime.initGeneralModelGatewayPicker = noop;
   MEFinder.parserRuntime.bindMineruAccountDialogDismissal = noop;
   currentPage = 'search';
   status.documents.linked = 2;

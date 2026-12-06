@@ -732,9 +732,9 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 设置页增加 ChatGPT 接入教程链接。
     # 0.6.7：同步装配后的版本号。
     BASELINE_SHA256 = (
-        "35d1bf2808edc812349a1db98fff184c897757be8cf76b199a68d42d9baf4436"
+        "8937eb37635897ec50ed2b893ad86ba61636b6393efdd0fa5e4e6d02088ef10b"
     )
-    BASELINE_BYTES = 1965060
+    BASELINE_BYTES = 2011831
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

@@ -140,6 +140,17 @@ def insert_tag(connection: sqlite3.Connection, path: str) -> None:
     ])
 
 
+def delete_tag_tree(connection: sqlite3.Connection, path: str) -> int:
+    """Detach a tag subtree from text and images without deleting the materials."""
+    # BINARY ordering: all descendants start with "/" (immediately before "0").
+    params = (path, path + "/", path + "0")
+    for table in ("material_excerpt_tags", "material_image_tags"):
+        connection.execute(f"DELETE FROM {table} WHERE path = ? OR (path >= ? AND path < ?)", params)
+    return connection.execute(
+        "DELETE FROM material_tags WHERE path = ? OR (path >= ? AND path < ?)", params
+    ).rowcount
+
+
 def find_excerpt(connection: sqlite3.Connection, fields: dict[str, object]) -> int | None:
     """Find the same text at the same canonical position."""
     row = connection.execute(

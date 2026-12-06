@@ -119,9 +119,6 @@
   MEFinderActions.registerInline('templateClick122', function(event, target) { testLocalOCREngine('ndlkotenocr-lite', this); });
   MEFinderActions.registerInline('templateClick136', function(event, target) { saveMineruLocalSettings(); });
   MEFinderActions.registerInline('templateClick137', function(event, target) { testMineruLocalConnection(); });
-  MEFinderActions.registerInline('templateClick138', function(event, target) { toggleMineruSecret('general-model-key','general-model-key-toggle'); });
-  MEFinderActions.registerInline('templateClick139', function(event, target) { fetchGeneralModelModels(); });
-  MEFinderActions.registerInline('templateClick140', function(event, target) { testGeneralModel(); });
   MEFinderActions.registerInline('templateClick141', function(event, target) { saveGeneralModel(); });
   MEFinderActions.registerInline('templateClick142', function(event, target) { loadParserStatistics(); });
   MEFinderActions.registerInline('templateClick143', function(event, target) { startAddVisionProvider(); });

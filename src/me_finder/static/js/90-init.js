@@ -41,6 +41,8 @@ document.addEventListener('input', function(event) {
 });
 (function initVisionEditor() {
   var visionProviders = MEFinder.visionProviders;
+  visionProviders.initGatewayPresets();
+  MEFinder.parserRuntime.initGeneralModelGatewayPicker();
   var base = document.getElementById('vision-api-base');
   var key = document.getElementById('vision-api-key');
   var name = document.getElementById('vision-provider-name');
@@ -48,7 +50,7 @@ document.addEventListener('input', function(event) {
   var pop = document.getElementById('vision-model-pop');
   var basePop = document.getElementById('vision-base-pop');
   if (base) {
-    base.addEventListener('change', visionProviders.maybeAutoFetchModels);
+    base.addEventListener('change', visionProviders.invalidateModels);
     base.addEventListener('input', visionProviders.handleBaseInput);
     base.addEventListener('focus', visionProviders.openBasePopup);
     base.addEventListener('keydown', visionProviders.baseKeydown);
@@ -58,7 +60,7 @@ document.addEventListener('input', function(event) {
     var item = event.target.closest('.vision-base-item');
     if (item) visionProviders.pickBase(item.getAttribute('data-base'));
   });
-  if (key) key.addEventListener('change', visionProviders.maybeAutoFetchModels);
+  if (key) key.addEventListener('change', visionProviders.invalidateModels);
   if (name) name.addEventListener('input', visionProviders.updateEditorHead);
   if (model) {
     model.addEventListener('focus', visionProviders.openModelPopup);

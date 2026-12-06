@@ -31,9 +31,7 @@
 .settings-content:hover::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); }
 .settings-nav:hover::-webkit-scrollbar-thumb:hover,
 .settings-content:hover::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
-/* Group headings split the 11 categories into 四组: 阅读 · 解析 · 引用 · 应用.
-   Not折叠, just a scan anchor. First group's label rides plat-desktop so it
-   hides with PDF 阅读 on non-desktop shells. */
+/* Group headings keep related settings visible without folding. */
 .settings-nav-group {
   padding: 4px 11px 3px;
   margin-top: 10px;
@@ -43,9 +41,6 @@
   color: var(--text-tertiary);
 }
 .settings-nav-group:first-child { margin-top: 0; }
-.settings-nav-group.plat-desktop { display: none; }
-html[data-desktop-shell="macos"] .settings-nav-group.plat-desktop,
-html[data-desktop-shell="win32"] .settings-nav-group.plat-desktop { display: block; }
 .settings-nav-item {
   display: flex;
   align-items: center;
@@ -877,6 +872,14 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
 .vision-avatar-sm.has-icon img { width: 16px; height: 16px; }
 .vision-base-item { gap: 9px; }
 .vision-base-name { flex: 0 0 auto; font-weight: 600; }
+.gateway-base-combo .app-select-menu { inset-inline: 0; width: auto; }
+.gateway-base-combo.app-select .combo-toggle { min-width: 0; border: 0; background: transparent; }
+.gateway-base-combo.app-select .combo-toggle:hover { background: var(--surface-hover); }
+.gateway-base-combo.app-select.is-open .combo-toggle svg { transform: rotate(180deg); }
+.gateway-base-combo:focus-within .settings-input { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.gateway-base-combo .app-select-option { justify-content: flex-start; }
+.gateway-base-combo .vision-base-url { text-align: end; }
+.gateway-base-combo .vision-base-url, .vision-gateway-item .vision-base-url { color: var(--text-secondary); }
 .vision-base-url {
   flex: 1;
   min-width: 0;

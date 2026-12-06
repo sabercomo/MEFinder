@@ -2,6 +2,7 @@
    Design System — iOS / iPadOS desktop style
    ═══════════════════════════════════════════════════════════════ */
 :root, html[data-theme="frost-blue"], .theme-preview[data-preview-theme="frost-blue"] {
+  --brand-dark-plate: #172033;
   --app-bg: #F5F8FC;
   --sidebar-bg: #F1F5FA;
   --surface-primary: #FFFFFF;

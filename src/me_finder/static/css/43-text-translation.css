@@ -1,0 +1,98 @@
+/* Hallmark · component: excerpt actions and translation settings · genre: desktop workbench · theme: MEFinder
+ * pre-emit critique: P5 H5 E4 S5 R5 V4
+ * checks: contrast · slop · chrome · tokens · responsive
+ */
+.pane-resizer { flex: 0 0 5px; align-self: stretch; position: relative; z-index: 3; cursor: col-resize; touch-action: none; }
+.pane-resizer::before { content: ""; position: absolute; inset: 0 -2px; }
+.pane-resizer::after { content: ""; position: absolute; inset: 0 2px; background: var(--border-subtle); }
+.pane-resizer:hover::after, .pane-resizer:focus-visible::after, .pane-resizer.is-dragging::after { background: var(--accent-fill); }
+.pane-resizer:focus-visible { outline: none; }
+.pane-resizer.is-dragging::before { inset: 0 -12px; }
+.pane-resizer[hidden], .translation-trigger[hidden] { display: none; }
+@media (max-width: 959px) { .pane-resizer { display: none; } }
+
+.translation-trigger { margin-inline-end: auto; }
+.translation-result { margin: 12px 0; padding: 12px; min-width: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-secondary); }
+.translation-result-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--text-secondary); font-size: 12px; }
+.translation-result-head strong { color: var(--text-primary); }
+.translation-result-text { margin: 7px 0 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.translation-result .translation-form-row { margin-top: 8px; }
+.translation-result .action-btn { height: 30px; padding-inline: 9px; }
+.translation-result[data-state="failed"] { border-color: var(--danger); }
+
+.translation-config.settings-editor {
+  --translation-control-height: 36px;
+  --translation-control-font: 13px;
+  margin: 0;
+  max-width: none;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+.translation-config .setting-switch-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; padding: 8px 0 16px; }
+.translation-config [hidden] { display: none; }
+.translation-privacy { margin: 12px 0 18px; color: var(--text-secondary); line-height: 1.6; font-size: 13px; }
+.translation-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }
+.translation-wide { grid-column: 1 / -1; }
+.translation-form-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.translation-form-row > .app-select { flex: 1 1 130px; min-width: 0; }
+.translation-config :is(input.settings-input, .action-btn, .translation-select .app-select-trigger) {
+  height: var(--translation-control-height);
+  min-height: var(--translation-control-height);
+  font-size: var(--translation-control-font);
+}
+.translation-select .app-select-trigger { width: 100%; min-width: 0; }
+.translation-config .app-select-menu { width: auto; inset-inline: 0; max-height: min(42vh, 240px); overflow-y: auto; }
+.translation-config .app-select-option {
+  min-height: 32px; font-size: 13px; display: block;
+  position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline-end: 26px;
+}
+.translation-config .app-select-option.is-selected::after {
+  position: absolute; inset-inline-end: 10px; inset-block-start: 50%;
+  content: ""; width: 8px; height: 5px; transform: translateY(-75%) rotate(-45deg);
+  border-inline-start: 2px solid currentColor; border-block-end: 2px solid currentColor;
+}
+.translation-config .app-select.is-open .app-select-trigger svg { transform: rotate(180deg); }
+.translation-combo.app-select .combo-toggle { min-width: 0; border: 0; background: transparent; box-shadow: none; }
+.translation-combo.app-select .combo-toggle:hover { background: var(--surface-hover); }
+.translation-combo:focus-within .settings-input,
+.translation-combo.app-select.is-open .settings-input { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.translation-config :is(.app-select-option, .settings-secret-toggle, .combo-toggle):focus-visible {
+  outline: 2px solid var(--accent-fill); outline-offset: -2px;
+}
+.translation-config :is(.settings-field > label, #tr-mode-label, .translation-slots legend) { font-size: 13px; font-weight: 600; }
+.translation-form-row [aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-fill); color: var(--accent-text); }
+.translation-config small, .translation-feedback { overflow-wrap: anywhere; }
+.translation-slots { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 4px 0; border: 0; }
+.translation-slots label { display: flex; align-items: center; gap: 5px; font-size: 13px; }
+.translation-slots input { accent-color: var(--accent-fill); }
+.translation-advanced { margin-top: 14px; padding: 12px 0; border-block: 1px solid var(--border-subtle); }
+.translation-advanced summary { cursor: pointer; }
+.translation-advanced .settings-field, .translation-advanced .translation-form-row { margin-top: 10px; }
+.translation-advanced textarea.settings-input {
+  height: 192px; min-height: 144px; padding: 9px 11px;
+  font-size: var(--translation-control-font); line-height: 1.65; resize: vertical;
+}
+.translation-config .settings-editor-actions { flex-wrap: wrap; justify-content: flex-end; margin: 12px 0 0; padding-inline: 0; }
+#tr-status { flex: 1 1 170px; min-width: 0; margin-block: 0; }
+.translation-feedback:empty, #tr-model-hint:has(+ #tr-model-feedback:not(:empty)) { display: none; }
+.translation-config .translation-feedback.is-error { color: var(--danger); }
+@media (max-width: 700px) {
+  .translation-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1500px) and (min-height: 800px) {
+  .translation-config.settings-editor { --translation-control-height: 42px; --translation-control-font: 15px; }
+}
+@media (pointer: coarse) {
+  .translation-config.settings-editor { --translation-control-height: 44px; }
+  .translation-config :is(.combo-toggle, .settings-secret-toggle, .app-select-option) { min-height: 44px; }
+}
+@container (max-width: 500px) {
+  .translation-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 300px) {
+  .translation-config .action-btn { padding-inline: 8px; }
+  .translation-config .setting-switch-state { display: none; }
+  .translation-config .setting-switch-row { grid-template-columns: minmax(0, 1fr) auto; }
+}

@@ -452,7 +452,7 @@ class SearchControlsAndViewsTests(unittest.TestCase):
 
     def test_optional_vision_api_and_mineru_fallback_are_wired(self) -> None:
         mineru_section = HTML.index('<span class="settings-section-title">MinerU API</span>')
-        vision_section = HTML.index('<span class="settings-section-title">其他解析 API</span>')
+        vision_section = HTML.index('<span class="settings-section-title">自定义 API</span>')
         self.assertLess(mineru_section, vision_section)
         self.assertIn('id="import-vision-provider"', HTML)
         self.assertIn('id="import-vision-provider-options"', HTML)
@@ -513,8 +513,8 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         statistics_nav = HTML.index('data-target="statistics-settings"')
         citation_nav = HTML.index('data-target="citation-format-settings"')
         self.assertLess(mineru_nav, vision_nav)
-        self.assertLess(vision_nav, statistics_nav)
-        self.assertLess(statistics_nav, citation_nav)
+        self.assertLess(statistics_nav, vision_nav)
+        self.assertLess(vision_nav, citation_nav)
         mineru_start = HTML.index('id="mineru-api-settings"')
         statistics_start = HTML.index('id="statistics-settings"', mineru_start)
         vision_start = HTML.index('id="vision-api-settings"', statistics_start)
@@ -568,7 +568,11 @@ class SearchControlsAndViewsTests(unittest.TestCase):
             2,
         )
         # 三处编辑卡操作条：MinerU 账号卡 + 通用本地模型卡 + 其他解析 API 卡（同一范式）。
-        self.assertEqual(HTML.count('class="settings-editor-actions"'), 3)
+        parser_settings = HTML[
+            HTML.index('id="mineru-api-settings" role="tabpanel"'):
+            HTML.index('id="citation-format-settings" role="tabpanel"')
+        ]
+        self.assertEqual(parser_settings.count('class="settings-editor-actions"'), 3)
         self.assertIn(".settings-save-row > .action-btn.primary", HTML)
         self.assertIn(".settings-editor-actions > .action-btn.primary", HTML)
         self.assertIn('"/api/local-ocr"', WEB_SOURCE)

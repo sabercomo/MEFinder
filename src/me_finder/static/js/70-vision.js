@@ -943,16 +943,31 @@
     // existing init call site stays valid.
   }
 
-  // -- 通用本地模型：单个自部署 OpenAI 兼容端点，复用 vision 后端，配置独立 --
+  // -- 通用本地模型：引用自定义 API 的视觉用途，不复制密钥 --
 
+  var generalModelDraftRevision = 0;
+  var generalModelSavedRevision = 0;
+
+  function initGeneralModelGatewayPicker() {
+    document.getElementById('general-model-settings').addEventListener('input', function() {
+      generalModelDraftRevision += 1;
+    });
+    var picker = document.getElementById('general-source-picker');
+    picker.querySelector('button').addEventListener('click', function(e){toggleAppSelect(e,picker.id);});
+    picker.querySelector('[role=listbox]').addEventListener('click', function(e){
+      var opt=e.target.closest('[role=option]');
+      if (!opt) return;
+      picker.dataset.value=opt.dataset.value;
+      picker.querySelector('.app-select-value').textContent=opt.textContent;
+      generalModelDraftRevision++;
+      closeAppSelects();
+      picker.querySelector('button').focus();
+    });
+    document.getElementById('general-manage').addEventListener('click',openVisionSettings);
+  }
   function generalModelFieldValues() {
-    return {
-      api_base: (document.getElementById('general-model-base').value || '').trim(),
-      api_key: (document.getElementById('general-model-key').value || '').trim(),
-      name: (document.getElementById('general-model-name').value || '').trim(),
-      model: (document.getElementById('general-model-model').value || '').trim(),
-      enabled: !!document.getElementById('general-model-enabled').checked
-    };
+    return {selected_provider_id:document.getElementById('general-source-picker').dataset.value || '',
+            enabled:document.getElementById('general-model-enabled').checked};
   }
 
   function updateGeneralModelStatus(summary) {
@@ -977,28 +992,32 @@
     }
   }
 
-  function renderGeneralModel(summary) {
+  function renderGeneralModel(summary, keepDraft) {
     if (!summary) return;
-    var base = document.getElementById('general-model-base');
-    var name = document.getElementById('general-model-name');
-    var model = document.getElementById('general-model-model');
-    var enabled = document.getElementById('general-model-enabled');
-    var key = document.getElementById('general-model-key');
-    if (key) key.placeholder = summary.has_key ? '已保存（留空即保留）' : '本地部署通常留空';
-    if (base && document.activeElement !== base) base.value = summary.api_base || '';
-    if (name && document.activeElement !== name) name.value = (summary.name && summary.name !== '通用本地模型') ? summary.name : '';
-    if (model && document.activeElement !== model) model.value = summary.model || '';
-    if (enabled) enabled.checked = !!summary.enabled;
+    var picker=document.getElementById('general-source-picker');
+    var selected=keepDraft ? picker.dataset.value : summary.selected_provider_id;
+    var providers=(parserStore.visionConfig.providers||[]).filter(function(p){return p.enabled&&p.configured;});
+    picker.dataset.value=selected || '';
+    var match=providers.find(function(p){return p.id===selected;});
+    picker.querySelector('.app-select-value').textContent=match ? match.name+' · '+match.model : '选择解析接口';
+    picker.querySelector('[role=listbox]').replaceChildren(...providers.map(function(p){
+      var b=document.createElement('button');b.type='button';b.className='app-select-option';b.setAttribute('role','option');
+      b.setAttribute('aria-selected',String(p.id===selected));b.dataset.value=p.id;b.textContent=p.name+' · '+p.model;return b;
+    }));
+    if(!keepDraft)document.getElementById('general-model-enabled').checked=!!summary.enabled;
     updateGeneralModelStatus(summary);
     syncGeneralModelImportOption(!!summary.enabled);
   }
 
   async function loadGeneralModelConfig() {
+    var savedRevision = generalModelSavedRevision;
     try {
       var response = await MEFinderApi.fetch('/api/general-model');
       var data = await response.json();
       if (!response.ok || data.error) throw new Error(data.error || '读取失败');
-      renderGeneralModel(data);
+      if (savedRevision === generalModelSavedRevision) {
+        renderGeneralModel(data, generalModelDraftRevision !== savedRevision);
+      }
     } catch (error) {
       updateGeneralModelStatus(null);
     }
@@ -1007,6 +1026,7 @@
   async function saveGeneralModel() {
     var hint = document.getElementById('general-model-hint');
     var button = document.getElementById('general-model-save');
+    var revision = generalModelDraftRevision;
     if (button) button.disabled = true;
     if (hint) { hint.className = 'settings-hint'; hint.textContent = '保存中…'; }
     try {
@@ -1017,9 +1037,9 @@
       });
       var data = await response.json();
       if (!response.ok || data.error) throw new Error(data.error || '保存失败');
-      var keyField = document.getElementById('general-model-key');
-      if (keyField) keyField.value = '';
-      renderGeneralModel(data);
+      var keepDraft = revision !== generalModelDraftRevision;
+      generalModelSavedRevision = revision;
+      renderGeneralModel(data, keepDraft);
       if (hint) { hint.className = 'settings-hint success'; hint.textContent = '已保存'; }
     } catch (error) {
       if (hint) { hint.className = 'settings-hint danger'; hint.textContent = error.message; }
@@ -1028,55 +1048,8 @@
     }
   }
 
-  async function testGeneralModel() {
-    var hint = document.getElementById('general-model-hint');
-    var button = document.getElementById('general-model-test');
-    if (button) button.disabled = true;
-    if (hint) { hint.className = 'settings-hint'; hint.textContent = '连接中…'; }
-    try {
-      var response = await MEFinderApi.fetch('/api/general-model/test', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(generalModelFieldValues())
-      });
-      var data = await response.json();
-      if (!response.ok || data.error) throw new Error(data.error || '连接失败');
-      if (hint) { hint.className = 'settings-hint success'; hint.textContent = '连接成功（' + (data.latency_ms || 0) + ' ms）'; }
-    } catch (error) {
-      if (hint) { hint.className = 'settings-hint danger'; hint.textContent = error.message; }
-    } finally {
-      if (button) button.disabled = false;
-    }
-  }
-
-  async function fetchGeneralModelModels() {
-    var hint = document.getElementById('general-model-model-hint');
-    var button = document.getElementById('general-model-fetch');
-    if (button) button.disabled = true;
-    if (hint) { hint.className = 'vision-model-hint'; hint.textContent = '读取模型列表…'; }
-    try {
-      var response = await MEFinderApi.fetch('/api/general-model/models', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(generalModelFieldValues())
-      });
-      var data = await response.json();
-      if (!response.ok || data.error) throw new Error(data.error || '读取失败');
-      var models = (data.models || []).map(function(m) { return typeof m === 'string' ? m : (m && m.id) || ''; }).filter(Boolean);
-      var list = document.getElementById('general-model-model-list');
-      if (list) {
-        list.replaceChildren();
-        models.forEach(function(id) { var opt = document.createElement('option'); opt.value = id; list.appendChild(opt); });
-      }
-      if (hint) { hint.className = 'vision-model-hint'; hint.textContent = models.length ? ('读到 ' + models.length + ' 个模型，点击输入框选择') : '未读到模型，请手动输入型号'; }
-    } catch (error) {
-      if (hint) { hint.className = 'vision-model-hint'; hint.textContent = error.message + '（可手动输入型号）'; }
-    } finally {
-      if (button) button.disabled = false;
-    }
-  }
-
   var parserRuntimeAPI = {
+    initGeneralModelGatewayPicker: initGeneralModelGatewayPicker,
     // 走命名空间而不是再加全局：70-vision.js 的全局命令面有预算上限。
     renderLastBackupExport: function(record) { global.MEFinder.parserStats.renderLastBackupExport(record); },
     startEditMineruService: startEditMineruService,
@@ -1112,8 +1085,6 @@
 
   // 内联处理器仍需浏览器全局可见；模块间调用统一走 MEFinder.parserRuntime。
   global.saveGeneralModel = saveGeneralModel;
-  global.testGeneralModel = testGeneralModel;
-  global.fetchGeneralModelModels = fetchGeneralModelModels;
   global.loadLocalOCRConfig = loadLocalOCRConfig;
   global.manageLocalOCRComponent = manageLocalOCRComponent;
   global.testLocalOCREngine = testLocalOCREngine;

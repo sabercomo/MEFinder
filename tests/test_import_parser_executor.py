@@ -412,7 +412,8 @@ class ImportParserExecutorTests(unittest.TestCase):
         self.assertEqual(jobs.job["status"], "failed")
         self.assertTrue(jobs.job["vision_failed"])
         self.assertEqual(jobs.job["fallback_error"], "provider failed")
-        self.assertEqual(jobs.job["retry_provider_id"], "provider-one")
+        self.assertEqual([step["vision_provider_id"] for step in jobs.switches], ["provider-one", "provider-two"])
+        self.assertEqual(jobs.job["retry_provider_id"], "provider-two")
 
     @mock.patch(
         "src.me_finder.application.import_parser_executor.vision_config_summary"

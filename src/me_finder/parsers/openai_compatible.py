@@ -60,6 +60,12 @@ def validated_url(value: object) -> str:
         raise VisionAPIError("API 地址中不能包含用户名或密码。")
     return text
 
+def stored_key_for_base(record: Mapping[str, object], api_base: str) -> str:
+    """Reuse a saved Key only for the same configured address."""
+
+    saved_base = str(record.get("api_base") or "").strip().rstrip("/")
+    return str(record.get("api_key") or "").strip() if saved_base == api_base else ""
+
 def _api_key_token(api_key: str) -> str:
     """Accept either a raw token or a copied ``Bearer …`` value."""
 
@@ -72,6 +78,8 @@ def _auth_header_variants(api_key: str) -> list[tuple[str, Dict[str, str]]]:
     """Authentication styles used by common OpenAI-compatible relays."""
 
     token = _api_key_token(api_key)
+    if not token:
+        return [("", {})]
     return [
         ("Bearer", {"Authorization": f"Bearer {token}"}),
         ("x-api-key", {"x-api-key": token}),
@@ -186,7 +194,12 @@ def _normalize_model_list(data: object) -> list[Dict[str, object]]:
             continue
         seen.add(model_id)
         owned_by = str(item.get("owned_by") or item.get("provider") or "").strip()
-        models.append({"id": model_id, "owned_by": owned_by[:160]})
+        entry = {"id": model_id, "owned_by": owned_by[:160]}
+        modalities = item.get("modalities")
+        inputs = modalities.get("input") if isinstance(modalities, dict) else None
+        if isinstance(inputs, list) and inputs:
+            entry["supports_images"] = "image" in inputs
+        models.append(entry)
         if len(models) >= MAX_DISCOVERED_MODELS:
             break
     if not models:
@@ -301,21 +314,31 @@ def _unsupported_api_route(status: int, detail: str) -> bool:
     )
     return any(marker in normalized for marker in markers)
 
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _opener(use_env_proxy: bool, allow_redirects: bool):
+    handlers = []
+    if not use_env_proxy:
+        handlers.append(urllib.request.ProxyHandler({}))
+    if not allow_redirects:
+        handlers.append(_NoRedirect())
+    return urllib.request.build_opener(*handlers)
+
+
 class OpenAICompatibleVisionClient:
-    def __init__(self, config: VisionProviderConfig) -> None:
+    def __init__(self, config: VisionProviderConfig, *, allow_redirects: bool = True) -> None:
         self.config = config
         self._working_endpoint: Optional[str] = None
         self._working_auth_name: Optional[str] = None
         self._working_protocol: Optional[str] = None
-        if config.use_env_proxy:
-            self.opener = urllib.request.build_opener()
-        else:
-            self.opener = urllib.request.build_opener(
-                urllib.request.ProxyHandler({})
-            )
+        self.opener = _opener(config.use_env_proxy, allow_redirects)
 
     def _request(
-        self, messages: list[Dict[str, object]], timeout: int = 240
+        self, messages: list[Dict[str, object]], timeout: int = 240, *, text_only: bool = False
     ) -> str:
         protocol_order = (
             ["responses", "chat"]
@@ -376,7 +399,13 @@ class OpenAICompatibleVisionClient:
                     )
                     try:
                         with self.opener.open(request, timeout=timeout) as response:
-                            raw = response.read().decode("utf-8", errors="replace")
+                            if text_only:
+                                content = response.read(MAX_MODELS_RESPONSE_BYTES + 1)
+                                if len(content) > MAX_MODELS_RESPONSE_BYTES:
+                                    raise VisionAPIError("接口响应过大。")
+                            else:
+                                content = response.read()
+                            raw = content.decode("utf-8", errors="replace")
                         self._working_endpoint = endpoint
                         self._working_auth_name = auth_name
                         self._working_protocol = protocol
@@ -386,7 +415,7 @@ class OpenAICompatibleVisionClient:
                         if exc.code in {401, 403}:
                             last_auth_error = exc
                             continue
-                        detail = exc.read().decode(
+                        detail = exc.read(2048).decode(
                             "utf-8", errors="replace"
                         )[:500]
                         if _unsupported_api_route(exc.code, detail):
@@ -441,13 +470,28 @@ class OpenAICompatibleVisionClient:
             )
         try:
             if response_protocol == "responses":
+                if text_only and data.get("status") in ("incomplete", "failed", "cancelled"):
+                    raise VisionAPIError("模型没有返回完整的译文。")
                 return _responses_text(data)
+            if text_only:
+                choices = data.get("choices")
+                if (isinstance(choices, list) and choices and isinstance(choices[0], dict)
+                        and choices[0].get("finish_reason") in ("length", "content_filter")):
+                    raise VisionAPIError("模型没有返回完整的译文。")
             return _message_text(data)
         except VisionAPIError as exc:
             raise VisionAPIError(
                 str(exc),
                 stop_document=True,
             ) from exc
+
+    def complete_text(self, system: str, text: str, *, timeout: int = 60) -> str:
+        """Run a text-only completion over the same OpenAI-compatible transport."""
+        return self._request(
+            [{"role": "system", "content": system}, {"role": "user", "content": text}],
+            timeout=timeout,
+            text_only=True,
+        )
 
     def extract_page(self, image_bytes: bytes, mime_type: str = "image/png") -> str:
         encoded = base64.b64encode(image_bytes).decode("ascii")
@@ -516,6 +560,7 @@ def list_models(
     *,
     use_env_proxy: bool = False,
     timeout: int = 45,
+    allow_redirects: bool = True,
 ) -> Dict[str, object]:
     """Enumerate an endpoint's models over HTTP.
 
@@ -524,11 +569,7 @@ def list_models(
     endpoint that requires no authentication.
     """
 
-    opener = (
-        urllib.request.build_opener()
-        if use_env_proxy
-        else urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    )
+    opener = _opener(use_env_proxy, allow_redirects)
     raw_bytes: Optional[bytes] = None
     last_unauthorized: Optional[urllib.error.HTTPError] = None
     last_forbidden: Optional[urllib.error.HTTPError] = None

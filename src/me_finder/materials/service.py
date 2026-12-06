@@ -53,20 +53,23 @@ def _find_collected_excerpt(connection: sqlite3.Connection, source: sqlite3.Row,
 
 
 def mutate_materials(db_path: Path, payload: object) -> dict:
-    """Create tags, save a batch, edit an excerpt, or resolve its live position."""
+    """Manage tags and saved excerpts, or resolve a live original position."""
     if not isinstance(payload, dict):
         raise UserFacingError("素材请求必须是 JSON 对象")
     action = payload.get("action")
     if action == "export":
         return export_materials_markdown(db_path, payload)
-    if action not in ("create_tag", "collect", "edit", "locate"):
+    if action not in ("create_tag", "delete_tag", "collect", "edit", "locate"):
         raise UserFacingError("不支持的素材操作")
     store.ensure_materials_schema(db_path)
     with open_write(db_path, immediate=True, busy_timeout_ms=PROJECT_BUSY_TIMEOUT_MS) as connection:
-        if action == "create_tag":
+        if action in ("create_tag", "delete_tag"):
             path = tag_path(payload.get("path"))
-            store.insert_tag(connection, path)
             result = {"path": path}
+            if action == "create_tag":
+                store.insert_tag(connection, path)
+            else:
+                result["deleted_tags"] = store.delete_tag_tree(connection, path)
         elif action == "collect":
             paths = _tags(payload.get("tags"))
             selections = payload.get("selections")

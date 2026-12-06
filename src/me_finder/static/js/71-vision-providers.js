@@ -13,7 +13,7 @@
     {re: /baidubce|qianfan/i, name: '百度千帆', color: '#2932E1', icon: 'wenxin-color.svg', base: 'https://qianfan.baidubce.com/v2'},
     {re: /stepfun/i, name: '阶跃星辰', color: '#0057FF', icon: 'stepfun-color.svg', base: 'https://api.stepfun.com/v1'},
     {re: /minimax/i, name: 'MiniMax', color: '#F23F5D', icon: 'minimax-color.svg', base: 'https://api.minimaxi.com/v1'},
-    {re: /openrouter/i, name: 'OpenRouter', color: '#8B5CF6', icon: 'openrouter-color.svg', base: 'https://openrouter.ai/api/v1'},
+    {re: /openrouter/i, name: 'OpenRouter', iconBg: '#18202A', color: '#8B5CF6', icon: 'openrouter-color.svg', base: 'https://openrouter.ai/api/v1'},
     {re: /openai\.com/i, name: 'OpenAI', color: '#10A37F', icon: 'openai.svg', base: 'https://api.openai.com/v1'},
     {re: /googleapis|gemini/i, name: 'Gemini', color: '#4285F4', icon: 'gemini-color.svg', base: 'https://generativelanguage.googleapis.com/v1beta/openai'},
     {re: /anthropic/i, name: 'Claude', color: '#D97757', icon: 'claude-color.svg', base: 'https://api.anthropic.com/v1'},
@@ -22,6 +22,16 @@
     {re: /groq/i, name: 'Groq', color: '#F55036', icon: 'groq.svg', base: 'https://api.groq.com/openai/v1'},
     {re: /together/i, name: 'Together', color: '#0F6FFF', icon: 'together-color.svg', base: 'https://api.together.xyz/v1'}
   ];
+  var VISION_GATEWAY_RULES = [];
+  function initVisionGatewayPresets() {
+    VISION_GATEWAY_RULES = Array.from(
+      document.getElementById('local-gateway-presets').content.querySelectorAll('button'),
+      function(option) { return {base: option.dataset.value, name: option.textContent.trim(), icon: option.textContent.includes('Magpie') ? 'magpie.png' : '', gateway: true}; }
+    );
+  }
+  function visionGatewayForBase(base) {
+    return VISION_GATEWAY_RULES.find(function(rule) { return rule.base === base.replace(/\/+$/, ''); });
+  }
   var VISION_AVATAR_PALETTE = ['#1677FF', '#7B5EC7', '#C9446A', '#B85C2B', '#637A50', '#0E8A8A', '#B0499B', '#4D6BFE'];
   function providerNode(tag, className, text) {
     var node = document.createElement(tag);
@@ -46,6 +56,8 @@
 
   function visionBrandFromBase(apiBase) {
     if (!apiBase) return null;
+    var gateway = visionGatewayForBase(apiBase);
+    if (gateway) return gateway;
     for (var i = 0; i < VISION_BRAND_RULES.length; i++) {
       if (VISION_BRAND_RULES[i].re.test(apiBase)) return VISION_BRAND_RULES[i];
     }
@@ -83,6 +95,7 @@
       var image = document.createElement('img');
       image.src = '/static/brands/' + brand.icon;
       image.alt = '';
+      if (brand.icon === 'openai.svg') image.className='a2-openai';
       icon.appendChild(image);
       return icon;
     }
@@ -101,7 +114,7 @@
   function visionBaseFiltered() {
     var input = document.getElementById('vision-api-base');
     var query = input ? input.value.trim().toLowerCase() : '';
-    var presets = VISION_BRAND_RULES.filter(function(rule) { return rule.base; });
+    var presets = VISION_GATEWAY_RULES.concat(VISION_BRAND_RULES.filter(function(rule) { return rule.base; }));
     if (!query || visionBaseShowAll) return presets;
     // A field holding exactly one preset's address should still offer the others,
     // so switching providers does not require clearing it first.
@@ -137,23 +150,48 @@
     visionBaseFlat = visionBaseFiltered();
     if (!visionBasePopOpen || !visionBaseFlat.length) {
       hideVisionPop(pop, input);
-      if (toggle) toggle.classList.remove('is-open');
+      if (input) input.removeAttribute('aria-activedescendant');
+      if (toggle) {
+        toggle.classList.remove('is-open');
+        toggle.setAttribute('aria-expanded', 'false');
+      }
       return;
     }
-    if (toggle) toggle.classList.add('is-open');
-    pop.replaceChildren(providerNode('div', 'vision-model-group', '常见服务商'));
+    if (toggle) {
+      toggle.classList.add('is-open');
+      toggle.setAttribute('aria-expanded', 'true');
+    }
+    pop.replaceChildren();
+    var group;
     visionBaseFlat.forEach(function(rule, index) {
+      var groupLabel = rule.gateway ? '本机网关' : '常见服务商';
+      if (!group || group.getAttribute('aria-label') !== groupLabel) {
+        group = providerNode('div');
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', groupLabel);
+        var heading = providerNode('div', 'vision-model-group', groupLabel);
+        heading.setAttribute('aria-hidden', 'true');
+        group.appendChild(heading);
+        pop.appendChild(group);
+      }
       var option = providerNode('div', 'vision-model-item vision-base-item' + (index === visionBaseActiveIndex ? ' active' : ''));
+      option.id = 'vision-base-option-' + index;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(rule.base === input.value.trim()));
       option.dataset.base = rule.base;
-      option.appendChild(visionAvatarNode({api_base: rule.base, name: rule.name}, 'vision-avatar-sm'));
+      if (rule.gateway) option.classList.add('vision-gateway-item');
+      if (!rule.gateway || rule.icon) option.appendChild(visionAvatarNode({api_base: rule.base, name: rule.name}, 'vision-avatar-sm'));
       option.appendChild(providerNode('span', 'vision-base-name', rule.name));
-      option.appendChild(providerNode('span', 'vision-base-url', rule.base.replace(/^https?:\/\//, '')));
-      pop.appendChild(option);
+      option.appendChild(providerNode('span', 'vision-base-url', rule.gateway ? rule.base : rule.base.replace(/^https?:\/\//, '')));
+      group.appendChild(option);
     });
+    if (visionBaseActiveIndex >= 0) input.setAttribute('aria-activedescendant', 'vision-base-option-' + visionBaseActiveIndex);
+    else input.removeAttribute('aria-activedescendant');
     revealVisionPop(pop, input);
   }
 
   function openVisionBasePop() {
+    if(document.getElementById('vision-api-base').readOnly)return;
     closeVisionModelPop();
     visionBasePopOpen = true;
     renderVisionBasePop();
@@ -184,8 +222,8 @@
     var input = document.getElementById('vision-api-base');
     if (input) input.value = base || '';
     closeVisionBasePop();
-    autoFillVisionName();
-    maybeAutoFetchVisionModels();
+    invalidateVisionModels();
+    markSettingsSectionDirty('vision-save-hint');
     if (input) input.focus();
   }
 
@@ -195,6 +233,7 @@
       closeVisionBasePop();
       return;
     }
+    if (document.getElementById('vision-api-base').readOnly)return;
     if (!visionBasePopOpen) {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
@@ -239,13 +278,38 @@
     });
   }
 
+  function appendModelIcon(target,item) {
+    var model=(item.id+' '+(item.owned_by||'')).toLowerCase();
+    var icon=[['kimi','kimi-color.svg'],['qwen','qwen-color.svg'],['deepseek','deepseek-color.svg'],['glm','zhipu-color.svg'],['gpt','openai.svg'],['gemini','gemini-color.svg'],['claude','claude-color.svg']].find(function(r){return model.includes(r[0]);});
+    if (!icon) return;
+    var image=document.createElement('img');image.className='a2-model-icon a2-'+icon[0];
+    image.alt='';image.src='/static/brands/'+icon[1];target.appendChild(image);
+  }
+  function syncRoleFields() {
+    document.getElementById('vision-role-fields').hidden=!document.getElementById('use-vision').checked;
+    document.getElementById('text-role-fields').hidden=!document.getElementById('use-translation').checked;
+  }
+  function openTextMenu(event) {
+    var picker=document.getElementById('vision-text-picker');
+    var input=document.getElementById('vision-text-model');
+    var menu=document.getElementById('vision-text-options');
+    menu.replaceChildren(...parserStore.visionModelOptions.map(function(item){
+      var b=providerNode('button','app-select-option');b.type='button';b.dataset.value=item.id;
+      b.setAttribute('role','option');b.setAttribute('aria-selected',String(input.value===item.id));
+      b.classList.toggle('is-selected',input.value===item.id);appendModelIcon(b,item);
+      b.appendChild(providerNode('span','vision-model-id',item.id));
+      if(item.supports_images===false)b.appendChild(providerNode('small','a2-model-kind','仅文本'));
+      return b;
+    }));
+    if(menu.children.length)toggleAppSelect(event,picker.id);
+  }
   function renderVisionModelPop() {
     var pop = document.getElementById('vision-model-pop');
     var input = document.getElementById('vision-model');
     if (!pop) return;
     // 模型列表保持纯平铺：不做能力分组、不打能力徽章。
     // 模型名换代太快，任何硬编码清单都会过时误导；是否可用交给真实测连。
-    var items = visionModelFiltered();
+    var items = visionModelFiltered().filter(function(m){return m.supports_images !== false;});
     visionModelFlat = items;
     if (!visionModelPopOpen || !items.length) {
       hideVisionPop(pop, input);
@@ -255,6 +319,8 @@
     items.forEach(function(item, index) {
       var option = providerNode('div', 'vision-model-item' + (index === visionModelActiveIndex ? ' active' : ''));
       option.dataset.model = item.id;
+      option.setAttribute('role','option'); option.setAttribute('aria-selected',String(input.value===item.id));
+      appendModelIcon(option,item);
       option.appendChild(providerNode('span', 'vision-model-id', item.id));
       pop.appendChild(option);
     });
@@ -309,6 +375,7 @@
   }
 
   function clearVisionModelOptions(message) {
+    document.getElementById('vision-text-options').replaceChildren();
     parserStore.visionModelOptions = [];
     visionModelActiveIndex = -1;
     renderVisionModelPop();
@@ -316,10 +383,11 @@
   }
 
   function resetVisionModelButton() {
-    var button = document.getElementById('vision-model-refresh');
-    if (!button) return;
-    button.disabled = false;
-    button.textContent = '获取模型';
+    for (const id of ['vision-model-refresh', 'vision-fetch-text']) {
+      const button = document.getElementById(id);
+      button.disabled = false;
+      button.textContent = '获取模型';
+    }
   }
 
   function renderVisionModelOptions(models) {
@@ -342,12 +410,13 @@
   }
 
   function visionDraftHasUsableKey(provider) {
+    try {if(['localhost','127.0.0.1','[::1]'].includes(new URL(provider.api_base).hostname))return true;}catch(e){}
     if (provider.api_key) return true;
     if (!provider.id) return false;
     var saved = (parserStore.visionConfig.providers || []).find(function(item) {
       return item.id === provider.id;
     });
-    return !!(saved && saved.has_api_key);
+    return !!(saved && saved.has_api_key && saved.api_base === provider.api_base.replace(/\/+$/, ''));
   }
 
   async function fetchVisionModels(options) {
@@ -365,8 +434,9 @@
       return;
     }
 
+    resetVisionModelButton();
     var requestSerial = ++parserStore.visionModelRequestSerial;
-    var button = document.getElementById('vision-model-refresh');
+    var button = document.getElementById(options.text ? 'vision-fetch-text' : 'vision-model-refresh');
     if (button) {
       button.disabled = true;
       button.textContent = '获取中…';
@@ -384,7 +454,11 @@
       renderVisionModelOptions(data.models || []);
       if (parserStore.visionModelOptions.length) {
         setVisionModelHint('也可手动填写模型名', '');
-        if (!silent) openVisionModelPop();
+        if (!silent && options.text) openTextMenu(options.event);
+        else if (!silent) {
+          openVisionModelPop();
+          if (!visionModelFlat.length) setVisionModelHint('该接口没有返回支持图像输入的模型');
+        }
       } else {
         setVisionModelHint('接口未返回模型，请手动填写模型名', '');
       }
@@ -401,16 +475,10 @@
     }
   }
 
-  function maybeAutoFetchVisionModels() {
-    var provider = currentVisionProviderDraft();
+  function invalidateVisionModels() {
     parserStore.visionModelRequestSerial += 1;
     resetVisionModelButton();
-    clearVisionModelOptions('地址或密钥已更新，正在准备读取模型…');
-    if (provider.api_base && visionDraftHasUsableKey(provider)) {
-      fetchVisionModels({silent: true});
-    } else {
-      setVisionModelHint('填写 API 地址和 Key 后会自动读取模型；接口不支持时仍可手动输入', '');
-    }
+    clearVisionModelOptions('可获取模型列表，也可手动输入');
   }
 
   function configuredVisionProviders() {
@@ -727,7 +795,7 @@
 
   // Signature of the fields that决定连通性；一旦地址或模型变了，上次测连结果作废。
   function visionProviderSig(provider) {
-    return (provider.api_base || '') + '|' + (provider.model || '');
+    return JSON.stringify([provider.api_base,provider.model,provider.text_model]);
   }
 
   // Only ever返回 'ok' after a real 测试连接 succeeded for the current config.
@@ -745,7 +813,7 @@
   // 只有实际检测成功才显示「已连通」。
   function visionProviderStatus(provider) {
     if (!provider.enabled) return {label: '已停用', tone: ''};
-    if (!provider.configured) return {label: '缺少密钥', tone: ' is-warning'};
+    if (!provider.configured && !provider.text_configured) return {label: provider.managed ? '待接入' : '待配置', tone: ' is-warning'};
     var verified = visionVerifiedState(provider);
     if (verified === 'ok') return {label: '已连通', tone: ' is-ready'};
     if (verified === 'failed') return {label: '连接失败', tone: ' is-warning'};
@@ -768,6 +836,9 @@
       if (!response.ok || data.error) throw new Error(data.error || '保存失败');
       parserStore.visionConfig = data;
       parserStore.visionConfigLoaded = true;
+      delete parserStore.visionTestResults[payload.provider?.id || payload.provider_id];
+      await global.MEFinder.textTranslation.load();
+      await global.MEFinder.parserRuntime.loadGeneralModelConfig();
     } finally {
       visionWritePending = false;
     }
@@ -788,7 +859,7 @@
     var readyProviders = configuredVisionProviders();
     var fallbackProvider = readyProviders[0] || null;
     var providers = parserStore.visionConfig.providers || [];
-    if (count) count.textContent = providers.length.toLocaleString() + ' 个';
+    if (count) count.textContent = providers.length+' 个接口 · 视觉解析可用 '+readyProviders.length+' 个 · 文本翻译可用 '+providers.filter(function(p){return p.enabled&&p.text_configured;}).length+' 个';
     if (status) status.textContent = '';
     if (list) {
       var card = document.getElementById('vision-editor-card');
@@ -811,12 +882,21 @@
           row.dataset.providerId = provider.id;
           var main = providerNode('div', 'vision-ledger-line');
           var copy = providerNode('div', 'vision-ledger-copy');
-          copy.appendChild(providerNode('strong', 'vision-ledger-name', provider.name));
-          var facts = providerNode('small', 'vision-ledger-meta', (provider.model || '未选择模型') + ' · ');
-          facts.appendChild(providerNode('span', 'vision-ledger-state' + connection.tone, connection.label));
-          copy.appendChild(facts);
-          copy.appendChild(providerNode('code', 'vision-ledger-host', provider.api_base));
-          main.appendChild(copy);
+          main.appendChild(visionAvatarNode(provider));
+          var title=providerNode('div','a2-ledger-title');
+          title.appendChild(providerNode('strong','vision-ledger-name',provider.name));
+          title.appendChild(providerNode('span','vision-ledger-state'+connection.tone,connection.label));
+          copy.appendChild(title);
+          copy.appendChild(providerNode('code','vision-ledger-host',provider.api_base+(provider.managed?' · Magpie 本机接入':provider.has_api_key?' · 已保存密钥':'')));
+          var roles=providerNode('div','a2-chips');
+          [[provider.model,'视觉解析'],[provider.text_model,'文本翻译']].forEach(function(pair){
+            if(!pair[0])return;
+            var current=pair[1]==='文本翻译'&&global.MEFinder.textTranslation?.currentProvider()===provider.id;
+            var chip=providerNode('span','a2-chip'+(current?' is-current':''));
+            chip.append(providerNode('span','',pair[1]),providerNode('code','',pair[0]));
+            if(current)chip.appendChild(providerNode('span','','· 当前'));roles.appendChild(chip);
+          });
+          copy.appendChild(roles);main.appendChild(copy);
           var switchLabel = providerNode('label', 'ui-switch vision-ledger-toggle');
           switchLabel.title = provider.enabled ? '停用这个接口' : '启用这个接口';
           var input = document.createElement('input');
@@ -833,12 +913,12 @@
           var toggleCaption = providerNode('span', 'vision-toggle-label', provider.enabled ? '开启' : '关闭');
           toggleCaption.setAttribute('aria-hidden', 'true');
           switchLabel.appendChild(toggleCaption);
-          main.appendChild(switchLabel);
+
           var actions = providerNode('div', 'vision-ledger-actions');
           [
-            ['检测连接', 'testVisionProvider', 'action-btn vision-quiet-action'],
+            ['检测', 'testVisionProvider', 'action-btn vision-quiet-action'],
             ['编辑', 'editVisionProvider', 'action-btn vision-quiet-action'],
-            ['删除', 'deleteVisionProvider', 'action-btn mineru-remove-btn']
+            ['删除', 'deleteVisionProvider', 'action-btn a2-delete']
           ].forEach(function(action) {
             var button = providerNode('button', action[2], action[0]);
             button.type = 'button';
@@ -851,7 +931,7 @@
             }
             actions.appendChild(button);
           });
-          main.appendChild(actions);
+          main.append(actions,switchLabel);
           row.appendChild(main);
           if (!card.hidden && providerId === provider.id) row.appendChild(card);
           list.appendChild(row);
@@ -867,9 +947,9 @@
       if (!fallbackProvider) {
         fallbackSummary.textContent = '请先添加并启用一个解析接口，之后即可开启自动切换';
       } else if (parserStore.visionConfig.auto_fallback_from_mineru) {
-        fallbackSummary.textContent = '失败时改用「' + fallbackProvider.name + '」，可能产生调用费用';
+        fallbackSummary.textContent = '切换顺序：' + readyProviders.map(function(p){return p.name;}).join(' → ');
       } else {
-        fallbackSummary.textContent = '开启后改用「' + fallbackProvider.name + '」，可能产生调用费用';
+        fallbackSummary.textContent = '仅在已启用「PDF 视觉解析」的接口间依次切换';
       }
     }
     syncImportVisionProviders();
@@ -889,12 +969,13 @@
       parserStore.visionConfig = data;
       parserStore.visionConfigLoaded = true;
       renderVisionProviders();
+      await global.MEFinder.parserRuntime.loadGeneralModelConfig();
     } catch (e) {
       if (revision !== visionWriteRevision) return;
       parserStore.visionConfigLoaded = false;
       if (status) status.textContent = '读取失败';
       syncImportVisionProviders();
-      showToast('读取其他解析 API 配置失败：' + e.message);
+      showToast('读取自定义 API 配置失败：' + e.message);
     }
   }
 
@@ -964,6 +1045,12 @@
       if (input) input.value = '';
     });
     visionNameAutoValue = '';
+    document.getElementById('vision-text-model').value='';
+    document.getElementById('use-vision').checked=true;document.getElementById('use-translation').checked=false;
+    document.getElementById('vision-managed').hidden=true;
+    document.getElementById('vision-api-key').closest('.settings-field').hidden=false;
+    document.getElementById('vision-api-base').readOnly=false;document.getElementById('vision-base-toggle').hidden=false;
+    syncRoleFields();
     var enabled = document.getElementById('vision-provider-enabled');
     if (enabled) enabled.checked = true;
     var hint = document.getElementById('vision-save-hint');
@@ -981,7 +1068,7 @@
       trigger.closest('.vision-ledger-row').appendChild(card);
     } else {
       var list = document.getElementById('vision-provider-list');
-      list.after(card);
+      if (trigger) list.before(card); else list.after(card);
     }
     card.hidden = !trigger;
   }
@@ -1010,12 +1097,18 @@
     document.getElementById('vision-provider-name').value = provider.name || '';
     document.getElementById('vision-api-base').value = provider.api_base || '';
     document.getElementById('vision-model').value = provider.model || '';
-    if (provider.has_api_key) document.getElementById('vision-api-key').placeholder = '已保存，留空时沿用';
+    document.getElementById('vision-text-model').value=provider.text_model||'';
+    document.getElementById('use-vision').checked=!!provider.model;document.getElementById('use-translation').checked=!!provider.text_model;
+    document.getElementById('vision-managed').hidden=!provider.managed;
+    document.getElementById('vision-api-key').closest('.settings-field').hidden=!!provider.managed;
+    document.getElementById('vision-api-base').readOnly=!!provider.managed;document.getElementById('vision-base-toggle').hidden=!!provider.managed;
+    syncRoleFields();
+    if (provider.has_api_key) document.getElementById('vision-api-key').placeholder = '地址不变时留空沿用原 Key';
     document.getElementById('vision-provider-enabled').checked = !!provider.enabled;
     updateVisionEditorHead();
     placeVisionEditor(trigger);
     document.getElementById('vision-api-base').focus();
-    if (provider.api_base && provider.has_api_key) fetchVisionModels({silent: true});
+
   }
 
   async function quickToggleVisionProvider(toggle) {
@@ -1058,19 +1151,24 @@
       document.getElementById('vision-api-base').focus();
       return;
     }
-    if (!provider.id && !provider.api_key && !visionDraftHasUsableKey(provider)) {
+    if (!visionDraftHasUsableKey(provider)) {
       showToast('请填写 API Key');
       document.getElementById('vision-api-key').focus();
       return;
     }
-    if (!provider.model) {
+    var vision=document.getElementById('use-vision').checked, text=document.getElementById('use-translation').checked;
+    provider.text_model=text ? document.getElementById('vision-text-model').value.trim() : '';
+    if(!vision)provider.model='';
+    if(!vision&&!text){showToast('请至少选择一种用途');return;}
+    if(text&&!provider.text_model){showToast('请选择文本翻译模型');document.getElementById('vision-text-model').focus();return;}
+    if (vision && !provider.model) {
       showToast('请填写或选择视觉模型');
       document.getElementById('vision-model').focus();
       return;
     }
     if (!provider.name || provider.name === visionNameAutoValue) {
       var brand = visionBrandFromBase(provider.api_base);
-      provider.name = (brand ? brand.name : visionHostLabel(provider.api_base) || '自定义接口') + ' · ' + provider.model;
+      provider.name = (brand ? brand.name : visionHostLabel(provider.api_base) || '自定义接口');
       document.getElementById('vision-provider-name').value = provider.name;
     }
     var card = document.getElementById('vision-editor-card');
@@ -1083,7 +1181,7 @@
       renderVisionProviders();
       var edit = findVisionProviderAction(provider.id, 'editVisionProvider');
       (edit || document.getElementById('vision-add-provider')).focus({preventScroll:true});
-      showToast('其他解析 API 已保存');
+      showToast('自定义 API 已保存');
     } catch (e) {
       hint.textContent = '保存失败：' + e.message;
     } finally {
@@ -1127,13 +1225,13 @@
   async function testVisionProvider(providerId) {
     var provider = (parserStore.visionConfig.providers || []).find(function(item) { return item.id === providerId; });
     if (!provider) return;
-    if (!provider.configured) {
+    if (!provider.configured && !provider.text_configured) {
       showToast('请先保存 API Key、地址和模型名称');
       return;
     }
     if (!await showAppConfirm(
-      '测试会向「' + provider.name + '」发送一张极小的测试图片，确认模型确实支持视觉输入',
-      {title:'测试视觉接口？', confirmText:'发送测试图片'}
+      provider.name+' · '+[provider.model?'视觉测试图':'',provider.text_model?'翻译测试句':''].filter(Boolean).join('、'),
+      {title:'检测接口？', confirmText:'检测'}
     )) return;
     showToast('正在测试 ' + provider.name + '…');
     try {
@@ -1165,7 +1263,7 @@
     }
     if (enabled && !provider) {
       if (toggle) toggle.checked = false;
-      showToast('请先添加并启用一个其他解析 API');
+      showToast('请先启用一个可用于 PDF 视觉解析的接口');
       return;
     }
     if (toggle) toggle.disabled = true;
@@ -1195,6 +1293,23 @@
   }
 
   var visionProvidersAPI = {
+    initGatewayPresets: function(){
+      initVisionGatewayPresets();
+      var picker=document.getElementById('vision-text-picker');
+      var input=document.getElementById('vision-text-model');
+      var trigger=picker.querySelector('button');
+      trigger.addEventListener('click',function(e){
+        if(parserStore.visionModelOptions.length)openTextMenu(e);
+        else fetchVisionModels({text:true,event:e});
+      });
+      input.addEventListener('keydown',function(e){if(e.key==='ArrowDown'){e.preventDefault();trigger.click();}});
+      picker.querySelector('[role=listbox]').addEventListener('click',function(e){
+        var item=e.target.closest('[role=option]');if(!item)return;
+        input.value=item.dataset.value;closeAppSelects();input.focus();
+      });
+      document.getElementById('vision-fetch-text').addEventListener('click',function(e){fetchVisionModels({text:true,event:e});});
+      ['use-vision','use-translation'].forEach(function(id){document.getElementById(id).addEventListener('change',syncRoleFields);});
+    },
     load: loadVisionProviders,
     render: renderVisionProviders,
     configured: configuredVisionProviders,
@@ -1203,7 +1318,7 @@
     positionImportMenu: positionImportVisionMenu,
     handleBaseInput: handleVisionBaseInput,
     handleModelInput: handleVisionModelInput,
-    maybeAutoFetchModels: maybeAutoFetchVisionModels,
+    invalidateModels: invalidateVisionModels,
     openBasePopup: openVisionBasePop,
     closeBasePopup: closeVisionBasePop,
     baseKeydown: visionBaseKeydown,

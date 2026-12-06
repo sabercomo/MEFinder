@@ -236,13 +236,8 @@ class ImportResumeWebWiringTests(unittest.TestCase):
 
     def test_fallback_route_and_explicit_dismiss_are_durable(self) -> None:
         self.assertIn("def switch_import_job_route(", ORCHESTRATOR_SOURCE)
-        self.assertIn(
-            "jobs.switch_import_job_route(\n"
-            "            job_id,\n"
-            '            parse_route="vision",\n'
-            "            force_mineru=False,",
-            PARSER_EXECUTOR_SOURCE,
-        )
+        self.assertRegex(PARSER_EXECUTOR_SOURCE, r'jobs\.switch_import_job_route\(\s*job_id,\s*'
+                         r'parse_route="vision",\s*force_mineru=False,')
         self.assertIn("jobs=self", ORCHESTRATOR_SOURCE)
         self.assertIn(
             '"/api/import-resume-dismiss": mutating(import_job_controller.dismiss)',

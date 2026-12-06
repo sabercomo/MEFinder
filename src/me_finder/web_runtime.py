@@ -159,13 +159,14 @@ def build_application_runtime(
         import_capacity=lambda: import_task_queue.free_slots,
     )
     source_get_routes, source_post_routes = assemble_source_routes(zotero_sync_controller)
+    translation_get_routes, translation_post_routes = settings.text_translation.http_routes()
     controller_get_routes = (
         library_get_routes | preference_get_routes | parser_get_routes | bibliography_get_routes
-        | import_get_routes | reader_get_routes | archive_get_routes | source_get_routes
+        | import_get_routes | reader_get_routes | archive_get_routes | source_get_routes | translation_get_routes
     )
     controller_post_routes = (
         library_post_routes | preference_post_routes | parser_post_routes | bibliography_post_routes
-        | import_post_routes | reader_post_routes | archive_post_routes | source_post_routes
+        | import_post_routes | reader_post_routes | archive_post_routes | source_post_routes | translation_post_routes
     )
 
     desktop_shell_controller, _open_mineru_token_route = assemble_desktop_shell(

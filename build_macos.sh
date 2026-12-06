@@ -20,8 +20,9 @@ MEFINDER_BUILT_APP="$MEFINDER_TEMP_DIST/MEFinder.app"
 MEFINDER_SIDECAR_DIST="$MEFINDER_TEMP_ROOT/mcp-dist"
 MEFINDER_SIDECAR_WORK="$MEFINDER_TEMP_ROOT/mcp-work"
 MEFINDER_BUILT_SIDECAR="$MEFINDER_SIDECAR_DIST/MEFinderMCP"
-MEFINDER_ZIP="release/${MEFINDER_PACKAGE}.zip"
-MEFINDER_DMG="release/${MEFINDER_PACKAGE}.dmg"
+MEFINDER_RELEASE_DIR="${MEFINDER_RELEASE_DIR:-release}"
+MEFINDER_ZIP="$MEFINDER_RELEASE_DIR/${MEFINDER_PACKAGE}.zip"
+MEFINDER_DMG="$MEFINDER_RELEASE_DIR/${MEFINDER_PACKAGE}.dmg"
 MEFINDER_TEMP_ZIP="$MEFINDER_TEMP_ROOT/${MEFINDER_PACKAGE}.zip"
 MEFINDER_TEMP_DMG="$MEFINDER_TEMP_ROOT/${MEFINDER_PACKAGE}.dmg"
 MEFINDER_DMG_STAGE="$MEFINDER_TEMP_ROOT/dmg-stage"
@@ -215,7 +216,7 @@ smoke_sidecar "$MEFINDER_BUILT_APP/Contents/MacOS/MEFinderMCP"
 # stored in Documents/iCloud Drive can have FinderInfo reattached asynchronously
 # by File Provider, which makes an otherwise valid signed bundle fail strict
 # verification. Never package from the workspace's dist/ copy.
-mkdir -p release
+mkdir -p "$MEFINDER_RELEASE_DIR"
 ditto -c -k --keepParent \
   --norsrc \
   --noextattr \
@@ -282,7 +283,7 @@ ditto --norsrc --noextattr --noqtn --noacl "$MEFINDER_TEMP_ZIP" "$MEFINDER_ZIP"
 ditto --norsrc --noextattr --noqtn --noacl "$MEFINDER_TEMP_DMG" "$MEFINDER_DMG"
 hdiutil verify "$MEFINDER_DMG"
 (
-  cd release
+  cd "$MEFINDER_RELEASE_DIR"
   shasum -a 256 "${MEFINDER_PACKAGE}.zip" > "${MEFINDER_PACKAGE}.zip.sha256.txt"
   shasum -a 256 "${MEFINDER_PACKAGE}.dmg" > "${MEFINDER_PACKAGE}.dmg.sha256.txt"
   shasum -a 256 -c "${MEFINDER_PACKAGE}.zip.sha256.txt"

@@ -143,6 +143,23 @@ class GeneralModelDiscoveryTests(unittest.TestCase):
                 {"api_base": "", "model": ""}, d / "general_model.local.json"
             )
 
+    def test_changing_general_gateway_does_not_reuse_saved_key(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "general_model.local.json"
+            update = {"api_base": "http://127.0.0.1:3425/v1", "model": "chosen-model", "enabled": True}
+            gm.save_general_model_config({**update, "api_key": "old-key"}, path)
+            moved = {**update, "api_base": "http://127.0.0.1:15721/v1/responses"}
+            with mock.patch.object(gm, "list_models") as list_models:
+                gm.discover_general_model_models(update, path)
+                self.assertEqual(list_models.call_args.args[:2], (update["api_base"], "old-key"))
+                gm.discover_general_model_models(moved, path)
+                self.assertEqual(list_models.call_args.args[:2], (moved["api_base"], ""))
+            with mock.patch.object(gm, "OpenAICompatibleVisionClient") as client:
+                client.return_value.test_connection.return_value = "OK"
+                gm.test_general_model(moved, path)
+                self.assertEqual(client.call_args.args[0].api_key, "")
+            self.assertFalse(gm.save_general_model_config(moved, path)["has_key"])
+
 
 class GeneralModelRoutingTests(unittest.TestCase):
     def test_load_vision_provider_delegates_reserved_id(self) -> None:
