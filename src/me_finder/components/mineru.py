@@ -8,7 +8,6 @@ import platform
 import re
 import socket
 import subprocess
-import sys
 import tarfile
 import threading
 import time
@@ -16,75 +15,34 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Callable, Dict, Mapping, Optional, Sequence
 from urllib.request import Request, getproxies, urlopen
 
-from .install import (
-    begin_download_progress,
-    cancel_and_join_operations,
-    check_cancelled,
-    stop_if_cancelled,
-    wait_unless_cancelled,
-    copy_response_to_file,
-    install_uv_executable,
-    read_log_tail,
-    record_download_progress,
-    remove_tree_if_present,
-    request_cancel,
-    resolve_manifest_path,
-    stop_process,
-    uv_download_totals,
-    verify_download,
-)
 from ..import_resume import atomic_write_json
-from .local_ocr_installer import (
-    LOCAL_OCR_MANIFEST_FILE,
-    PlatformManifest,
-    current_platform_key,
-    load_local_ocr_installer_manifest,
-)
 from ..parsers.mineru_local_provider import MinerULocalConfig, MinerULocalProvider
-from ..parsers.provider import ParserProviderError
 from ..parsers.mineru_local_settings import (
-    clear_managed_mineru,
-    configure_managed_mineru,
-    legacy_managed_mineru_config,
+    clear_managed_mineru, configure_managed_mineru, legacy_managed_mineru_config,
     mineru_local_config_summary,
 )
-from ..tasks import TaskEvent
-
+from ..parsers.provider import ParserProviderError
+from .install import cancel_and_join_operations, stop_process, wait_unless_cancelled
+from .local_ocr_installer import (
+    LOCAL_OCR_MANIFEST_FILE, PlatformManifest, current_platform_key,
+    load_local_ocr_installer_manifest,
+)
+from .runner import (
+    ManagedSlotInstaller, ManagedSlotState, atomic_swap_dir, check_action_preconditions,
+    ensure_uv_binary, load_json_object, popen_creationflags, prepare_staging, read_json_mapping,
+    read_log_error_tail, run_logged_command, run_operation_worker, stream_url, uv_base_env,
+    uv_pip_install_command, uv_venv_command, verify_uv_archive,
+)
 
 MANAGED_MINERU_COMPONENT_DIR = "components/mineru"
-
-
-def managed_mineru_component_root(runtime_root: Path, platform_key: str) -> Path:
-    """Return where this platform's managed MinerU profiles live.
-
-    The data root can be shared between computers (for example through a
-    cloud drive). Profiles installed before this layout sit directly under
-    ``components/mineru``; they stay there only for the platform that
-    installed them. Every other platform gets its own subdirectory so one
-    computer's install never replaces another's.
-    """
-
-    legacy_root = Path(runtime_root) / MANAGED_MINERU_COMPONENT_DIR
-    for receipt_path in legacy_root.glob("*/installed.json"):
-        try:
-            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        # 很早的回执没写 platform：照旧留在原位置，由 _installed 的 venv 布局检查兜底。
-        if isinstance(receipt, Mapping) and receipt.get("platform", platform_key) == platform_key:
-            return legacy_root
-    return legacy_root / "platforms" / platform_key
 ACTIVE_STATES = frozenset(
     {"provisioning", "downloading_models", "validating", "starting", "cleaning"}
 )
-_MODEL_DOWNLOAD_ESTIMATES = {
-    "pipeline": 2_595_586_833,
-    "vlm": 2_328_028_720,
-}
+_MODEL_DOWNLOAD_ESTIMATES = {"pipeline": 2_595_586_833, "vlm": 2_328_028_720}
 _MODEL_DOWNLOAD_ATTEMPTS = 3
 _MODEL_DOWNLOAD_RETRY_DELAYS = (2, 5)
 _MODEL_DOWNLOAD_STALL_SECONDS = 120
@@ -98,6 +56,8 @@ _MODEL_NETWORK_ERROR_PATTERN = re.compile(
     r"模型下载连续 2 分钟无数据变化",
     re.IGNORECASE,
 )
+_VERSION_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_MINERU_REQUIREMENT = re.compile(r"^mineru(\[[a-z0-9,_-]+\])?==(?P<version>[^\s]+)$")
 
 
 class ManagedMinerUError(RuntimeError):
@@ -106,6 +66,12 @@ class ManagedMinerUError(RuntimeError):
 
 class _Cancelled(ManagedMinerUError):
     pass
+
+
+_MINERU_ERRORS = (
+    ManagedMinerUError, OSError, ValueError, json.JSONDecodeError,
+    subprocess.SubprocessError, tarfile.TarError, zipfile.BadZipFile,
+)
 
 
 @dataclass(frozen=True)
@@ -133,73 +99,48 @@ class MinerUManifest:
     config_style: str = "tools_json"
     model_download_args: tuple[str, ...] = ()
     pinned_version: str = ""
-    #: Every shipped series' config style, so an installed component can be
-    #: read back by its own receipt even while the target version differs.
     series_config_styles: Mapping[str, str] = field(default_factory=dict)
 
 
-@dataclass
-class _ProfileState:
-    state: str = "not_installed"
-    operation: Optional[str] = None
-    progress: Optional[float] = None
-    downloaded_bytes: int = 0
-    total_bytes: int = 0
-    total_is_estimate: bool = False
-    download_speed_bps: float = 0.0
-    eta_seconds: Optional[int] = None
-    download_samples: list[tuple[float, int]] = field(default_factory=list)
-    message: str = ""
-    error: str = ""
-    cancel_event: threading.Event = field(default_factory=threading.Event)
-    process: Optional[subprocess.Popen] = None
-    thread: Optional[threading.Thread] = None
+def managed_mineru_component_root(runtime_root: Path, platform_key: str) -> Path:
+    """Return where this platform's managed MinerU profiles live."""
 
-
-_VERSION_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-_MINERU_REQUIREMENT = re.compile(r"^mineru(\[[a-z0-9,_-]+\])?==(?P<version>[^\s]+)$")
+    legacy_root = Path(runtime_root) / MANAGED_MINERU_COMPONENT_DIR
+    for receipt_path in legacy_root.glob("*/installed.json"):
+        receipt = read_json_mapping(receipt_path)
+        if receipt and receipt.get("platform", platform_key) == platform_key:
+            return legacy_root
+    return legacy_root / "platforms" / platform_key
 
 
 def _version_key(value: str) -> Optional[tuple[int, int, int]]:
     match = _VERSION_PATTERN.match(str(value or "").strip())
-    if match is None:
-        return None
-    return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
+    return tuple(int(part) for part in match.groups()) if match else None  # type: ignore[return-value]
 
 
-def _series_of(version: str) -> str:
-    key = _version_key(version)
-    return str(key[0]) if key else ""
-
-
-def resolve_managed_mineru_version(
-    path: Path,
-    *,
-    platform_key: Optional[str] = None,
-    fetch: Optional[Callable[[str], bytes]] = None,
-) -> Dict[str, object]:
-    """Pick the newest MinerU release inside the manifest's compatible range.
-
-    The pinned manifest version is always a usable answer: when PyPI cannot be
-    reached, returns something unparseable, or offers nothing newer in range,
-    the pinned version is returned unchanged so installs keep working offline.
-    """
-
-    try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ManagedMinerUError("MinerU 组件清单无法读取。") from exc
+def _load_mineru_raw(path: Path) -> Mapping[str, object]:
+    payload = load_json_object(path, error=ManagedMinerUError, message="MinerU 组件清单无法读取。")
     raw = payload.get("mineru") if isinstance(payload, Mapping) else None
     if not isinstance(raw, Mapping):
         raise ManagedMinerUError("组件清单缺少 MinerU 定义。")
+    return raw
+
+
+def _read_url_bytes(url: str) -> bytes:
+    with urlopen(Request(url, headers={"Accept": "application/json"}), timeout=15) as response:
+        return response.read(8 * 1024 * 1024)
+
+
+def resolve_managed_mineru_version(
+    path: Path, *, platform_key: Optional[str] = None,
+    fetch: Optional[Callable[[str], bytes]] = None,
+) -> Dict[str, object]:
+    """Pick the newest MinerU release inside the manifest's compatible range."""
+
+    raw = _load_mineru_raw(path)
     pinned = str(raw.get("version") or "")
+    result: Dict[str, object] = {"pinned": pinned, "resolved": pinned, "source": "manifest", "detail": ""}
     upgrade = raw.get("auto_upgrade")
-    result: Dict[str, object] = {
-        "pinned": pinned,
-        "resolved": pinned,
-        "source": "manifest",
-        "detail": "",
-    }
     if not isinstance(upgrade, Mapping):
         return result
     metadata_url = str(upgrade.get("metadata_url") or "")
@@ -208,12 +149,10 @@ def resolve_managed_mineru_version(
     pinned_key = _version_key(pinned)
     if not metadata_url or minimum is None or below is None or pinned_key is None:
         return result
-    supported_series = {
-        str(key) for key in (raw.get("series") or {})
-    } if isinstance(raw.get("series"), Mapping) else set()
-    reader = fetch or _read_url_bytes
+    raw_series = raw.get("series")
+    supported_series = {str(k) for k in raw_series} if isinstance(raw_series, Mapping) else set()
     try:
-        metadata = json.loads(reader(metadata_url).decode("utf-8"))
+        metadata = json.loads((fetch or _read_url_bytes)(metadata_url).decode("utf-8"))
     except Exception as exc:  # network, TLS, JSON, decoding - all non-fatal
         result["detail"] = f"无法读取 PyPI 版本列表：{exc}"
         return result
@@ -224,14 +163,11 @@ def resolve_managed_mineru_version(
     best = pinned_key
     for candidate, files in releases.items():
         key = _version_key(str(candidate))
-        if key is None or key <= best or not (minimum <= key < below):
-            continue
-        if str(key[0]) not in supported_series:
-            continue
-        if not isinstance(files, list) or not files:
-            continue
-        if all(
-            isinstance(item, Mapping) and item.get("yanked") for item in files
+        if (
+            key is None or key <= best or not (minimum <= key < below)
+            or str(key[0]) not in supported_series
+            or not isinstance(files, list) or not files
+            or all(isinstance(item, Mapping) and item.get("yanked") for item in files)
         ):
             continue
         best = key
@@ -241,56 +177,34 @@ def resolve_managed_mineru_version(
     return result
 
 
-def _read_url_bytes(url: str) -> bytes:
-    request = Request(url, headers={"Accept": "application/json"})
-    with urlopen(request, timeout=15) as response:  # noqa: S310 - manifest URL
-        return response.read(8 * 1024 * 1024)
-
-
 def load_managed_mineru_manifest(
-    path: Path,
-    *,
-    platform_key: Optional[str] = None,
-    version: Optional[str] = None,
+    path: Path, *, platform_key: Optional[str] = None, version: Optional[str] = None
 ) -> MinerUManifest:
-    try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ManagedMinerUError("MinerU 组件清单无法读取。") from exc
-    raw = payload.get("mineru") if isinstance(payload, Mapping) else None
-    if not isinstance(raw, Mapping):
-        raise ManagedMinerUError("组件清单缺少 MinerU 定义。")
-    raw_profiles = raw.get("profiles")
-    raw_platforms = raw.get("platforms")
-    raw_series = raw.get("series")
-    if (
-        not isinstance(raw_profiles, Mapping)
-        or not isinstance(raw_platforms, Mapping)
-        or not isinstance(raw_series, Mapping)
-    ):
+    """Load the resolved MinerU profile recipe and shared platform metadata."""
+
+    raw = _load_mineru_raw(path)
+    raw_profiles, raw_platforms, raw_series = raw.get("profiles"), raw.get("platforms"), raw.get("series")
+    if not all(isinstance(m, Mapping) for m in (raw_profiles, raw_platforms, raw_series)):
         raise ManagedMinerUError("MinerU 组件清单结构无效。")
     selected_key = platform_key or current_platform_key()
-    supported = raw_platforms.get(selected_key, [])
+    supported = raw_platforms.get(selected_key, [])  # type: ignore[union-attr]
     if not isinstance(supported, list):
         raise ManagedMinerUError("MinerU 平台安装矩阵无效。")
     pinned = str(raw.get("version") or "")
     resolved_version = str(version or pinned)
-    series = _series_of(resolved_version)
-    series_manifest = raw_series.get(series)
+    key = _version_key(resolved_version)
+    series = str(key[0]) if key else ""
+    series_manifest = raw_series.get(series)  # type: ignore[union-attr]
     if not isinstance(series_manifest, Mapping):
-        raise ManagedMinerUError(
-            f"MinerU {resolved_version} 属于未支持的大版本系列，请更新 MEFinder。"
-        )
+        raise ManagedMinerUError(f"MinerU {resolved_version} 属于未支持的大版本系列，请更新 MEFinder。")
     series_packages = series_manifest.get("packages")
     if not isinstance(series_packages, Mapping):
         raise ManagedMinerUError("MinerU 系列安装配方无效。")
     profiles: Dict[str, MinerUProfile] = {}
-    for profile_id, item in raw_profiles.items():
+    for profile_id, item in raw_profiles.items():  # type: ignore[union-attr]
         if not isinstance(profile_id, str) or not isinstance(item, Mapping):
             raise ManagedMinerUError("MinerU 组件配置无效。")
-        packages = _series_profile_packages(
-            series_packages.get(profile_id), selected_key, resolved_version
-        )
+        packages = _series_profile_packages(series_packages.get(profile_id), selected_key, resolved_version)
         if profile_id in supported and not packages:
             raise ManagedMinerUError("MinerU 安装包未固定到目标版本。")
         profiles[profile_id] = MinerUProfile(
@@ -304,45 +218,28 @@ def load_managed_mineru_manifest(
             minimum_disk_gb=int(item.get("minimum_disk_gb") or 0),
             minimum_vram_gb=int(item.get("minimum_vram_gb") or 0),
             model_download_bytes=int(
-                item.get("model_download_bytes")
-                or _MODEL_DOWNLOAD_ESTIMATES.get(profile_id, 0)
+                item.get("model_download_bytes") or _MODEL_DOWNLOAD_ESTIMATES.get(profile_id, 0)
             ),
         )
-    if any(
-        not isinstance(item, str) or item not in profiles for item in supported
-    ):
+    if any(not isinstance(item, str) or item not in profiles for item in supported):
         raise ManagedMinerUError("MinerU 平台安装矩阵无效。")
     download_args = series_manifest.get("model_download_args")
-    if not isinstance(download_args, list) or not all(
-        isinstance(item, str) for item in download_args
-    ):
+    if not isinstance(download_args, list) or not all(isinstance(item, str) for item in download_args):
         raise ManagedMinerUError("MinerU 模型下载参数无效。")
-    _engines, selected_platform = load_local_ocr_installer_manifest(
-        Path(path), platform_key=selected_key
-    )
+    _, selected_platform = load_local_ocr_installer_manifest(Path(path), platform_key=selected_key)
     return MinerUManifest(
-        version=resolved_version,
-        python=str(raw.get("python") or ""),
-        profiles=profiles,
-        supported_profiles=tuple(supported),
-        platform=selected_platform,
-        series=series,
+        version=resolved_version, python=str(raw.get("python") or ""), profiles=profiles,
+        supported_profiles=tuple(supported), platform=selected_platform, series=series,
         config_style=str(series_manifest.get("config_style") or "tools_json"),
-        model_download_args=tuple(download_args),
-        pinned_version=pinned,
+        model_download_args=tuple(download_args), pinned_version=pinned,
         series_config_styles={
-            str(key): str(item.get("config_style") or "tools_json")
-            for key, item in raw_series.items()
-            if isinstance(item, Mapping)
+            str(k): str(v.get("config_style") or "tools_json")
+            for k, v in raw_series.items() if isinstance(v, Mapping)  # type: ignore[union-attr]
         },
     )
 
 
-def _series_profile_packages(
-    entry: object, platform_key: str, version: str
-) -> tuple[str, ...]:
-    """Resolve one profile's requirement list for a platform and version."""
-
+def _series_profile_packages(entry: object, platform_key: str, version: str) -> tuple[str, ...]:
     if not isinstance(entry, Mapping):
         return ()
     raw = entry.get(platform_key)
@@ -356,128 +253,91 @@ def _series_profile_packages(
     for item in raw:
         if not isinstance(item, str) or not item.strip():
             return ()
-        requirement = item.replace("{version}", version)
-        match = _MINERU_REQUIREMENT.match(requirement)
+        req = item.replace("{version}", version)
+        match = _MINERU_REQUIREMENT.match(req)
         if match is not None and match.group("version") != version:
-            # A mineru requirement that is not pinned to the resolved version
-            # would silently install a different protocol generation.
             return ()
-        packages.append(requirement)
-    if not any(_MINERU_REQUIREMENT.match(item) for item in packages):
-        return ()
-    return tuple(packages)
+        packages.append(req)
+    return tuple(packages) if any(_MINERU_REQUIREMENT.match(p) for p in packages) else ()
+
+
+def _cpu_hardware() -> Dict[str, object]:
+    return {
+        "kind": "cpu", "name": "CPU", "vlm_supported": False,
+        "recommended_profile": "pipeline", "vram_mb": None, "compute_capability": None,
+    }
 
 
 def detect_mineru_hardware(
-    *,
-    platform_key: Optional[str] = None,
-    command_runner: Callable = subprocess.run,
+    *, platform_key: Optional[str] = None, command_runner: Callable = subprocess.run
 ) -> Dict[str, object]:
+    """Detect local accelerator capabilities to recommend a MinerU profile."""
+
     key = platform_key or current_platform_key()
     if key == "darwin-arm64":
-        memory_mb = None
-        detection_error = ""
+        memory_mb, detection_error = None, ""
         try:
-            result = command_runner(
-                ["sysctl", "-n", "hw.memsize"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=True,
+            res = command_runner(
+                ["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=10, check=True
             )
-            memory_mb = int(result.stdout.strip()) // (1024 * 1024)
+            memory_mb = int(res.stdout.strip()) // (1024 * 1024)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             detection_error = f"无法读取统一内存：{exc}"
-        version = platform.mac_ver()[0]
         try:
-            major_version = int(version.split(".", 1)[0])
+            major_version = int(platform.mac_ver()[0].split(".", 1)[0])
         except ValueError:
             major_version = 0
             detection_error = detection_error or "无法识别 macOS 版本"
-        supported = (
-            memory_mb is not None
-            and memory_mb >= 16 * 1024
-            and major_version >= 14
-        )
+        supported = memory_mb is not None and memory_mb >= 16 * 1024 and major_version >= 14
         return {
-            "kind": "apple_silicon",
-            # platform.processor() 在 macOS 上只返回 "arm"，对用户没有信息量
-            "name": "Apple Silicon",
-            "vlm_supported": supported,
+            "kind": "apple_silicon", "name": "Apple Silicon", "vlm_supported": supported,
             "recommended_profile": "vlm" if supported else "pipeline",
-            "vram_mb": None,
-            "memory_mb": memory_mb,
-            "compute_capability": None,
-            "detection_error": detection_error,
+            "vram_mb": None, "memory_mb": memory_mb,
+            "compute_capability": None, "detection_error": detection_error,
         }
     if key not in {"win32-x86_64", "linux-x86_64"}:
-        return {
-            "kind": "cpu",
-            "name": "CPU",
-            "vlm_supported": False,
-            "recommended_profile": "pipeline",
-            "vram_mb": None,
-            "compute_capability": None,
-        }
+        return _cpu_hardware()
     try:
-        result = command_runner(
-            [
-                "nvidia-smi",
-                "--query-gpu=name,memory.total,compute_cap",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=True,
-            creationflags=(
-                getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-                if key == "win32-x86_64"
-                else 0
-            ),
+        res = command_runner(
+            ["nvidia-smi", "--query-gpu=name,memory.total,compute_cap", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10, check=True,
+            creationflags=popen_creationflags(key == "win32-x86_64"),
         )
     except (OSError, subprocess.SubprocessError):
-        return {
-            "kind": "cpu",
-            "name": "CPU",
-            "vlm_supported": False,
-            "recommended_profile": "pipeline",
-            "vram_mb": None,
-            "compute_capability": None,
-        }
+        return _cpu_hardware()
     candidates = []
-    for line in result.stdout.splitlines():
+    for line in res.stdout.splitlines():
         parts = [part.strip() for part in line.split(",")]
         if len(parts) != 3:
             continue
         try:
-            memory = int(float(parts[1]))
-            capability = float(parts[2])
+            candidates.append((int(float(parts[1])), float(parts[2]), parts[0]))
         except ValueError:
             continue
-        candidates.append((memory, capability, parts[0]))
     if not candidates:
         raise ManagedMinerUError("nvidia-smi 未返回可识别的显卡信息。")
     memory, capability, name = max(candidates)
     supported = memory >= 8192 and capability >= 7.0
     return {
-        "kind": "nvidia",
-        "name": name,
-        "vlm_supported": supported,
+        "kind": "nvidia", "name": name, "vlm_supported": supported,
         "recommended_profile": "vlm" if supported else "pipeline",
-        "vram_mb": memory,
-        "compute_capability": capability,
+        "vram_mb": memory, "compute_capability": capability,
     }
 
 
-class ManagedMinerU:
+class ManagedMinerU(ManagedSlotInstaller):
     component_id = "mineru-local"
+    _error_type = ManagedMinerUError
+    _cancel_error_type = _Cancelled
+    _active_states = ACTIVE_STATES
+    _cancel_error_message = "该 MinerU 组件当前没有可取消的操作。"
+    _default_speed_window = _DOWNLOAD_SPEED_WINDOW_SECONDS
+    _uv_rolling_window = True
+    _keep_none_messages = False
+    _clock = staticmethod(lambda: time.monotonic())
 
     def __init__(
-        self,
-        runtime_root: Path,
-        config_path: Path,
-        *,
+        self, runtime_root: Path, config_path: Path, *,
         manifest_path: Path | Callable[[], Path] = LOCAL_OCR_MANIFEST_FILE,
         platform_key: Optional[str] = None,
         opener: Callable = urlopen,
@@ -490,9 +350,7 @@ class ManagedMinerU:
         self.config_path = Path(config_path).resolve()
         self._manifest_path = manifest_path
         self.platform_key = platform_key or current_platform_key()
-        self.component_root = managed_mineru_component_root(
-            self.runtime_root, self.platform_key
-        )
+        self.component_root = managed_mineru_component_root(self.runtime_root, self.platform_key)
         self.opener = opener
         self.process_launcher = process_launcher
         self._hardware_detector = hardware_detector or (
@@ -506,44 +364,25 @@ class ManagedMinerU:
         self._version_fetch = version_fetch
         self._version_resolution: Dict[str, object] = {
             "pinned": self.manifest.pinned_version or self.manifest.version,
-            "resolved": self.manifest.version,
-            "source": "manifest",
-            "detail": "",
+            "resolved": self.manifest.version, "source": "manifest", "detail": "",
         }
         self._lock = threading.RLock()
         self._operation_lock = threading.Lock()
         self._service_process: Optional[subprocess.Popen] = None
-        self._service_profile = ""
-        self._service_endpoint = ""
+        self._service_profile = self._service_endpoint = ""
         self._service_log = None
-        self._states = {
-            profile_id: _ProfileState(
-                state="installed" if self._installed(profile_id) else "not_installed"
-            )
-            for profile_id in self.manifest.profiles
-        }
-        self._adopt_legacy_managed_config()
-
-    def _adopt_legacy_managed_config(self) -> None:
-        # 旧版把托管设置写在共享配置里；只有本机确实装了该配置时才继承，
-        # 否则那是另一台电脑的安装，本机保持「未启用」。
+        self._states = self._init_slot_states(self.manifest.profiles, self._installed)
         legacy = legacy_managed_mineru_config(self.config_path)
         profile_id = str(legacy.get("managed_profile") or "")
-        if not legacy or not self._installed(profile_id):
-            return
-        configure_managed_mineru(
-            self.config_path,
-            endpoint=str(legacy["endpoint"]),
-            backend=str(legacy["backend"]),
-            profile=profile_id,
-        )
+        if legacy and self._installed(profile_id):
+            configure_managed_mineru(
+                self.config_path, endpoint=str(legacy["endpoint"]),
+                backend=str(legacy["backend"]), profile=profile_id,
+            )
 
     def summary(self) -> Dict[str, object]:
         with self._lock:
-            profiles = [
-                self._profile_summary(profile_id, state)
-                for profile_id, state in self._states.items()
-            ]
+            profiles = [self._profile_summary(pid, st) for pid, st in self._states.items()]
             process = self._service_process
             running = process is not None and process.poll() is None
         result: Dict[str, object] = {
@@ -567,26 +406,14 @@ class ManagedMinerU:
         return result
 
     def refresh_available_version(self) -> Dict[str, object]:
-        """Re-target the newest MinerU release the manifest declares compatible.
-
-        Never raises on network trouble: an unreachable PyPI leaves the pinned
-        manifest version in place, so the component stays installable offline.
-        """
+        """Re-target the newest compatible MinerU release without failing offline."""
 
         with self._lock:
-            busy = [
-                profile_id
-                for profile_id, state in self._states.items()
-                if state.operation is not None
-            ]
-        if busy:
-            # Re-targeting now would swap the recipe under a running install.
-            with self._lock:
+            if any(state.operation is not None for state in self._states.values()):
                 self._version_resolution = {
-                    **self._version_resolution,
-                    "detail": "组件正在操作中，暂不检查新版本。",
+                    **self._version_resolution, "detail": "组件正在操作中，暂不检查新版本。",
                 }
-            return self.summary()
+                return self.summary()
         resolution = self._resolve_version()
         with self._lock:
             self._version_resolution = dict(self._retarget(resolution))
@@ -594,43 +421,30 @@ class ManagedMinerU:
 
     def _resolve_version(self) -> Dict[str, object]:
         return resolve_managed_mineru_version(
-            self._current_manifest_path(),
-            platform_key=self.platform_key,
-            fetch=self._version_fetch,
+            self._current_manifest_path(), platform_key=self.platform_key, fetch=self._version_fetch
         )
 
     def _retarget(self, resolution: Mapping[str, object]) -> Dict[str, object]:
-        """Load the resolved version's recipe, keeping the current one on error."""
-
         resolved = str(resolution.get("resolved") or "")
         if not resolved or resolved == self.manifest.version:
             return dict(resolution)
         try:
             self.manifest = load_managed_mineru_manifest(
-                self._current_manifest_path(),
-                platform_key=self.platform_key,
-                version=resolved,
+                self._current_manifest_path(), platform_key=self.platform_key, version=resolved
             )
         except ManagedMinerUError as exc:
             return {
-                **resolution,
-                "resolved": self.manifest.version,
-                "source": "manifest",
-                "detail": str(exc),
+                **resolution, "resolved": self.manifest.version,
+                "source": "manifest", "detail": str(exc),
             }
         return dict(resolution)
 
     def diagnostics(self) -> Dict[str, object]:
         summary = self.summary()
-        profiles = summary["profiles"]
-        return {
-            "component_id": self.component_id,
-            "supported": summary["supported"],
-            "platform": summary["platform"],
-            "installed": sum(bool(item["installed"]) for item in profiles),
-            "active": sum(bool(item["operation"]) for item in profiles),
-            "service_running": bool(summary["service"]["running"]),
-        }
+        return self._slot_diagnostics(
+            "profiles", "installed", summary=summary,
+            service_running=bool(summary["service"]["running"]),
+        )
 
     def refresh_manifest(self) -> None:
         manifest = load_managed_mineru_manifest(
@@ -640,30 +454,14 @@ class ManagedMinerU:
             if any(state.operation for state in self._states.values()):
                 return
             self.manifest = manifest
-            self._states = {
-                profile_id: self._states.get(
-                    profile_id,
-                    _ProfileState(
-                        state=(
-                            "installed" if self._installed(profile_id) else "not_installed"
-                        )
-                    ),
-                )
-                for profile_id in manifest.profiles
-            }
+            self._rebuild_slot_states(manifest.profiles, self._installed)
 
     def perform(self, payload: Mapping[str, object]) -> Dict[str, object]:
-        if str(payload.get("action") or "").strip().lower() == "check-updates":
-            # Not profile-scoped: re-target the newest compatible release and
-            # let the existing update_available flag drive the UI.
+        action = str(payload.get("action") or "").strip().lower()
+        if action == "check-updates":
             return self.refresh_available_version()
         requested = str(payload.get("profile") or "auto").strip().lower()
-        profile_id = (
-            str(self._hardware["recommended_profile"])
-            if requested == "auto"
-            else requested
-        )
-        action = str(payload.get("action") or "").strip().lower()
+        profile_id = str(self._hardware["recommended_profile"]) if requested == "auto" else requested
         if profile_id not in self.manifest.profiles:
             raise ManagedMinerUError("未知的 MinerU 本地组件。")
         if profile_id not in self.manifest.supported_profiles:
@@ -691,12 +489,9 @@ class ManagedMinerU:
 
     def stop(self) -> None:
         with self._lock:
-            process = self._service_process
-            self._service_process = None
-            self._service_profile = ""
-            self._service_endpoint = ""
-            log = self._service_log
-            self._service_log = None
+            process, self._service_process = self._service_process, None
+            self._service_profile = self._service_endpoint = ""
+            log, self._service_log = self._service_log, None
         if process is not None:
             stop_process(process)
         if log is not None:
@@ -709,74 +504,41 @@ class ManagedMinerU:
             self._states.values(), self._lock, timeout, before_join=self.stop
         )
         if stopped:
-            # 第二次 stop 收掉 worker 在 finally 里刚放手的服务进程。
             self.stop()
         return stopped
 
     def _start_operation(self, profile_id: str, action: str) -> None:
-        installed = self._installed(profile_id)
-        update_available = self._update_available(profile_id)
-        if action == "install" and installed:
-            raise ManagedMinerUError("该 MinerU 组件已安装。")
-        if action == "update" and not update_available:
-            raise ManagedMinerUError("该 MinerU 组件没有可安装的更新。")
-        if action in {"start", "validate", "uninstall"} and not installed:
-            raise ManagedMinerUError("该 MinerU 组件尚未安装。")
+        check_action_preconditions(
+            action, self._installed(profile_id), self._update_available(profile_id),
+            need_installed={"start", "validate", "uninstall"}, error=ManagedMinerUError,
+            installed_msg="该 MinerU 组件已安装。",
+            no_update_msg="该 MinerU 组件没有可安装的更新。",
+            not_installed_msg="该 MinerU 组件尚未安装。",
+        )
         if not self._operation_lock.acquire(blocking=False):
             raise ManagedMinerUError("另一个 MinerU 组件正在操作。")
-        # Freeze the whole install recipe for this operation: a concurrent
-        # "check-updates" must not be able to swap versions, extras, download
-        # arguments or the config style half-way through an install.
-        with self._lock:
-            manifest = self.manifest
         initial = {
-            "install": "provisioning",
-            "update": "provisioning",
-            "start": "starting",
-            "validate": "validating",
-            "uninstall": "cleaning",
+            "install": "provisioning", "update": "provisioning", "start": "starting",
+            "validate": "validating", "uninstall": "cleaning",
         }[action]
         with self._lock:
-            state = self._states[profile_id]
-            state.state = initial
-            state.operation = action
-            state.progress = None
-            state.downloaded_bytes = 0
-            state.total_bytes = 0
-            state.total_is_estimate = False
-            state.download_speed_bps = 0.0
-            state.eta_seconds = None
-            state.download_samples = []
-            state.message = ""
-            state.error = ""
-            state.cancel_event = threading.Event()
+            manifest = self.manifest
+            state = self._reset_slot_state(profile_id, initial, action)
             thread = threading.Thread(
-                target=self._operation_worker,
-                args=(profile_id, action, manifest),
-                name=f"managed-mineru-{action}-{profile_id}",
-                daemon=True,
+                target=self._operation_worker, args=(profile_id, action, manifest),
+                name=f"managed-mineru-{action}-{profile_id}", daemon=True,
             )
             state.thread = thread
         thread.start()
 
-    def _operation_worker(
-        self, profile_id: str, action: str, manifest: MinerUManifest
-    ) -> None:
-        try:
+    def _operation_worker(self, profile_id: str, action: str, manifest: MinerUManifest) -> None:
+        def body() -> None:
+            active_manifest = manifest
             if action in {"install", "update"}:
-                # "Newest release inside the compatible range" is resolved here
-                # rather than in check-updates only, or a plain install would
-                # keep targeting the pinned manifest version.  This runs on the
-                # worker thread (never the request thread) and after
-                # state.operation is set, so check-updates cannot race it;
-                # network trouble is not fatal because _retarget keeps the
-                # current recipe.
                 with self._lock:
-                    self._version_resolution = dict(
-                        self._retarget(self._resolve_version())
-                    )
-                    manifest = self.manifest
-                self._install(profile_id, manifest)
+                    self._version_resolution = dict(self._retarget(self._resolve_version()))
+                    active_manifest = self.manifest
+                self._install(profile_id, active_manifest)
                 self._start_service(profile_id)
                 message = "安装并启动完成"
             elif action == "start":
@@ -789,38 +551,16 @@ class ManagedMinerU:
                 self._uninstall(profile_id)
                 message = "组件已卸载"
             self._set_state(
-                profile_id,
-                "installed" if action != "uninstall" else "not_installed",
-                message=message,
+                profile_id, "installed" if action != "uninstall" else "not_installed", message=message
             )
-        except _Cancelled:
-            self._set_state(
-                profile_id,
-                "installed" if self._installed(profile_id) else "not_installed",
-                message="操作已取消",
-            )
-        except (
-            ManagedMinerUError,
-            OSError,
-            ValueError,
-            json.JSONDecodeError,
-            subprocess.SubprocessError,
-            tarfile.TarError,
-            zipfile.BadZipFile,
-        ) as exc:
-            self._set_state(
-                profile_id,
-                "installed" if self._installed(profile_id) else "not_installed",
-                message="操作失败",
-                error=str(exc),
-            )
-        finally:
-            with self._lock:
-                state = self._states[profile_id]
-                state.process = None
-                state.operation = None
-                state.thread = None
-            self._operation_lock.release()
+
+        fallback = lambda: "installed" if self._installed(profile_id) else "not_installed"
+        run_operation_worker(
+            self._states[profile_id], self._lock, self._operation_lock, body,
+            cancel_error=_Cancelled, catch_errors=_MINERU_ERRORS,
+            on_cancel=lambda: self._set_state(profile_id, fallback(), message="操作已取消"),
+            on_error=lambda exc: self._set_state(profile_id, fallback(), message="操作失败", error=str(exc)),
+        )
 
     def _install(self, profile_id: str, manifest: MinerUManifest) -> None:
         platform_manifest = manifest.platform
@@ -829,82 +569,41 @@ class ManagedMinerU:
         if self._service_profile == profile_id:
             self.stop()
         profile = manifest.profiles[profile_id]
-        self.component_root.mkdir(parents=True, exist_ok=True)
-        for stale in self.component_root.glob(".staging-*"):
-            self._remove_tree(stale)
-        staging = self.component_root / f".staging-{profile_id}-{uuid.uuid4().hex}"
+        staging = prepare_staging(
+            self.component_root, profile_id, clean_stale=True, remove_fn=self._remove_tree
+        )
         final = self.component_root / profile_id
         previous = self.component_root / f".previous-{profile_id}-{uuid.uuid4().hex}"
-        published = False
-        staging.mkdir(parents=True)
         try:
             uv_path = self._ensure_uv(profile_id, platform_manifest)
             environment = self._install_environment(staging, manifest)
             install_log = staging / "install.log"
             self._set_state(profile_id, "provisioning", message="正在创建独立 Python 环境")
             self._run_command(
-                profile_id,
-                [
-                    str(uv_path),
-                    "venv",
-                    "--python",
-                    manifest.python,
-                    "--managed-python",
-                    "--relocatable",
-                    str(staging / "venv"),
-                ],
-                cwd=staging,
-                environment=environment,
-                log_path=install_log,
-                timeout=1800,
+                profile_id, uv_venv_command(uv_path, manifest.python, staging / "venv"),
+                cwd=staging, environment=environment, log_path=install_log, timeout=1800,
                 track_uv_downloads=True,
             )
             python_path = staging / platform_manifest.venv_python
-            self._set_state(
-                profile_id,
-                "provisioning",
-                message=f"正在解析并安装 MinerU {manifest.version} 依赖",
-            )
+            self._set_state(profile_id, "provisioning", message=f"正在解析并安装 MinerU {manifest.version} 依赖")
             self._run_command(
-                profile_id,
-                [
-                    str(uv_path),
-                    "pip",
-                    "install",
-                    "--python",
-                    str(python_path),
-                    *profile.packages,
-                ],
-                cwd=staging,
-                environment=environment,
-                log_path=install_log,
-                timeout=3600,
-                track_uv_downloads=True,
-                track_directory=staging / ".uv-cache",
+                profile_id, uv_pip_install_command(uv_path, python_path, profile.packages),
+                cwd=staging, environment=environment, log_path=install_log, timeout=3600,
+                track_uv_downloads=True, track_directory=staging / ".uv-cache",
                 stall_timeout=_PYPI_INSTALL_STALL_SECONDS,
-                stall_message=(
-                    "从 PyPI 安装依赖连续 5 分钟无数据变化。"
-                    "请检查网络或代理后重试。"
-                ),
+                stall_message="从 PyPI 安装依赖连续 5 分钟无数据变化。请检查网络或代理后重试。",
             )
             downloader = self._venv_executable(staging, "mineru-models-download")
             self._set_state(
-                profile_id,
-                "downloading_models",
-                message=f"正在下载 {profile.display_name} 模型",
-                total_bytes=profile.model_download_bytes,
-                total_is_estimate=True,
+                profile_id, "downloading_models", message=f"正在下载 {profile.display_name} 模型",
+                total_bytes=profile.model_download_bytes, total_is_estimate=True,
             )
             for attempt in range(1, _MODEL_DOWNLOAD_ATTEMPTS + 1):
                 try:
                     self._run_command(
-                        profile_id,
-                        [str(downloader), *self._model_download_args(profile, manifest)],
-                        cwd=staging,
-                        environment=environment,
-                        log_path=staging / "models.log",
-                        timeout=14400,
-                        track_directory=staging / "models",
+                        profile_id, [str(downloader), *self._model_download_args(profile, manifest)],
+                        cwd=staging, environment=environment, log_path=staging / "models.log",
+                        timeout=14400, track_directory=staging / "models",
                         estimated_total_bytes=profile.model_download_bytes,
                         stall_timeout=_MODEL_DOWNLOAD_STALL_SECONDS,
                     )
@@ -914,76 +613,44 @@ class ManagedMinerU:
                         raise
                     if attempt == _MODEL_DOWNLOAD_ATTEMPTS:
                         raise ManagedMinerUError(
-                            "模型下载网络连接中断，已自动重试 2 次。"
-                            "请检查网络或代理后重试。"
+                            "模型下载网络连接中断，已自动重试 2 次。请检查网络或代理后重试。"
                         ) from exc
                     with self._lock:
-                        self._states[profile_id].message = (
-                            f"模型下载网络中断，正在自动重试（{attempt}/2）"
-                        )
+                        self._states[profile_id].message = f"模型下载网络中断，正在自动重试（{attempt}/2）"
                     wait_unless_cancelled(
-                        self._states[profile_id],
-                        _MODEL_DOWNLOAD_RETRY_DELAYS[attempt - 1],
-                        _Cancelled,
+                        self._states[profile_id], _MODEL_DOWNLOAD_RETRY_DELAYS[attempt - 1], _Cancelled
                     )
-            atomic_write_json(
-                staging / "installed.json",
-                {
-                    "schema_version": 1,
-                    "profile": profile_id,
-                    "version": manifest.version,
-                    "series": manifest.series,
-                    "config_style": manifest.config_style,
-                    "backend": profile.backend,
-                    "packages": list(profile.packages),
-                    "platform": self.platform_key,
-                    "installed_at": datetime.now(timezone.utc).isoformat(),
-                },
+            atomic_write_json(staging / "installed.json", {
+                "schema_version": 1, "profile": profile_id, "version": manifest.version,
+                "series": manifest.series, "config_style": manifest.config_style,
+                "backend": profile.backend, "packages": list(profile.packages),
+                "platform": self.platform_key, "installed_at": datetime.now(timezone.utc).isoformat(),
+            })
+
+            def _after_swap() -> None:
+                if manifest.config_style != "mineru_home":
+                    self._rewrite_config_paths(final / "mineru.json", staging, final)
+                self._validate(profile_id)
+
+            atomic_swap_dir(
+                staging, final, previous, remove_fn=self._remove_tree,
+                after_swap=_after_swap, rollback_on=_MINERU_ERRORS,
             )
-            if final.exists():
-                final.replace(previous)
-            staging.replace(final)
-            published = True
-            if manifest.config_style != "mineru_home":
-                self._rewrite_config_paths(final / "mineru.json", staging, final)
-            self._validate(profile_id)
-            self._remove_tree(previous)
-        except (
-            ManagedMinerUError,
-            OSError,
-            ValueError,
-            json.JSONDecodeError,
-            subprocess.SubprocessError,
-            tarfile.TarError,
-            zipfile.BadZipFile,
-        ):
-            if published:
-                self._remove_tree(final)
-            if previous.exists():
-                previous.replace(final)
-            raise
         finally:
             self._remove_tree(staging)
 
     def _validate(self, profile_id: str) -> None:
         final = self.component_root / profile_id
-        executable = self._venv_executable(final, "mineru-api")
         self._run_command(
-            profile_id,
-            [str(executable), "--help"],
-            cwd=final,
-            environment=self._runtime_environment(
-                final, self._installed_config_style(profile_id)
-            ),
-            log_path=final / "validation.log",
-            timeout=120,
+            profile_id, [str(self._venv_executable(final, "mineru-api")), "--help"],
+            cwd=final, environment=self._runtime_environment(final, self._installed_config_style(profile_id)),
+            log_path=final / "validation.log", timeout=120,
         )
 
     def _uninstall(self, profile_id: str) -> None:
         if self._service_profile == profile_id:
             self.stop()
-        config = mineru_local_config_summary(self.config_path)
-        if config.get("managed_profile") == profile_id:
+        if mineru_local_config_summary(self.config_path).get("managed_profile") == profile_id:
             clear_managed_mineru(self.config_path)
         self._remove_tree(self.component_root / profile_id)
         if not any(self._installed(item) for item in self.manifest.profiles):
@@ -1000,32 +667,18 @@ class ManagedMinerU:
         log = log_path.open("ab")
         try:
             process = self.process_launcher(
-                [
-                    str(self._venv_executable(final, "mineru-api")),
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    str(port),
-                ],
+                [str(self._venv_executable(final, "mineru-api")), "--host", "127.0.0.1", "--port", str(port)],
                 cwd=str(final),
-                env=self._runtime_environment(
-                    final, self._installed_config_style(profile_id)
-                ),
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                creationflags=(
-                    subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-                ),
+                env=self._runtime_environment(final, self._installed_config_style(profile_id)),
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                creationflags=popen_creationflags(),
             )
         except (OSError, ValueError, subprocess.SubprocessError):
             log.close()
             raise
         with self._lock:
-            self._service_process = process
-            self._service_profile = profile_id
-            self._service_endpoint = endpoint
-            self._service_log = log
+            self._service_process, self._service_log = process, log
+            self._service_profile, self._service_endpoint = profile_id, endpoint
         deadline = time.monotonic() + 180
         provider = MinerULocalProvider(
             MinerULocalConfig(endpoint=endpoint, backend=profile.backend, timeout_seconds=2)
@@ -1035,17 +688,11 @@ class ManagedMinerU:
                 self._raise_if_cancelled(profile_id)
                 if process.poll() is not None:
                     self.stop()
-                    detail = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
-                    raise ManagedMinerUError(
-                        f"MinerU 本地服务启动失败：{detail.strip()}"
-                    )
+                    raise ManagedMinerUError(f"MinerU 本地服务启动失败：{read_log_error_tail(log_path)}")
                 try:
                     provider.health()
                     configure_managed_mineru(
-                        self.config_path,
-                        endpoint=endpoint,
-                        backend=profile.backend,
-                        profile=profile_id,
+                        self.config_path, endpoint=endpoint, backend=profile.backend, profile=profile_id
                     )
                     return
                 except ParserProviderError:
@@ -1056,390 +703,164 @@ class ManagedMinerU:
         self.stop()
         raise ManagedMinerUError("MinerU 本地服务启动超时。")
 
-    def _ensure_uv(
-        self,
-        profile_id: str,
-        platform_manifest: PlatformManifest,
-    ) -> Path:
-        tool_dir = (
-            self.component_root
-            / "_tools"
-            / f"uv-{platform_manifest.uv.version}-{platform_manifest.key}"
-        )
-        executable = tool_dir / PurePosixPath(platform_manifest.uv.member).name
-        if executable.is_file():
-            return executable
+    def _ensure_uv(self, profile_id: str, platform_manifest: PlatformManifest) -> Path:
         uv = platform_manifest.uv
-        return install_uv_executable(
-            uv=uv,
-            tool_dir=tool_dir,
-            staging=self.component_root / f".uv-{uuid.uuid4().hex}",
-            archive_name="archive",
-            download=lambda archive: self._download_file(
-                profile_id, uv.url, archive, uv.size, uv.sha256
-            ),
-            remove_tree=self._remove_tree,
-            error=ManagedMinerUError,
+        path, _ = ensure_uv_binary(
+            self.component_root, platform_manifest,
+            download=lambda archive: self._download_file(profile_id, uv.url, archive, uv.size, uv.sha256),
+            remove_tree=self._remove_tree, error=ManagedMinerUError,
         )
+        return path
 
     def _download_file(
-        self,
-        profile_id: str,
-        url: str,
-        target: Path,
-        expected_size: int,
-        expected_sha256: str,
+        self, profile_id: str, url: str, target: Path, expected_size: int, expected_sha256: str
     ) -> None:
-        request = Request(url, headers={"User-Agent": "MEFinder-MinerU-installer"})
         self._begin_download_progress(profile_id, 0, expected_size)
-        with self.opener(request, timeout=30) as response, target.open("wb") as output:
-            copy_response_to_file(
-                response,
-                output,
-                downloaded=0,
-                raise_if_cancelled=lambda: self._raise_if_cancelled(profile_id),
-                on_progress=lambda count: self._set_download_progress(
-                    profile_id, count, expected_size
-                ),
-            )
-        verify_download(
-            target,
-            expected_size=expected_size,
-            expected_sha256=expected_sha256,
+        stream_url(
+            url, target, opener=self.opener, user_agent="MEFinder-MinerU-installer",
+            timeout=30, resume_from=0,
+            raise_if_cancelled=lambda: self._raise_if_cancelled(profile_id),
+            on_progress=lambda count: self._set_download_progress(profile_id, count, expected_size),
             error=ManagedMinerUError,
-            size_message="uv 下载文件大小与清单不一致。",
-            digest_message="uv 下载文件 SHA-256 校验失败。",
         )
+        verify_uv_archive(target, expected_size, expected_sha256, ManagedMinerUError)
 
     def _run_command(
-        self,
-        profile_id: str,
-        command: Sequence[str],
-        *,
-        cwd: Path,
-        environment: Mapping[str, str],
-        log_path: Path,
-        timeout: int,
-        track_uv_downloads: bool = False,
-        track_directory: Optional[Path] = None,
-        estimated_total_bytes: int = 0,
-        stall_timeout: Optional[float] = None,
+        self, profile_id: str, command: Sequence[str], *, cwd: Path,
+        environment: Mapping[str, str], log_path: Path, timeout: int,
+        track_uv_downloads: bool = False, track_directory: Optional[Path] = None,
+        estimated_total_bytes: int = 0, stall_timeout: Optional[float] = None,
         stall_message: str = "模型下载连续 2 分钟无数据变化。",
     ) -> None:
-        self._raise_if_cancelled(profile_id)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("ab") as output:
-            progress_log_offset = output.tell()
-            process = self.process_launcher(
-                list(command),
-                cwd=str(cwd),
-                env=dict(environment),
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                creationflags=(
-                    subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-                ),
-            )
-            with self._lock:
-                self._states[profile_id].process = process
-            try:
-                deadline = time.monotonic() + timeout
-                next_progress_update = 0.0
-                tracked_bytes = (
-                    self._model_payload_size(track_directory)
-                    if track_directory is not None
-                    else 0
-                )
-                tracked_log_size = progress_log_offset
-                last_activity_change = time.monotonic()
-                while process.poll() is None:
-                    stop_if_cancelled(
-                        self._states[profile_id], process, 0.1, _Cancelled
+        tracked_bytes = self._model_payload_size(track_directory) if track_directory is not None else 0
+        tracked_log_size: Optional[int] = None
+        last_activity = time.monotonic()
+
+        def on_tick(now: float, log_offset: int, process: subprocess.Popen) -> None:
+            nonlocal tracked_bytes, tracked_log_size, last_activity
+            if tracked_log_size is None:
+                tracked_log_size = log_offset
+            if track_uv_downloads:
+                self._update_uv_download_progress(profile_id, log_path, start_offset=log_offset)
+                log_size = log_path.stat().st_size
+                if log_size != tracked_log_size:
+                    tracked_log_size, last_activity = log_size, now
+            if track_directory is not None:
+                current_bytes = self._model_payload_size(track_directory)
+                if not track_uv_downloads:
+                    self._set_download_progress(
+                        profile_id, current_bytes, estimated_total_bytes, total_is_estimate=True
                     )
-                    now = time.monotonic()
-                    if now >= next_progress_update:
-                        if track_uv_downloads:
-                            self._update_uv_download_progress(
-                                profile_id,
-                                log_path,
-                                start_offset=progress_log_offset,
-                            )
-                            current_log_size = log_path.stat().st_size
-                            if current_log_size != tracked_log_size:
-                                tracked_log_size = current_log_size
-                                last_activity_change = now
-                        if track_directory is not None:
-                            current_bytes = self._model_payload_size(track_directory)
-                            if not track_uv_downloads:
-                                self._set_download_progress(
-                                    profile_id,
-                                    current_bytes,
-                                    estimated_total_bytes,
-                                    total_is_estimate=True,
-                                )
-                            if current_bytes != tracked_bytes:
-                                tracked_bytes = current_bytes
-                                last_activity_change = now
-                            elif (
-                                stall_timeout is not None
-                                and now - last_activity_change >= stall_timeout
-                            ):
-                                stop_process(process)
-                                raise ManagedMinerUError(stall_message)
-                        next_progress_update = now + 0.5
-                    if now >= deadline:
-                        stop_process(process)
-                        raise ManagedMinerUError("MinerU 安装子进程超时。")
-            finally:
-                with self._lock:
-                    if self._states[profile_id].process is process:
-                        self._states[profile_id].process = None
-        if track_uv_downloads:
-            self._update_uv_download_progress(
-                profile_id,
-                log_path,
-                start_offset=progress_log_offset,
-            )
-        elif track_directory is not None:
-            self._set_download_progress(
-                profile_id,
-                self._model_payload_size(track_directory),
-                estimated_total_bytes,
-                total_is_estimate=True,
-            )
-        if process.returncode:
-            detail = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
-            raise ManagedMinerUError(
-                f"MinerU 安装子进程退出 {process.returncode}：{detail.strip()}"
-            )
+                if current_bytes != tracked_bytes:
+                    tracked_bytes, last_activity = current_bytes, now
+                elif stall_timeout is not None and now - last_activity >= stall_timeout:
+                    stop_process(process)
+                    raise ManagedMinerUError(stall_message)
 
-    def _model_download_args(
-        self, profile: MinerUProfile, manifest: MinerUManifest
-    ) -> list[str]:
-        """Fill the series' download template for one profile."""
+        def on_done(log_offset: int) -> None:
+            if track_uv_downloads:
+                self._update_uv_download_progress(profile_id, log_path, start_offset=log_offset)
+            elif track_directory is not None:
+                self._set_download_progress(
+                    profile_id, self._model_payload_size(track_directory),
+                    estimated_total_bytes, total_is_estimate=True,
+                )
 
-        substitutions = {
-            "{model_type}": profile.model_type,
-            "{tier}": profile.tier,
-            "{profile}": profile.profile_id,
-        }
+        needs_hooks = track_uv_downloads or track_directory is not None
+        run_logged_command(
+            self.process_launcher, command, cwd=cwd, environment=environment,
+            log_path=log_path, timeout=timeout, state=self._states[profile_id], lock=self._lock,
+            cancel_error=_Cancelled, error=ManagedMinerUError,
+            timeout_message="MinerU 安装子进程超时。", exit_prefix="MinerU 安装子进程退出",
+            clock=self._clock, on_tick=on_tick if needs_hooks else None,
+            on_done=on_done if needs_hooks else None, check_cancel_after=False,
+        )
+
+    @staticmethod
+    def _model_download_args(profile: MinerUProfile, manifest: MinerUManifest) -> list[str]:
+        subs = {"{model_type}": profile.model_type, "{tier}": profile.tier, "{profile}": profile.profile_id}
         args: list[str] = []
         for item in manifest.model_download_args:
-            for token, value in substitutions.items():
+            for token, value in subs.items():
                 item = item.replace(token, value)
             args.append(item)
         return args
 
-    def _config_environment(self, root: Path, config_style: str) -> Dict[str, str]:
-        """Point MinerU at the component directory the way its series expects.
-
-        MinerU 3.x reads a JSON tools config named by ``MINERU_TOOLS_CONFIG_JSON``;
-        4.x dropped that file and derives every path from ``MINERU_HOME``.
-        """
-
+    @staticmethod
+    def _config_environment(root: Path, config_style: str) -> Dict[str, str]:
         if config_style == "mineru_home":
             return {"MINERU_HOME": str(root)}
         return {"MINERU_TOOLS_CONFIG_JSON": str(root / "mineru.json")}
 
     def _installed_config_style(self, profile_id: str) -> str:
-        """Read one installed component's config style from its own receipt.
-
-        A component must keep being recognized and launched the way it was
-        installed, even after ``check-updates`` re-targets a newer series.
-        Receipts written before series support only ever held MinerU 3.x.
-        """
-
         receipt = self._receipt(profile_id)
         recorded = str(receipt.get("config_style") or "")
         if recorded:
             return recorded
         series = str(receipt.get("series") or "")
-        if series:
-            return str(
-                self.manifest.series_config_styles.get(series) or "tools_json"
-            )
-        return "tools_json"
+        return str(self.manifest.series_config_styles.get(series) or "tools_json") if series else "tools_json"
 
-    def _install_environment(
-        self, staging: Path, manifest: MinerUManifest
-    ) -> Dict[str, str]:
-        environment = os.environ.copy()
+    def _install_environment(self, staging: Path, manifest: MinerUManifest) -> Dict[str, str]:
+        base = os.environ.copy()
         proxies = getproxies()
         for scheme in ("http", "https"):
             upper = f"{scheme.upper()}_PROXY"
-            lower = f"{scheme}_proxy"
-            if upper not in environment and lower not in environment:
+            if upper not in base and f"{scheme}_proxy" not in base:
                 proxy = str(proxies.get(scheme) or "").strip()
                 if proxy:
-                    environment[upper] = proxy
-        environment.update(
-            {
-                "UV_CACHE_DIR": str(staging / ".uv-cache"),
-                "UV_PYTHON_INSTALL_DIR": str(self.component_root / "_python"),
-                "UV_NO_PROGRESS": "1",
+                    base[upper] = proxy
+        env = uv_base_env(
+            staging, self.component_root, base=base,
+            extra={
                 **self._config_environment(staging, manifest.config_style),
                 "HF_HOME": str(staging / "models/huggingface"),
                 "MODELSCOPE_CACHE": str(staging / "models/modelscope"),
-            }
+            },
         )
-        environment.pop("MINERU_MODEL_SOURCE", None)
-        return environment
+        env.pop("MINERU_MODEL_SOURCE", None)
+        return env
 
-    def _runtime_environment(
-        self, final: Path, config_style: str
-    ) -> Dict[str, str]:
-        environment = os.environ.copy()
-        environment.update(
-            {
-                **self._config_environment(final, config_style),
-                "MINERU_MODEL_SOURCE": "local",
-                "HF_HOME": str(final / "models/huggingface"),
-                "MODELSCOPE_CACHE": str(final / "models/modelscope"),
-                "MINERU_API_MAX_CONCURRENT_REQUESTS": "1",
-            }
-        )
-        return environment
-
-    def _profile_summary(
-        self,
-        profile_id: str,
-        state: _ProfileState,
-    ) -> Dict[str, object]:
-        profile = self.manifest.profiles[profile_id]
-        receipt = self._receipt(profile_id)
-        result = {
-            "profile": profile_id,
-            "display_name": profile.display_name,
-            "backend": profile.backend,
-            "version": self.manifest.version,
-            "supported": profile_id in self.manifest.supported_profiles,
-            "installed": self._installed(profile_id),
-            "installed_version": str(receipt.get("version") or ""),
-            "update_available": self._update_available(profile_id),
-            "minimum_vram_gb": profile.minimum_vram_gb,
-            "minimum_memory_gb": profile.minimum_memory_gb,
-            "minimum_disk_gb": profile.minimum_disk_gb,
-            "state": state.state,
-            "operation": state.operation,
-            "progress": state.progress,
-            "downloaded_bytes": state.downloaded_bytes,
-            "total_bytes": state.total_bytes,
-            "total_is_estimate": state.total_is_estimate,
-            "download_speed_bps": round(state.download_speed_bps),
-            "eta_seconds": state.eta_seconds,
-            "message": state.message,
-            "error": state.error,
+    def _runtime_environment(self, final: Path, config_style: str) -> Dict[str, str]:
+        return {
+            **os.environ,
+            **self._config_environment(final, config_style),
+            "MINERU_MODEL_SOURCE": "local",
+            "HF_HOME": str(final / "models/huggingface"),
+            "MODELSCOPE_CACHE": str(final / "models/modelscope"),
+            "MINERU_API_MAX_CONCURRENT_REQUESTS": "1",
         }
-        result["task_event"] = TaskEvent.from_mapping(
-            f"{self.component_id}:{profile_id}", result, unit="bytes"
-        ).to_dict()
-        return result
 
-    def _receipt(self, profile_id: str) -> Mapping[str, object]:
-        path = self.component_root / profile_id / "installed.json"
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {}
-        return value if isinstance(value, Mapping) else {}
+    def _profile_summary(self, profile_id: str, state: ManagedSlotState) -> Dict[str, object]:
+        profile, receipt = self.manifest.profiles[profile_id], self._receipt(profile_id)
+        return self._slot_summary(
+            profile_id, state,
+            {
+                "profile": profile_id, "display_name": profile.display_name,
+                "backend": profile.backend, "version": self.manifest.version,
+                "supported": profile_id in self.manifest.supported_profiles,
+                "installed": self._installed(profile_id),
+                "installed_version": str(receipt.get("version") or ""),
+                "update_available": self._update_available(profile_id),
+                "minimum_vram_gb": profile.minimum_vram_gb,
+                "minimum_memory_gb": profile.minimum_memory_gb,
+                "minimum_disk_gb": profile.minimum_disk_gb,
+            },
+            include_estimate=True,
+        )
 
     def _installed(self, profile_id: str) -> bool:
         if profile_id not in self.manifest.profiles or self.manifest.platform is None:
             return False
         final = self.component_root / profile_id
-        receipt = self._receipt(profile_id)
         return (
-            receipt.get("profile") == profile_id
+            self._receipt(profile_id).get("profile") == profile_id
             and (final / self.manifest.platform.venv_python).is_file()
             and self._venv_executable(final, "mineru-api").is_file()
-            and (
-                self._installed_config_style(profile_id) == "mineru_home"
-                or (final / "mineru.json").is_file()
-            )
+            and (self._installed_config_style(profile_id) == "mineru_home" or (final / "mineru.json").is_file())
         )
 
     def _update_available(self, profile_id: str) -> bool:
-        return self._installed(profile_id) and (
-            self._receipt(profile_id).get("version") != self.manifest.version
-        )
-
-    def _set_state(
-        self,
-        profile_id: str,
-        state_name: str,
-        *,
-        progress: Optional[float] = None,
-        downloaded_bytes: Optional[int] = None,
-        total_bytes: Optional[int] = None,
-        total_is_estimate: bool = False,
-        message: str,
-        error: str = "",
-    ) -> None:
-        with self._lock:
-            state = self._states[profile_id]
-            state.state = state_name
-            state.progress = progress
-            state.downloaded_bytes = downloaded_bytes or 0
-            state.total_bytes = total_bytes or 0
-            state.total_is_estimate = total_is_estimate
-            state.download_speed_bps = 0.0
-            state.eta_seconds = None
-            state.download_samples = []
-            state.message = message
-            state.error = error
-
-    def _begin_download_progress(
-        self,
-        profile_id: str,
-        downloaded: int,
-        total: int,
-        *,
-        total_is_estimate: bool = False,
-    ) -> None:
-        with self._lock:
-            begin_download_progress(
-                self._states[profile_id],
-                downloaded,
-                total,
-                time.monotonic(),
-                total_is_estimate=total_is_estimate,
-            )
-
-    def _update_uv_download_progress(
-        self,
-        profile_id: str,
-        log_path: Path,
-        *,
-        start_offset: int,
-    ) -> None:
-        totals = uv_download_totals(read_log_tail(log_path, start_offset))
-        if totals is None:
-            return
-        completed, total = totals
-        with self._lock:
-            has_samples = bool(self._states[profile_id].download_samples)
-        if not has_samples:
-            self._begin_download_progress(profile_id, 0, total)
-        self._set_download_progress(profile_id, completed, total)
-
-    def _set_download_progress(
-        self,
-        profile_id: str,
-        downloaded: int,
-        total: int,
-        *,
-        total_is_estimate: bool = False,
-    ) -> None:
-        with self._lock:
-            record_download_progress(
-                self._states[profile_id],
-                downloaded,
-                total,
-                time.monotonic(),
-                window_seconds=_DOWNLOAD_SPEED_WINDOW_SECONDS,
-                total_is_estimate=total_is_estimate,
-            )
+        return self._installed(profile_id) and self._receipt(profile_id).get("version") != self.manifest.version
 
     @staticmethod
     def _model_payload_size(root: Path) -> int:
@@ -1449,8 +870,8 @@ class ManagedMinerU:
         for path in root.rglob("*"):
             if path.is_symlink() or not path.is_file():
                 continue
-            relative_parts = path.relative_to(root).parts
-            if "logs" in relative_parts or ".locks" in relative_parts:
+            parts = path.relative_to(root).parts
+            if "logs" in parts or ".locks" in parts:
                 continue
             try:
                 total += path.stat().st_size
@@ -1458,22 +879,11 @@ class ManagedMinerU:
                 continue
         return total
 
-    def _cancel(self, profile_id: str) -> None:
-        if not request_cancel(self._states[profile_id], self._lock, ACTIVE_STATES):
-            raise ManagedMinerUError("该 MinerU 组件当前没有可取消的操作。")
-
-    def _raise_if_cancelled(self, profile_id: str) -> None:
-        check_cancelled(self._states[profile_id], _Cancelled)
-
-    def _current_manifest_path(self) -> Path:
-        return resolve_manifest_path(self._manifest_path)
-
     def _venv_executable(self, root: Path, name: str) -> Path:
         if self.manifest.platform is None:
             raise ManagedMinerUError("当前平台没有 MinerU 运行时定义。")
-        parent = (root / self.manifest.platform.venv_python).parent
         suffix = ".exe" if self.platform_key.startswith("win32-") else ""
-        return parent / f"{name}{suffix}"
+        return (root / self.manifest.platform.venv_python).parent / f"{name}{suffix}"
 
     @staticmethod
     def _available_port() -> int:
@@ -1483,20 +893,15 @@ class ManagedMinerU:
 
     @staticmethod
     def _rewrite_config_paths(path: Path, source: Path, destination: Path) -> None:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        src, dst = str(source), str(destination)
 
         def rewrite(item):
             if isinstance(item, str):
-                return item.replace(str(source), str(destination))
+                return item.replace(src, dst)
             if isinstance(item, list):
                 return [rewrite(child) for child in item]
             if isinstance(item, dict):
-                return {key: rewrite(child) for key, child in item.items()}
+                return {k: rewrite(v) for k, v in item.items()}
             return item
 
-        atomic_write_json(path, rewrite(value))
-
-
-    @staticmethod
-    def _remove_tree(path: Path) -> None:
-        remove_tree_if_present(path)
+        atomic_write_json(path, rewrite(json.loads(path.read_text(encoding="utf-8"))))

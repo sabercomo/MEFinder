@@ -732,10 +732,11 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 设置页增加 ChatGPT 接入教程链接。
     # 0.6.7：同步装配后的版本号。
     # 0.6.8：同步装配后的版本号。
+    # feat/slim-experiment：重构精简 71-vision-providers.js（1,492→973 行，行为与 DOM 不变）。
     BASELINE_SHA256 = (
-        "d8e2bce0a274bcba8e7900b7a4e77075cf7a238f1171eff889f6a5b1a89b79a9"
+        "34049bc12b7218ac388a90ed779a92bbd9b9c47c966f7633287fe562612376f1"
     )
-    BASELINE_BYTES = 2027491
+    BASELINE_BYTES = 2010731
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

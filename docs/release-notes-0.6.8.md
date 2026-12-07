@@ -1,4 +1,4 @@
-2026-12-07: **0.6.8 源码开发线已完成 FTS5 BM25 检索提速（DB v13 → v14）与 `sha256_file` 去重透传；尚未打包，亦未正式发版。**
+2026-12-07: **0.6.8 源码开发线已完成 FTS5 BM25 检索提速（DB v13 → v14）、`sha256_file` 去重透传，以及 `components/` 安装器与 `71-vision-providers.js` 瘦身重构（净删 1,812 行）；尚未打包，亦未正式发版。**
 
 # MEFinder 0.6.8
 
@@ -14,7 +14,10 @@
 - **FTS5 BM25 索引结构升级（DB `v13 → v14`）**：`persistence/fts_index.py` 将 `paragraphs_fts` 从 `detail='none', columnsize=0` 升级为 `detail='full', columnsize=1`，避免 SQLite `bm25()` 对每条命中段落回主表读取并重分词 `plain_text`；在 `persistence/migrations.py` 注册幂等迁移 `upgrade_fts5_search_index`（跳过重复重建短 gram 索引）。
 - **精确 top-K 探针与窄列读取**：新增 `persistence/bm25_topk.py`，无过滤全库查询先在 FTS5 内取 `limit + max(64, limit // 2)` 条，仅在穷尽命中或第 `limit` 条严格优于边界分值时返回，遇平分边界自动回退完整 `JOIN`（数学等价）；`search/recall.py` `_sql_fuzzy_pass` 先读 `RANK_COLUMNS`，截断 64 条后再按 `rowid` 批量取完整行，避免排序阶段拖入 `payload_json`。
 - **`plain_spans()` 字符缓存**：`normalization.py` 增加 `unicodedata.is_normalized("NFKC", raw)` 守卫与有界字符缓存（上限 32,768 字符），64 段真文本（94,803 字，逐位一致）由 `15.78 ms` 降至 `7.03 ms`（`2.2×`）。
-- **`sha256_file` 去重与导入摘要透传**：将全仓 6 份重复实现统一收口到 `import_resume.sha256_file`（删除 `extractors.py`、`pdf/extractors.py`、`large_document/io_utils.py`、`parsers/mineru_local_v1.py`、`update_service.py` 中 5 份副本并改为直接导入），在 `extract_pdf_source`、`register_pdf`、`original_file_descriptor` 三处透传已算摘要，消除同一次导入的重复全盘哈希。
+- **`sha256_file` 去重与导入摘要透传**：将全仓 6 份重复实现统一收口到 `import_resume.sha256_file`（删除 `extractors.py`、`pdf/extractors.py`、`large_document/io_utils.py`、`parsers/mineru_local_v1.py`、`update_service.py` 中 5 份副本并改为直接导入），随后补齐第 7 处（`components/install.py` `verify_download` 内手写分块循环，409 → 401 行），并在 `extract_pdf_source`、`register_pdf`、`original_file_descriptor` 三处透传已算摘要，消除同一次导入的重复全盘哈希。
+- **组件安装器公共骨架抽离（`components/runner.py`）**：新增 `components/runner.py`（494 行，全部公开名且 100% 跨模块复用），统一 JSON/日志/临时目录、uv 命令与环境、Windows 共享锁退避重试、原子目录切换与回滚、HTTP Range 流式下载、子进程日志轮询、操作前置检查、后台 worker 生命周期与 `ManagedSlotInstaller` 多槽位基类；精简 `alignment_runtime.py`（1,517 → 916）、`mineru.py`（1,502 → 907）与 `local_ocr_installer.py`（1,286 → 703），顺手修复 `ManagedMinerU.diagnostics()` 重复调用 `summary()` 一次的问题。三套安装器自身减少 1,779 行（`-41.3%`），计入 `runner.py` 与 `install.py` 后净删 **1,293 行（`-27.4%`）**，`tests/` 零改动。
+- **`71-vision-providers.js` 单文件瘦身重构**：纯代码重构（DOM、样式、文案与交互零变化），复用 `07-api.js` 的 `MEFinderApi.postJSON` / `getJSON`，合并导入页与失败恢复页两套供应商下拉、合并重置/编辑表单为 `populateProviderForm`、合并头像渲染为 `applyAvatar`，并抽出 `el` / `svgTag` / `svgEl` / `renderProviderRow`；文件由 `1,492` 行降至 `973` 行（净删 **519 行 / `-34.8%`**，分号语句数 `939 → 616` / `-34.4%`，体积 `68,862 → 52,102 B` / `-24.3%`），同步更新 `tests/test_frontend_assets.py` 基线指纹（`BASELINE_BYTES` `2,027,491 → 2,010,731`）。
+- **验证基线**：`node --check` 通过；全量 `unittest` **2,993 项通过**（`skipped=74`）；Chrome 真实浏览器回归（`MEFINDER_BROWSER_TESTS=1`）**50/50 通过**。
 
 ## 实测数据（3.31 GB 真库副本 · 65 本书 / 63,994 段）
 
