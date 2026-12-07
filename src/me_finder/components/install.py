@@ -13,7 +13,6 @@ each installer keeps its existing patch points and user-facing messages.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import re
 import shutil
@@ -34,7 +33,7 @@ from typing import (
     Union,
 )
 
-from ..import_resume import atomic_write_json
+from ..import_resume import atomic_write_json, sha256_file
 
 UV_DOWNLOAD_PATTERN = re.compile(
     r"^Downloading (.+) \(([0-9]+(?:\.[0-9]+)?)(KiB|MiB|GiB)\)\r?$",
@@ -205,14 +204,7 @@ def verify_download(
 ) -> None:
     if path.stat().st_size != expected_size:
         raise error(size_message)
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while True:
-            chunk = stream.read(DOWNLOAD_CHUNK_BYTES)
-            if not chunk:
-                break
-            digest.update(chunk)
-    if digest.hexdigest().lower() != expected_sha256.lower():
+    if sha256_file(path, chunk_size=DOWNLOAD_CHUNK_BYTES).lower() != expected_sha256.lower():
         raise error(digest_message)
 
 
