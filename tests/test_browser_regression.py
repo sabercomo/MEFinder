@@ -1344,14 +1344,29 @@ class BrowserRegressionTests(unittest.TestCase):
         p.locator("#vision-text-model").fill("t")
         p.locator("#vision-save-provider").click()
         row=p.locator(".vision-ledger-row",has_text="纯文本")
-        p.route("**/api/vision-providers/test",lambda r:r.fulfill(json={
-            "ok":True,"latency_ms":10,"checks":{"translation":{"model":"t","ok":True}}}))
+        probes = []
+
+        def test_provider(route: Route) -> None:
+            probes.append(route.request.post_data_json)
+            route.fulfill(json={"ok": True, "latency_ms": 10, "checks": {"translation": {"model": "t", "ok": True}}})
+
+        p.route("**/api/vision-providers/test", test_provider)
         detect = row.get_by_role("button", name="检测纯文本")
+        dialog = p.locator("#app-dialog")
+        detect.click()
+        dialog.get_by_text("检测接口？", exact=True).wait_for(timeout=3000)
+        self.assertIn("固定翻译测试句", dialog.inner_text())
+        self.assertEqual(probes, [])
+        dialog.get_by_role("button", name="取消", exact=True).click()
+        self.assertFalse(dialog.is_visible())
+        self.assertEqual(probes, [])
+
+        detect.click()
         with p.expect_request("**/api/vision-providers/test", timeout=3000) as request:
-            detect.click()
+            dialog.get_by_role("button", name="检测", exact=True).click()
         self.assertEqual(request.value.post_data_json["provider_id"], detect.get_attribute("data-provider-id"))
-        self.assertFalse(p.locator("#app-dialog").is_visible())
         p.get_by_text("纯文本 文本翻译连接成功 · 10 ms",exact=True).wait_for()
+        self.assertEqual(probes, [request.value.post_data_json])
         row.locator(".ui-switch-track").click()
         row.get_by_text("已停用",exact=True).wait_for()
         row.locator(".ui-switch-track").click()
@@ -1361,6 +1376,7 @@ class BrowserRegressionTests(unittest.TestCase):
         p.locator("#vision-save-provider").click()
         row.get_by_text("待测试",exact=True).wait_for()
         detect.click()
+        dialog.get_by_role("button", name="检测", exact=True).click()
         row.get_by_text("已连通",exact=True).wait_for()
         row.get_by_role("button",name="编辑纯文本").click()
         p.locator("#vision-api-key").fill("fixture-new-key")

@@ -735,9 +735,9 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # feat/slim-experiment：重构精简 71-vision-providers.js（1,492→973 行，行为与 DOM 不变）。
     # 导入完成刷新索引计数，并显示已验证的文档包页码来源。
     BASELINE_SHA256 = (
-        "5a0471cd150867b82b9b06186af9994050b2fec858ba63e0705504b57449adb8"
+        "a3ae8d7a76027502377039a2f22e30efd189203d1c72cb86e34e0126008c46a1"
     )
-    BASELINE_BYTES = 2011665
+    BASELINE_BYTES = 2011945
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")
