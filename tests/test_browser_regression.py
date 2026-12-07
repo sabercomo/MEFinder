@@ -991,7 +991,8 @@ class BrowserRegressionTests(unittest.TestCase):
         nav.get_by_role("tab", name="译本对齐", exact=True).click()
         self.assertTrue(page.locator("#text-alignment-settings").is_visible())
         self.assertTrue(page.locator("#text-translation-settings").is_hidden())
-        self.assertTrue(page.get_by_role("button", name="译本对照", exact=True).is_visible())
+        # 缺少对齐计算组件时，入口仍可用，名称会带「只读」状态。
+        page.get_by_role("button", name=re.compile(r"^译本对照(?: 只读)?$")).wait_for()
 
     def test_translation_settings_fill_the_available_width(self) -> None:
         page = self.page
