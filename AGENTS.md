@@ -144,6 +144,13 @@ EPUB 与 DOCX 共用文本语料通道(`corpus/raw_docx/`),不经 MinerU / PDF �
 .venv-windows/Scripts/python.exe -m unittest discover -t . -s tests
 ```
 
+**全量并行测试(可选,本地开发提速,不替代 CI / 发布串行门禁):** 多进程隔离 `os.chdir`,首次按文件体积估算分桶并将各模块耗时缓存到系统临时目录(不污染仓库),后续自动 LPT 均衡调度;支持 `-j N`、`--seed N`(乱序查顺序依赖)与指定模块列表:
+
+```bash
+.venv-macos312-arm64/bin/python scripts/run_tests_parallel.py
+.venv-windows/Scripts/python.exe scripts/run_tests_parallel.py
+```
+
 **跑单个模块 / 单个用例(快速迭代):**
 
 ```bash

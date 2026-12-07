@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from src.me_finder.alignment import embedding_runtime
 from src.me_finder.alignment.embedding_models import model_component_dir, model_component_installed
 from src.me_finder.alignment.semantic import FastEmbedEmbeddingProvider, embedding_model_config
 
@@ -19,6 +20,7 @@ class AlignmentOfflineBoundaryTests(unittest.TestCase):
             self.assertFalse(model_component_installed(cache, 'minilm-l12-v2'))
 
     def test_generation_loads_only_local_files(self):
+        embedding_runtime.begin_embedding_run()
         constructor = Mock(return_value=SimpleNamespace(embed=lambda *a, **kw: iter([[1., 0.]])))
         with TemporaryDirectory() as directory, patch.dict('sys.modules', {'fastembed': SimpleNamespace(TextEmbedding=constructor), 'onnxruntime': SimpleNamespace(disable_telemetry_events=lambda: None)}):
             FastEmbedEmbeddingProvider(embedding_model_config('minilm-l12-v2'))(['test'], Path(directory))

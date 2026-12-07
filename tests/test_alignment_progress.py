@@ -15,6 +15,7 @@ import numpy as np
 
 from src.me_finder.alignment import compute as alignment_compute
 from src.me_finder.alignment import compute_worker as alignment_compute_worker
+from src.me_finder.alignment import embedding_runtime
 from src.me_finder.alignment import semantic as semantic_alignment
 from src.me_finder.alignment.kernel import align_segment_sequences
 from src.me_finder.alignment.embedding_models import embedding_model_config
@@ -56,6 +57,7 @@ class AlignmentProgressTests(unittest.TestCase):
         self.assertEqual(controller.current(), (200, {"running": False}))
 
     def test_embedding_reports_real_batch_counts(self):
+        embedding_runtime.begin_embedding_run()
         model = SimpleNamespace(embed=lambda texts, **_kw: (np.ones(3) for _ in texts))
         reports = []
         with tempfile.TemporaryDirectory() as directory, \
