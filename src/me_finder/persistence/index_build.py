@@ -19,7 +19,6 @@ def _load_payload_rows(connection: sqlite3.Connection, table: str, order_by: str
 
 def load_database_index(db_path: Path) -> Dict[str, object]:
     """Load the small metadata/catalog portion used by the Web UI."""
-
     connection = connect_index(db_path, row_factory=None)
     try:
         metadata = {str(row[0]): json.loads(row[1]) for row in connection.execute("SELECT key, value_json FROM metadata")}
@@ -35,6 +34,41 @@ def load_database_index(db_path: Path) -> Dict[str, object]:
 
 def compact_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def dict_rows(mapping: Dict[str, object], key: str) -> list[Dict[str, object]]:
+    """Return dictionary items stored under ``key`` in an index payload."""
+    return [item for item in mapping.get(key, []) if isinstance(item, dict)]
+
+
+def _resolved_source_id(item: Dict[str, object], override: Optional[str]) -> str:
+    return override if override is not None else str(item.get("source_file_id") or "")
+
+
+def insert_source_files(
+    connection: sqlite3.Connection,
+    source_files: Sequence[Dict[str, object]],
+    *,
+    source_id_override: Optional[str] = None,
+) -> None:
+    """Insert source catalog records into ``source_files``."""
+    connection.executemany(
+        "INSERT INTO source_files("
+        "source_file_id, source_type, file_name, relative_path, volume_number, payload_json"
+        ") VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (
+                _resolved_source_id(item, source_id_override),
+                str(item.get("source_type") or "word"),
+                item.get("file_name"),
+                item.get("relative_path"),
+                int_or_none(item.get("volume_number")),
+                compact_json(item),
+            )
+            for item in source_files
+            if source_id_override is not None or item.get("source_file_id")
+        ],
+    )
 
 
 def insert_page_anchors(
@@ -57,14 +91,10 @@ def insert_page_anchors(
             # Accept an old exported record that used the physical v2 column
             # name, while current extractors use the canonical field name.
             start_paragraph_id = anchor.get("paragraph_id")
-        values.append(
-            (
-                str(start_paragraph_id)
-                if start_paragraph_id not in (None, "")
-                else None,
-                compact_json(anchor),
-            )
+        paragraph_id = (
+            str(start_paragraph_id) if start_paragraph_id not in (None, "") else None
         )
+        values.append((paragraph_id, compact_json(anchor)))
     if values:
         connection.executemany(
             "INSERT INTO page_anchors(paragraph_id, payload_json) VALUES (?, ?)",
@@ -98,7 +128,6 @@ def insert_initial_index_rows(
     deduplicated_rows: Dict[str, int],
 ) -> None:
     """Install schema and source rows before restoring document groups."""
-
     connection.executescript(SCHEMA)
     metadata = dict(index.get("metadata") or {})
     metadata["database_schema_version"] = DATABASE_SCHEMA_VERSION
@@ -120,25 +149,7 @@ def insert_initial_index_rows(
         [(str(key), compact_json(value)) for key, value in metadata.items()],
     )
 
-    connection.executemany(
-        """
-        INSERT INTO source_files(
-            source_file_id, source_type, file_name, relative_path, volume_number, payload_json
-        ) VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        [
-            (
-                str(item.get("source_file_id") or ""),
-                str(item.get("source_type") or "word"),
-                item.get("file_name"),
-                item.get("relative_path"),
-                int_or_none(item.get("volume_number")),
-                compact_json(item),
-            )
-            for item in source_files
-            if item.get("source_file_id")
-        ],
-    )
+    insert_source_files(connection, source_files)
 
 
 def insert_remaining_index_rows(
@@ -150,14 +161,15 @@ def insert_remaining_index_rows(
     page_anchors: Sequence[Dict[str, object]],
     pdf_pages: Sequence[Dict[str, object]],
     pdf_page_mappings: Sequence[Dict[str, object]],
+    *,
+    source_id_override: Optional[str] = None,
+    replace_works: bool = True,
 ) -> None:
     """Write catalog, text, and page rows before restoring alignment recipes."""
-
     connection.executemany(
-        """
-        INSERT INTO volumes(volume_id, source_file_id, source_type, volume_number, display_title, payload_json)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
+        "INSERT INTO volumes("
+        "volume_id, source_file_id, source_type, volume_number, display_title, payload_json"
+        ") VALUES (?, ?, ?, ?, ?, ?)",
         [
             (
                 str(item.get("volume_id") or ""),
@@ -172,11 +184,11 @@ def insert_remaining_index_rows(
         ],
     )
 
+    works_insert = "INSERT OR REPLACE" if replace_works else "INSERT"
     connection.executemany(
-        """
-        INSERT OR REPLACE INTO works(work_id, volume_id, source_type, work_order, title, payload_json)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
+        f"{works_insert} INTO works("
+        "work_id, volume_id, source_type, work_order, title, payload_json"
+        ") VALUES (?, ?, ?, ?, ?, ?)",
         [
             (
                 str(item.get("work_id") or ""),
@@ -191,23 +203,28 @@ def insert_remaining_index_rows(
         ],
     )
 
-    toc_entries = [item for item in index.get("toc_entries", []) if isinstance(item, dict)]
     connection.executemany(
         "INSERT INTO toc_entries(volume_id, work_id, title, payload_json) VALUES (?, ?, ?, ?)",
-        [(item.get("volume_id"), item.get("work_id"), item.get("title"), compact_json(item)) for item in toc_entries],
+        [
+            (item.get("volume_id"), item.get("work_id"), item.get("title"), compact_json(item))
+            for item in dict_rows(index, "toc_entries")
+        ],
     )
 
-    paragraph_rows = []
-    for item in paragraphs:
-        paragraph_id = str(item.get("paragraph_id") or "")
-        if not paragraph_id:
-            continue
-        paragraph_rows.append(
+    connection.executemany(
+        "INSERT INTO paragraphs("
+        "paragraph_id, volume_id, work_id, source_file_id, source_type, paragraph_index, "
+        "eligible_for_search, text_raw, normalized_text, compact_text, plain_text, "
+        "page_display, page_source_type, page_confidence, citation_page_start, "
+        "citation_page_end, pdf_page_start_index, pdf_page_end_index, "
+        "pdf_page_start_label, pdf_page_end_label, payload_json"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
             (
-                paragraph_id,
+                str(item.get("paragraph_id") or ""),
                 item.get("volume_id"),
                 item.get("work_id"),
-                str(item.get("source_file_id") or ""),
+                _resolved_source_id(item, source_id_override),
                 str(item.get("source_type") or "word"),
                 int(item.get("paragraph_index") or 0),
                 1 if item.get("eligible_for_search") else 0,
@@ -226,38 +243,22 @@ def insert_remaining_index_rows(
                 item.get("pdf_page_end_label"),
                 compact_json(paragraph_payload_for_storage(item)),
             )
-        )
-    connection.executemany(
-        """
-        INSERT INTO paragraphs(
-            paragraph_id, volume_id, work_id, source_file_id, source_type, paragraph_index,
-            eligible_for_search, text_raw, normalized_text, compact_text, plain_text,
-            page_display, page_source_type, page_confidence, citation_page_start, citation_page_end,
-            pdf_page_start_index, pdf_page_end_index, pdf_page_start_label, pdf_page_end_label, payload_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        paragraph_rows,
+            for item in paragraphs
+            if item.get("paragraph_id")
+        ],
     )
     insert_page_anchors(connection, page_anchors)
-    for table_name, key_fields in (
-        ("pdf_pages", ("source_file_id", "pdf_page_index")),
-        ("pdf_page_mappings", ("source_file_id", "pdf_page_index")),
-        ("pdf_import_runs", ("source_file_id", "status")),
-        ("audit_issues", ("source_file_id", "issue_type")),
+    for table_name, key_fields, rows in (
+        ("pdf_pages", ("source_file_id", "pdf_page_index"), pdf_pages),
+        ("pdf_page_mappings", ("source_file_id", "pdf_page_index"), pdf_page_mappings),
+        ("pdf_import_runs", ("source_file_id", "status"), dict_rows(index, "pdf_import_runs")),
+        ("audit_issues", ("source_file_id", "issue_type"), dict_rows(index, "audit_issues")),
     ):
-        if table_name == "pdf_pages":
-            rows = pdf_pages
-        elif table_name == "pdf_page_mappings":
-            rows = pdf_page_mappings
-        else:
-            rows = [
-                item
-                for item in index.get(table_name, [])
-                if isinstance(item, dict)
-            ]
-        columns = ", ".join(key_fields) + ", payload_json"
-        placeholders = ", ".join("?" for _ in key_fields) + ", ?"
-        sql = f"INSERT INTO {table_name}({columns}) VALUES ({placeholders})"
-        values = [tuple(item.get(field) for field in key_fields) + (compact_json(item),) for item in rows]
-        if values:
-            connection.executemany(sql, values)
+        if not rows:
+            continue
+        columns = ", ".join((*key_fields, "payload_json"))
+        placeholders = ", ".join("?" for _ in range(len(key_fields) + 1))
+        connection.executemany(
+            f"INSERT INTO {table_name}({columns}) VALUES ({placeholders})",
+            [tuple(item.get(f) for f in key_fields) + (compact_json(item),) for item in rows],
+        )

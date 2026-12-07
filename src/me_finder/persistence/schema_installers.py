@@ -15,7 +15,16 @@ import sqlite3
 from datetime import datetime, timezone
 
 from .connection import table_exists
-from .index_schema import MATERIALS_SCHEMA, MATERIAL_IMAGE_SCHEMA
+from .index_schema import (
+    DOCUMENT_GROUPS_TABLE_SQL,
+    DOCUMENT_GROUP_MEMBERS_INDEX_SQL,
+    DOCUMENT_GROUP_MEMBERS_TABLE_SQL,
+    MATERIALS_SCHEMA,
+    MATERIAL_IMAGE_SCHEMA,
+    TEXT_ALIGNMENT_CORE_SCHEMA,
+    TEXT_SEGMENT_PARAGRAPH_SPANS_INDEX_SQL,
+    TEXT_SEGMENT_PARAGRAPH_SPANS_TABLE_SQL,
+)
 
 
 def install_materials_schema(connection: sqlite3.Connection) -> bool:
@@ -44,17 +53,7 @@ def install_document_group_schema(connection: sqlite3.Connection) -> bool:
     changed = False
     members_table_missing = not table_exists(connection, "document_group_members")
     if not table_exists(connection, "document_groups"):
-        connection.execute(
-            """
-            CREATE TABLE document_groups (
-                document_group_id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                base_source_file_id TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
+        connection.execute(DOCUMENT_GROUPS_TABLE_SQL)
         changed = True
     else:
         # An index migrated under the (reverted) 837d808 folders+groups feature
@@ -70,22 +69,8 @@ def install_document_group_schema(connection: sqlite3.Connection) -> bool:
             )
             changed = True
     if members_table_missing:
-        connection.execute(
-            """
-            CREATE TABLE document_group_members (
-                document_group_id TEXT NOT NULL
-                    REFERENCES document_groups(document_group_id) ON DELETE CASCADE,
-                source_file_id TEXT NOT NULL UNIQUE,
-                version_label TEXT,
-                member_order INTEGER NOT NULL DEFAULT 0,
-                added_at TEXT NOT NULL
-            )
-            """
-        )
-        connection.execute(
-            "CREATE INDEX IF NOT EXISTS idx_document_group_members_group "
-            "ON document_group_members(document_group_id)"
-        )
+        connection.execute(DOCUMENT_GROUP_MEMBERS_TABLE_SQL)
+        connection.execute(DOCUMENT_GROUP_MEMBERS_INDEX_SQL)
         changed = True
         source_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(source_files)")
@@ -118,83 +103,7 @@ def install_text_alignment_schema(connection: sqlite3.Connection) -> bool:
 
     changed = False
     if not table_exists(connection, "segment_sets"):
-        statements = (
-        """
-        CREATE TABLE segment_sets (
-            segment_set_id TEXT PRIMARY KEY,
-            source_file_id TEXT NOT NULL REFERENCES source_files(source_file_id) ON DELETE CASCADE,
-            source_text_hash TEXT NOT NULL,
-            segmenter TEXT NOT NULL,
-            segmenter_version TEXT NOT NULL,
-            language_code TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            UNIQUE(source_file_id, source_text_hash, segmenter, segmenter_version)
-        )
-        """,
-        """
-        CREATE TABLE text_segments (
-            segment_id TEXT PRIMARY KEY,
-            segment_set_id TEXT NOT NULL REFERENCES segment_sets(segment_set_id) ON DELETE CASCADE,
-            order_index INTEGER NOT NULL,
-            text_raw TEXT NOT NULL,
-            UNIQUE(segment_set_id, order_index)
-        )
-        """,
-        """
-        CREATE TABLE text_segment_spans (
-            segment_id TEXT NOT NULL REFERENCES text_segments(segment_id) ON DELETE CASCADE,
-            source_file_id TEXT NOT NULL,
-            pdf_page_index INTEGER NOT NULL,
-            page_char_start INTEGER NOT NULL,
-            page_char_end INTEGER NOT NULL,
-            span_order INTEGER NOT NULL,
-            PRIMARY KEY(segment_id, span_order)
-        )
-        """,
-        """
-        CREATE TABLE alignment_runs (
-            alignment_run_id TEXT PRIMARY KEY,
-            document_group_id TEXT NOT NULL REFERENCES document_groups(document_group_id) ON DELETE CASCADE,
-            pivot_source_file_id TEXT NOT NULL REFERENCES source_files(source_file_id) ON DELETE CASCADE,
-            target_source_file_id TEXT NOT NULL REFERENCES source_files(source_file_id) ON DELETE CASCADE,
-            pivot_segment_set_id TEXT NOT NULL REFERENCES segment_sets(segment_set_id) ON DELETE CASCADE,
-            target_segment_set_id TEXT NOT NULL REFERENCES segment_sets(segment_set_id) ON DELETE CASCADE,
-            algorithm TEXT NOT NULL,
-            algorithm_version TEXT NOT NULL,
-            parameters_json TEXT NOT NULL,
-            status TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            completed_at TEXT
-        )
-        """,
-        """
-        CREATE TABLE alignment_links (
-            alignment_link_id TEXT PRIMARY KEY,
-            alignment_run_id TEXT NOT NULL REFERENCES alignment_runs(alignment_run_id) ON DELETE CASCADE,
-            order_index INTEGER NOT NULL,
-            cost REAL NOT NULL,
-            confidence REAL,
-            anchor_key TEXT,
-            review_status TEXT NOT NULL,
-            UNIQUE(alignment_run_id, order_index)
-        )
-        """,
-        """
-        CREATE TABLE alignment_link_members (
-            alignment_link_id TEXT NOT NULL REFERENCES alignment_links(alignment_link_id) ON DELETE CASCADE,
-            side TEXT NOT NULL CHECK(side IN ('pivot', 'target')),
-            segment_id TEXT NOT NULL REFERENCES text_segments(segment_id) ON DELETE CASCADE,
-            member_order INTEGER NOT NULL,
-            PRIMARY KEY(alignment_link_id, side, member_order),
-            UNIQUE(alignment_link_id, segment_id)
-        )
-        """,
-        "CREATE INDEX idx_segment_sets_source ON segment_sets(source_file_id)",
-        "CREATE INDEX idx_segment_spans_source_page ON text_segment_spans(source_file_id, pdf_page_index, page_char_start, page_char_end)",
-        "CREATE INDEX idx_alignment_runs_pair ON alignment_runs(document_group_id, pivot_source_file_id, target_source_file_id, status)",
-        "CREATE INDEX idx_alignment_members_segment ON alignment_link_members(segment_id, side)",
-        )
-        for statement in statements:
+        for statement in TEXT_ALIGNMENT_CORE_SCHEMA:
             connection.execute(statement)
         changed = True
     if table_exists(connection, "alignment_links"):
@@ -208,20 +117,9 @@ def install_text_alignment_schema(connection: sqlite3.Connection) -> bool:
             connection.execute("ALTER TABLE alignment_links ADD COLUMN anchor_key TEXT")
             changed = True
     if not table_exists(connection, "text_segment_paragraph_spans"):
-        connection.execute(
-            "CREATE TABLE text_segment_paragraph_spans ("
-            "segment_id TEXT NOT NULL REFERENCES text_segments(segment_id) ON DELETE CASCADE, "
-            "source_file_id TEXT NOT NULL, paragraph_id TEXT NOT NULL, "
-            "paragraph_index INTEGER NOT NULL, paragraph_char_start INTEGER NOT NULL, "
-            "paragraph_char_end INTEGER NOT NULL, span_order INTEGER NOT NULL, "
-            "PRIMARY KEY(segment_id, span_order))"
-        )
+        connection.execute(TEXT_SEGMENT_PARAGRAPH_SPANS_TABLE_SQL)
         changed = True
-    connection.execute(
-        "CREATE INDEX IF NOT EXISTS idx_segment_paragraph_spans_source_position "
-        "ON text_segment_paragraph_spans(source_file_id, paragraph_index, "
-        "paragraph_char_start, paragraph_char_end)"
-    )
+    connection.execute(TEXT_SEGMENT_PARAGRAPH_SPANS_INDEX_SQL)
     if not table_exists(connection, "alignment_manual_overrides"):
         # Human-confirmed corrections to the automatic cross-version mapping.
         # A row is written as ``pending`` by an agent proposal and only starts

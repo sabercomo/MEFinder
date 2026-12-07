@@ -441,7 +441,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "persistence/fts_index.py": 195,
             "persistence/index_build.py": 265,
             "persistence/storage_optimization.py": 170,
-            "persistence/source_replace.py": 380,
+            "persistence/source_replace.py": 280,
             "persistence/paragraph_payload.py": 100,
             "persistence/short_gram_index.py": 245,
             # SQLite 能力探测与只登记待补的触发器拆为叶模块（旧 SQLite 兼容）。
