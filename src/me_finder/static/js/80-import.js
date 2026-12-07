@@ -871,6 +871,7 @@
     settled: function(sourceId) { delete calTransientStatus[sourceId]; },
     parsing: function(sourceId) { calTransientStatus[sourceId] = 'mapping'; },
     completed: function() {
+      loadMeta();
       global.MEFinder.library.refreshAfterChange().catch(function(error) {
         showToast('文献数据刷新失败：' + error.message, 'danger');
       });

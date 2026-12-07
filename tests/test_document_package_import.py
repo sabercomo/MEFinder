@@ -25,12 +25,16 @@ from src.me_finder.export.document import (
     export_document_zip,
     extract_embedded_source_pdf,
 )
+from src.me_finder.export.service import export_indexed_pdf
 from src.me_finder.document_package_import import (
     build_document_package_records,
     read_document_package,
 )
 from src.me_finder.import_resume import sha256_file
 from src.me_finder.errors import UserFacingError
+from src.me_finder.pdf.paragraphs import make_pdf_paragraphs
+from src.me_finder.search.engine import SearchEngine
+from src.me_finder.structured_reader import get_document_window
 from src.me_finder.web import make_handler
 
 
@@ -190,6 +194,82 @@ assert.equal(uploaded.length, 3);
         self.assertEqual(mappings[0]["pdf_page_end"], 1)
         self.assertEqual(mappings[0]["citation_page_start"], "10")
         self.assertEqual(len(extracted["paragraphs"]), 2)
+        engine = SearchEngine(database)
+        try:
+            hit = engine.search("第十页正文", mode="exact")["results"][0]
+            self.assertFalse(hit["citation_page_verified"])
+            self.assertIsNone(hit["citation_page_start"])
+        finally:
+            engine.close()
+
+    def test_reimport_preserves_only_verified_citation_pages(self) -> None:
+        root = self.root
+        source_id = "source-with-calibration"
+        document_id = "DOC"
+        work_id = "WORK"
+        source_pdf = root / "test.pdf"
+        source_pdf.write_bytes(b"source bytes")
+        pages = [
+            {
+                "pdf_page_id": f"page-{index}", "source_file_id": source_id,
+                "pdf_page_index": index, "text_raw": sentence,
+                "printed_page": printed, "page_mapping_method": method,
+                **({"citation_page": printed} if index == 0 else {}),
+            }
+            for index, sentence, printed, method in (
+                (0, "首段正文的页码已经按照书上印刷数字进行人工校准，保留引用依据。", "18", "manual_segment"),
+                (1, "尾段正文的印刷数字只有候选提示，没有校准，不能当成正式引文页码。", "19", "uncalibrated"),
+            )
+        ]
+        database = root / "export.sqlite3"
+        build_database({
+            "source_files": [{
+                "source_file_id": source_id, "source_type": "pdf",
+                "file_name": source_pdf.name, "relative_path": source_pdf.name,
+                "sha256": sha256_file(source_pdf), "display_title": "页码验收",
+            }],
+            "volumes": [],
+            "works": [],
+            "pdf_pages": pages,
+            "paragraphs": make_pdf_paragraphs(
+                source_id, document_id, "页码验收", None, source_pdf.name, pages, work_id,
+            ),
+        }, database)
+        exported = export_indexed_pdf(
+            database_path=database, runtime_root=root,
+            source_file_id=source_id, output_dir=root / "exports",
+        )
+        path = Path(exported["path"])
+        package = read_document_package(path)
+        extracted, mappings = build_document_package_records(
+            package, package_path=path, source_file_id=source_id,
+            document_id=document_id, runtime_root=root,
+        )
+        self.assertEqual(
+            [(segment["pdf_page_start"], segment["pdf_page_end"]) for segment in mappings],
+            [(0, 0), (1, 1)],
+            "连续印刷页码的分段不得跨越验证状态边界",
+        )
+        imported = root / "import.sqlite3"
+        build_database(extracted, imported)
+        engine = SearchEngine(imported)
+        try:
+            first = engine.search("页码已经按照书上印刷数字", mode="exact")["results"][0]
+            self.assertTrue(first["citation_page_verified"])
+            self.assertEqual(first["citation_page_start"], "18")
+            self.assertEqual(first["pdf_page_start_index"], 0)
+            second = engine.search("印刷数字只有候选提示", mode="exact")["results"][0]
+            self.assertFalse(second["citation_page_verified"])
+            self.assertIsNone(second["citation_page_start"])
+            self.assertEqual(second["printed_page_start"], "19")
+            self.assertEqual(second["pdf_page_start_index"], 1)
+        finally:
+            engine.close()
+        reader = get_document_window(imported, source_id, start=0, count=2)
+        self.assertEqual(
+            [(page["page_verified"], page["citation_page_start"]) for page in reader["items"]],
+            [(True, "18"), (False, None)],
+        )
 
     def test_package_can_embed_and_verify_original_pdf(self) -> None:
         source_pdf = self.root / "source.pdf"

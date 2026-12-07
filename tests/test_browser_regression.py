@@ -36,6 +36,7 @@ from src.me_finder.components.alignment_runtime import ManagedAlignmentRuntime
 from src.me_finder.parsers.vision_api import save_vision_provider
 from src.me_finder.web import ManagedThreadingHTTPServer, make_handler
 from tests import test_materials, test_text_alignment
+from tests.test_batch_directory_import import write_test_docx
 from tests.test_text_translation import TranslationEndpoint
 
 try:
@@ -773,6 +774,23 @@ class BrowserRegressionTests(unittest.TestCase):
         )
 
     # ── scenarios ──────────────────────────────────────────────────
+    def test_completed_import_updates_index_badge_without_reload(self) -> None:
+        page = self.page
+        badge = page.locator("#index-count")
+        previous = badge.inner_text()
+        document = self.fixture.db.parent / "新增索引计数.docx"
+        write_test_docx(document, "这条新入库的独立正文用于核实右上角索引计数是否自动更新。")
+        self.navigate("文献导入")
+        page.locator("#file-input").set_input_files(document)
+        page.locator(".import-item-status.done").wait_for()
+        response = page.request.get(self.base_url + "/api/index-meta")
+        self.assertTrue(response.ok)
+        count = response.json()["eligible_paragraph_count"]
+        expected = page.evaluate("count => '索引 ' + count.toLocaleString() + ' 条'", count)
+        self.assertNotEqual(expected, previous)
+        self.navigate("文献检索")
+        self.wait_until(lambda: badge.inner_text() == expected, "导入后索引计数未刷新")
+
     def test_import_progress_recovers_after_local_status_request_disconnects(self) -> None:
         state = {"calls": 0, "completed": False}
 

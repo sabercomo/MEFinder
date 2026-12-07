@@ -141,7 +141,7 @@ function batchLookupSourceFor(meta) {
 // ── 映射与页码标签 ─────────────────────────────────────────────
 // 枚举值转中文显示名的查表函数：未登记的值原样回吐，不猜不兜底。
 function mappingMethodLabel(m) {
-  const labels = {manual_segment:'人工分段',manual:'人工',manual_override:'人工覆盖',fixed_offset:'固定偏移',manual_page:'逐页校准',pdf_page_label:'PDF标签',numeric_bookmark_sequence:'PDF数字书签',native_pdf_edge_sequence:'页边数字序列',ocr_sequence:'OCR序列',ocr_sequence_with_structure:'OCR序列+结构',combined_sequence:'多来源序列',epub_page_list:'EPUB页码表',epub_pagebreak:'EPUB分页标记',uncalibrated:'未校准',mixed:'混合'};
+  const labels = {manual_segment:'人工分段',manual:'人工',manual_override:'人工覆盖',fixed_offset:'固定偏移',manual_page:'逐页校准',pdf_page_label:'PDF标签',numeric_bookmark_sequence:'PDF数字书签',native_pdf_edge_sequence:'页边数字序列',ocr_sequence:'OCR序列',ocr_sequence_with_structure:'OCR序列+结构',combined_sequence:'多来源序列',epub_page_list:'EPUB页码表',epub_pagebreak:'EPUB分页标记',document_package:'文档包',document_package_verified:'文档包（原库已验证）',uncalibrated:'未校准',mixed:'混合'};
   return labels[m] || m || '';
 }
 function mappingStatusLabel(status) {

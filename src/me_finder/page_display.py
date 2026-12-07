@@ -32,12 +32,16 @@ class CitationPageResolution:
     page_source_type: str
 
 
+VERIFIED_DOCUMENT_PACKAGE_METHOD = "document_package_verified"
+
+
 _VERIFIED_PDF_SOURCE_TYPES = {
     "calibrated",
     "manual_page",
     "fixed_offset",
     "manual_segment",
     "printed_page_ocr",
+    VERIFIED_DOCUMENT_PACKAGE_METHOD,
     # Existing automatic mappings also write citation_page fields.  Keeping
     # them here makes this helper usable with already indexed v0.2.2 data.
     "numeric_bookmark_sequence",
@@ -61,6 +65,8 @@ _SOURCE_NOTES = {
     "fixed_offset": "PDF 页码来自固定偏移映射",
     "manual_segment": "PDF 页码来自人工分段映射",
     "printed_page_ocr": "PDF 页码来自视觉印刷页码识别，已验证",
+    VERIFIED_DOCUMENT_PACKAGE_METHOD: "PDF 引用页码来自文档包，原库已验证",
+    "document_package": "文档包未记录页码验证状态，需核验",
     "numeric_bookmark_sequence": "PDF 页码来自数字书签序列",
     "native_pdf_edge_sequence": "PDF 页码来自页边数字序列",
     "ocr_sequence": "PDF 页码来自 OCR 页码序列",

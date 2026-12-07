@@ -1,12 +1,17 @@
 /* ═══ Load index metadata ═══ */
+let indexMetaRequest = 0;
 async function loadMeta() {
+  const request = ++indexMetaRequest;
   try {
     const resp = await MEFinderApi.fetch('/api/index-meta');
+    if (!resp.ok) throw new Error('索引状态未知');
     const meta = await resp.json();
-    document.getElementById('index-count').textContent =
-      '索引 ' + (meta.eligible_paragraph_count || 0).toLocaleString() + ' 条';
+    if (request === indexMetaRequest) {
+      document.getElementById('index-count').textContent =
+        '索引 ' + (meta.eligible_paragraph_count || 0).toLocaleString() + ' 条';
+    }
   } catch (e) {
-    document.getElementById('index-count').textContent = '索引状态未知';
+    if (request === indexMetaRequest) document.getElementById('index-count').textContent = '索引状态未知';
   }
 }
 

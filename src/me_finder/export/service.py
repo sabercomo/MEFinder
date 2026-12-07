@@ -33,6 +33,7 @@ from .page_selection import (
 from .normalize import ExportOptions
 from .page_reconstruction import attach_export_layout
 from ..import_resume import sha256_file
+from ..page_display import resolve_citation_page
 
 
 class IndexedDocumentNotFound(DocumentExportError):
@@ -202,7 +203,10 @@ def export_indexed_pdf(
         export_document_zip(
             destination,
             manifest,
-            iter_indexed_pdf_pages(database, source_id, connection=connection),
+            (
+                _package_page(page)
+                for page in iter_indexed_pdf_pages(database, source_id, connection=connection)
+            ),
             source_pdf_path=source_pdf,
         )
     return {
@@ -216,6 +220,14 @@ def export_indexed_pdf(
         "missing_ranges": missing_ranges,
         "includes_source_pdf": source_pdf is not None,
     }
+
+
+def _package_page(page: Dict[str, object]) -> Dict[str, object]:
+    citation = resolve_citation_page(page)
+    # v1 carries one logical label per physical page, not a two-page spread.
+    if citation.verified and citation.start == citation.end:
+        return {**page, "logical_page": citation.start, "citation_page_verified": True}
+    return {**page, "citation_page_verified": False}
 
 
 @contextmanager

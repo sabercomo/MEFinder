@@ -18,6 +18,7 @@ from .export.document import (
     read_document_export,
 )
 from .normalization import normalize_pdf_text
+from .page_display import VERIFIED_DOCUMENT_PACKAGE_METHOD
 from .pdf.extractors import (
     import_run_record,
     make_pdf_paragraphs,
@@ -260,6 +261,7 @@ def _index_pages(
         index = physical - 1
         logical = raw.get("logical_page")
         calibrated = logical not in (None, "")
+        method = _package_mapping_method(raw) if calibrated else "uncalibrated"
         text = str(raw.get("text") or "")
         provenance = raw.get("parser_provenance")
         provenance = provenance if isinstance(provenance, Mapping) else {}
@@ -277,7 +279,7 @@ def _index_pages(
                 "citation_page": str(logical) if calibrated else None,
                 "citation_page_start": str(logical) if calibrated else None,
                 "citation_page_end": str(logical) if calibrated else None,
-                "page_mapping_method": "document_package" if calibrated else "uncalibrated",
+                "page_mapping_method": method,
                 "page_mapping_confidence": 1.0 if calibrated else 0.0,
                 "mapping_confidence_level": "high" if calibrated else "unknown",
                 "text_raw": text,
@@ -307,9 +309,11 @@ def mapping_segments_from_pages(
         physical_index = int(page["physical_pdf_page"]) - 1
         label = str(logical).strip()
         style, number = _number_style(label)
+        method = _package_mapping_method(page)
         if (
             segments
             and style != "label"
+            and segments[-1].get("method") == method
             and segments[-1].get("number_style") == style
             and int(segments[-1]["pdf_page_end"]) + 1 == physical_index
             and int(segments[-1]["logical_page_end_number"]) + 1 == number
@@ -323,7 +327,7 @@ def mapping_segments_from_pages(
                 "pdf_page_end": physical_index,
                 "citation_page_start": label,
                 "number_style": style if style != "label" else "arabic",
-                "method": "document_package",
+                "method": method,
                 "confidence": 1.0,
                 "layout_mode": "single",
                 "logical_page_end_number": number,
@@ -332,6 +336,12 @@ def mapping_segments_from_pages(
     for segment in segments:
         segment.pop("logical_page_end_number", None)
     return segments
+
+
+def _package_mapping_method(page: Mapping[str, object]) -> str:
+    if page.get("citation_page_verified") is True:
+        return VERIFIED_DOCUMENT_PACKAGE_METHOD
+    return "document_package"
 
 
 def _number_style(label: str) -> Tuple[str, Optional[int]]:

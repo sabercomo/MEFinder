@@ -122,7 +122,7 @@ def normalize_export_page(page: Mapping[str, object]) -> Dict[str, object]:
             )
             if value not in (None, "")
         }
-    return {
+    normalized = {
         "physical_pdf_page": physical_page,
         "logical_page": logical if logical != "" else None,
         "pdf_page_label": page.get("pdf_page_label"),
@@ -133,6 +133,10 @@ def normalize_export_page(page: Mapping[str, object]) -> Dict[str, object]:
         "parser_provenance": dict(provenance),
         "warnings": list(warnings) if isinstance(warnings, (list, tuple)) else [],
     }
+    verified = page.get("citation_page_verified")
+    if isinstance(verified, bool):
+        normalized["citation_page_verified"] = verified
+    return normalized
 
 
 def _partial_path(path: Path) -> Path:

@@ -46,6 +46,7 @@ manifest 中的稳定字段包括：
 
 - `physical_pdf_page`: 原书 PDF 的 1-based 物理页号
 - `logical_page` / `pdf_page_label`
+- `citation_page_verified`（可选布尔值）：索引导出仅在原库验证了该物理页对应的单一印刷页码时写 `true`，并将正式页码写入 `logical_page`。缺省或为 `false` 时，导入只保留候选页码，不视为正式引用页码。v1 不承载同一物理页的双开书页范围。
 - `text`、`blocks`、`bbox`、`reading_order`
 - `parser_provenance`、`warnings`
 
