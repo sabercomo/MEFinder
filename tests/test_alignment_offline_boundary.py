@@ -20,6 +20,7 @@ class AlignmentOfflineBoundaryTests(unittest.TestCase):
             self.assertFalse(model_component_installed(cache, 'minilm-l12-v2'))
 
     def test_generation_loads_only_local_files(self):
+        import numpy  # noqa: F401 - keep single-phase C extension out of patch.dict cleanup
         embedding_runtime.begin_embedding_run()
         constructor = Mock(return_value=SimpleNamespace(embed=lambda *a, **kw: iter([[1., 0.]])))
         with TemporaryDirectory() as directory, patch.dict('sys.modules', {'fastembed': SimpleNamespace(TextEmbedding=constructor), 'onnxruntime': SimpleNamespace(disable_telemetry_events=lambda: None)}):

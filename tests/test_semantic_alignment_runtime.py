@@ -38,6 +38,9 @@ class EmbeddingThreadCountTests(unittest.TestCase):
 
 
 class EmbeddingCancellationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import numpy  # noqa: F401 - keep single-phase C extension out of patch.dict cleanup
+
     def tearDown(self) -> None:
         embedding_runtime.begin_embedding_run()
 

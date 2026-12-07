@@ -175,9 +175,11 @@ def run_worker_modules(
     }
     stopped_early = False
 
+    # Match stock `python -m unittest mod1 mod2`: load all assigned modules before
+    # executing any test so runtime sys.modules patches cannot disrupt later imports.
+    loaded: List[Tuple[str, unittest.TestSuite]] = []
     for mod in modules:
         started = time.perf_counter()
-        stream = io.StringIO()
         try:
             suite = loader.loadTestsFromName(mod)
         except unittest.SkipTest:
@@ -192,11 +194,17 @@ def run_worker_modules(
                 stopped_early = True
                 break
             continue
+        timings[mod] = time.perf_counter() - started
+        loaded.append((mod, suite))
 
+    for mod, suite in loaded:
+        if stopped_early:
+            break
+        started = time.perf_counter()
+        stream = io.StringIO()
         runner = unittest.TextTestRunner(stream=stream, verbosity=0, failfast=failfast)
         result = runner.run(suite)
-        elapsed = time.perf_counter() - started
-        timings[mod] = elapsed
+        timings[mod] = timings.get(mod, 0.0) + (time.perf_counter() - started)
 
         totals["tests_run"] += result.testsRun
         totals["failures"] += len(result.failures)
