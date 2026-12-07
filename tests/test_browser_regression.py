@@ -987,6 +987,45 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertTrue(page.locator("#appearance-card").is_visible())
         self.assertEqual(len(settings_posts), post_count)
 
+    def test_citation_style_saves_and_rolls_back_with_a_selected_search_result(self) -> None:
+        page = self.page
+        text = "Synthetic citation settings proof."
+        replace_source_in_database(test_materials.document([text]), self.fixture.db, backup_existing=False)
+        page.locator("#query").fill(text)
+        page.locator("#query").press("Enter")
+        hit = page.locator("#detail-panel .detail-hit")
+        hit.get_by_text(text, exact=True).wait_for()
+
+        self.navigate("设置")
+        page.wait_for_load_state("networkidle")
+        page.get_by_role("searchbox", name="搜索设置").fill("引文 APA")
+        option = page.locator('[data-citation-style="apa"]')
+        checkbox = option.locator("input")
+        self.assertFalse(checkbox.is_checked())
+        with page.expect_response(
+            lambda response: response.url.endswith("/api/preferences") and response.request.method == "POST",
+            timeout=3000,
+        ) as saved:
+            option.click()
+        self.assertTrue(saved.value.ok)
+        self.assertIn("apa", page.request.get(self.base_url + "/api/preferences").json()["citation_styles"])
+        self.assertTrue(checkbox.is_checked())
+
+        def reject_save(route: Route) -> None:
+            if route.request.method == "POST":
+                route.fulfill(status=500, json={"error": "测试保存失败"})
+            else:
+                route.continue_()
+
+        page.route("**/api/preferences", reject_save)
+        option.click()
+        page.get_by_text("引文格式保存失败：测试保存失败", exact=True).wait_for()
+        self.assertTrue(checkbox.is_checked())
+        self.navigate("文献检索")
+        self.assertEqual(hit.inner_text(), text)
+        page.get_by_role("button", name="选择出处格式").click()
+        page.locator('#citation-style-control [data-value="apa"]').wait_for()
+
     def test_reading_settings_link_directly_to_translation_and_alignment(self) -> None:
         page = self.page
         self.navigate("设置")

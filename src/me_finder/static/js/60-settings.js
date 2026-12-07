@@ -678,6 +678,11 @@
     if (status) status.textContent = '已启用 ' + enabledCitationStyles.length + ' 种';
   }
 
+  function refreshSelectedCitationDetail() {
+    const item = selectedResult();
+    if (item) showDetail(item);
+  }
+
   async function setCitationStyleEnabled(style, checked) {
     if (!CITATION_STYLE_IDS.has(style)) return;
     if (settingsStore.citationStylesSaving || settingsStore.preferencesLoadPromise) {
@@ -697,7 +702,7 @@
     saveLocalCitationStyles(enabledCitationStyles);
     ensureEnabledCitationStyle();
     renderCitationStylePreferences();
-    if (selectedResult()) showDetail();
+    refreshSelectedCitationDetail();
     settingsStore.citationStylesSaving = true;
     setCitationStyleControlsDisabled(true);
     try {
@@ -714,13 +719,13 @@
       saveLocalCitationStyles(enabledCitationStyles);
       ensureEnabledCitationStyle();
       renderCitationStylePreferences();
-      if (selectedResult()) showDetail();
+      refreshSelectedCitationDetail();
     } catch (e) {
       enabledCitationStyles = previous;
       saveLocalCitationStyles(enabledCitationStyles);
       ensureEnabledCitationStyle();
       renderCitationStylePreferences();
-      if (selectedResult()) showDetail();
+      refreshSelectedCitationDetail();
       showToast('引文格式保存失败：' + e.message);
     } finally {
       settingsStore.citationStylesSaving = false;
