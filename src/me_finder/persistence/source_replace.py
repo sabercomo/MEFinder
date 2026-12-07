@@ -179,7 +179,15 @@ def replace_source_rows(
     source_id: str,
     backup_path: Path | None,
 ) -> Dict[str, object]:
-    """Replace one validated source after its optional backup is complete."""
+    """Reject conflicting ownership and replace one source atomically."""
+
+    # Do not rewrite explicit IDs; legacy rows may omit them or leave them blank.
+    for table in ("volumes", "paragraphs", "page_anchors", "pdf_pages",
+                  "pdf_page_mappings", "pdf_import_runs", "audit_issues"):
+        for item in dict_rows(extracted, table):
+            owner = item.get("source_file_id")
+            if owner not in (None, "") and str(owner) != source_id:
+                raise ValueError(f"{table}: source_file_id {owner!r} does not match {source_id!r}")
 
     connection = connect_index(db_path, write=True, row_factory=None)
     try:
