@@ -7,60 +7,37 @@ import uuid
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import (
-    Callable,
-    Collection,
-    Dict,
-    List,
-    Mapping,
-    Optional,
-    Protocol,
-    Sequence,
-    Tuple,
+    Callable, Collection, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple,
 )
 
 from ..app_context import AppPaths
 from ..bibliographic.metadata import metadata_missing_fields
 from ..document_file_store import pdf_file_stamp
+from ..errors import UserFacingError
 from ..extractors import extract_source
-from ..import_job_journal import ImportJobJournal
-from ..import_queue import (
-    ImportQueueClosedError,
-    ImportQueueFullError,
+from ..import_config_store import (
+    import_config_lock, load_import_config, locked_import_config, save_import_config,
 )
+from ..import_job_journal import ImportJobJournal
+from ..import_queue import ImportQueueClosedError, ImportQueueFullError
 from ..import_resume import sha256_file
 from ..lifecycle import DurableOperationGate
-from ..errors import UserFacingError
-from ..parsers.mineru_api import resolve_mineru_config_path
-from ..parsers.mineru_local_settings import mineru_local_config_summary
-from ..parsers.mineru_local_provider import MINERU_LOCAL_PROVIDER_ID
 from ..parsers.local_ocr_settings import local_ocr_available
+from ..parsers.mineru_api import resolve_mineru_config_path
+from ..parsers.mineru_local_provider import MINERU_LOCAL_PROVIDER_ID
+from ..parsers.mineru_local_settings import mineru_local_config_summary
 from ..parsers.paddleocr_local import PADDLE_PROVIDER_ID, PADDLE_PROVIDER_NAME
-from ..import_config_store import (
-    import_config_lock,
-    load_import_config,
-    locked_import_config,
-    save_import_config,
-)
-from ..pdf.import_service import (
-    register_pdf,
-    reuse_registered_pdf_copy,
-)
 from ..parsers.vision_api import (
-    VisionAPIError,
-    resolve_vision_config_path,
-    vision_config_summary,
+    VisionAPIError, resolve_vision_config_path, vision_config_summary,
 )
+from ..pdf.import_service import register_pdf, reuse_registered_pdf_copy
 from ..zotero_local_api import ZoteroLocalClient, ZoteroUnavailable
 from .import_batch_executor import ImportBatchExecutor
-from .import_job_store import (
-    ImportJobCancelled,
-    ImportJobStore,
-    Job,
-    JobContext,
-)
 from .import_job_lifecycle import ImportJobLifecycle
+from .import_job_store import (
+    ImportJobCancelled as ImportJobCancelled, ImportJobStore, Job, JobContext,
+)
 from .import_parser_executor import ImportParserExecutor
-
 
 ProgressCallback = Callable[[Dict[str, object]], None]
 Parser = Callable[..., object]
@@ -68,48 +45,51 @@ PDFExtractor = Callable[..., Dict[str, object]]
 MetadataDetector = Callable[[str], Dict[str, object]]
 MetadataPersister = Callable[[str, Dict[str, object]], Dict[str, object]]
 
+_INDEX_FAILURE_MARKERS = (
+    "文件已解析，但批量重建索引失败",
+    "UNIQUE constraint failed: source_files.source_file_id",
+)
+_NO_PROVIDER_RETRY: Dict[str, object] = {
+    "can_retry_with_provider": False,
+    "retry_provider_id": None,
+    "retry_provider_name": None,
+    "needs_provider_config": False,
+}
+_FAILED_JOB_RESET: Dict[str, object] = {
+    "status": "failed",
+    "can_resume": True,
+    "vision_failed": False,
+    "mineru_failed": False,
+    "mineru_interrupted": False,
+    **_NO_PROVIDER_RETRY,
+}
+_METADATA_FIELD_LABELS = {
+    "author": "作者", "title": "书名", "translator": "译者",
+    "publisher": "出版社", "publish_place": "出版地", "publish_year": "出版年份",
+    "journal_name": "出版刊物", "volume": "卷次", "issue": "期号", "page_range": "页码",
+}
+_THESIS_FIELD_OVERRIDES = {"title": "篇名", "publisher": "学校", "publish_year": "年份"}
+
 
 class IndexRuntimePort(Protocol):
     """The index operations required by import orchestration."""
 
-    def mutation(self) -> AbstractContextManager[None]:
-        ...
-
-    def catalog(self) -> Dict[str, List[Dict[str, object]]]:
-        ...
-
-    def rebuild(
-        self,
-        on_progress: ProgressCallback,
-        expected_source_ids: Sequence[str] = (),
-    ) -> set[str]:
-        ...
-
-    def replace_source(
-        self,
-        extracted: Mapping[str, object],
-        expected_source_id: str,
-        *,
-        backup_existing: bool = False,
-    ) -> None:
-        ...
+    def mutation(self) -> AbstractContextManager[None]: ...
+    def catalog(self) -> Dict[str, List[Dict[str, object]]]: ...
+    def rebuild(self, on_progress: ProgressCallback, expected_source_ids: Sequence[str] = ()) -> set[str]: ...
+    def replace_source(self, extracted: Mapping[str, object], expected_source_id: str, *, backup_existing: bool = False) -> None: ...
 
 
 class TaskQueuePort(Protocol):
-    def submit(self, task: Callable[..., None], *args: object) -> None:
-        ...
+    def submit(self, task: Callable[..., None], *args: object) -> None: ...
 
 
 class ParserJobLedgerPort(Protocol):
     """Parser-job bookkeeping that must not outlive its import job."""
 
     def cancel_open_document_jobs(
-        self,
-        *,
-        source_file_id: Optional[str] = None,
-        keep_source_ids: Collection[str] = (),
-    ) -> List[str]:
-        ...
+        self, *, source_file_id: Optional[str] = None, keep_source_ids: Collection[str] = (),
+    ) -> List[str]: ...
 
 
 class ImportOrchestrator:
@@ -134,6 +114,7 @@ class ImportOrchestrator:
     ) -> None:
         self._paths = paths
         self._root = paths.runtime_root
+        self._pdf_config_path = self._root / "config" / "pdf_imports.json"
         self._index_runtime = index_runtime
         self._durable_operations = durable_operations
         self._task_queue = task_queue
@@ -151,93 +132,64 @@ class ImportOrchestrator:
         self._job_store = job_store if job_store is not None else ImportJobStore()
         self._parser_jobs = parser_jobs
         self._job_lifecycle = ImportJobLifecycle(
-            self._job_journal,
-            self._job_store,
-            hash_file=lambda path: sha256_file(path),
+            self._job_journal, self._job_store, hash_file=lambda path: sha256_file(path),
         )
-
         self._restore_startup_jobs()
 
+    def _resolve_raw_pdf_path(self, file_name: str) -> Path:
+        path = Path(file_name)
+        return path if path.is_absolute() else self._root / "corpus" / "raw_pdf" / path
+
+    def _vision_providers(self, catch: Tuple[type[BaseException], ...]) -> List[Dict[str, object]]:
+        try:
+            summary = vision_config_summary(resolve_vision_config_path(self._root))
+        except catch:
+            return []
+        return [item for item in summary.get("providers", []) if isinstance(item, dict)]
+
     @staticmethod
-    def infer_import_failure_stage(
-        job: Mapping[str, object],
-        *,
-        is_pdf: bool,
-    ) -> Optional[str]:
-        explicit = str(job.get("failure_stage") or "").strip()
-        if explicit:
+    def infer_import_failure_stage(job: Mapping[str, object], *, is_pdf: bool) -> Optional[str]:
+        if explicit := str(job.get("failure_stage") or "").strip():
             return explicit
         if not is_pdf:
             return None
         phase = str(job.get("phase") or "").strip()
         message = str(job.get("message") or "")
-        if phase == "index_failed" or any(
-            marker in message
-            for marker in (
-                "文件已解析，但批量重建索引失败",
-                "UNIQUE constraint failed: source_files.source_file_id",
-            )
-        ):
+        if phase == "index_failed" or any(m in message for m in _INDEX_FAILURE_MARKERS):
             return "index"
         return None
 
     def _restore_startup_jobs(self) -> None:
-        self._job_lifecycle.restore_startup_jobs(
-            self.infer_import_failure_stage,
-        )
-        # Nothing is parsing yet, so an unfinished parser job whose import
-        # journal is gone can never be polled again; cancel it so it stops
-        # occupying a MinerU credential slot.
-        self._release_parser_jobs(
-            keep_source_ids=self._job_store.known_source_ids()
-        )
+        self._job_lifecycle.restore_startup_jobs(self.infer_import_failure_stage)
+        # Cancel unfinished parser jobs whose import journal is gone so MinerU slots are freed.
+        self._release_parser_jobs(keep_source_ids=self._job_store.known_source_ids())
 
     def _release_parser_jobs(
-        self,
-        *,
-        source_file_id: Optional[str] = None,
-        keep_source_ids: Collection[str] = (),
+        self, *, source_file_id: Optional[str] = None, keep_source_ids: Collection[str] = (),
     ) -> None:
         if self._parser_jobs is None:
             return
+        label = source_file_id or "orphaned imports"
         try:
             cancelled = self._parser_jobs.cancel_open_document_jobs(
-                source_file_id=source_file_id,
-                keep_source_ids=keep_source_ids,
+                source_file_id=source_file_id, keep_source_ids=keep_source_ids,
             )
         except Exception:
-            logging.warning(
-                "failed to release parser jobs for %s",
-                source_file_id or "orphaned imports",
-                exc_info=True,
-            )
+            logging.warning("failed to release parser jobs for %s", label, exc_info=True)
             return
         if cancelled:
-            logging.info(
-                "cancelled %d abandoned parser job(s) for %s",
-                len(cancelled),
-                source_file_id or "orphaned imports",
-            )
+            logging.info("cancelled %d abandoned parser job(s) for %s", len(cancelled), label)
 
     def _job_source_id(self, job_id: str) -> Optional[str]:
         job = self._job_store.job_snapshot(job_id)
-        source_file_id = str((job or {}).get("source_file_id") or "")
-        return source_file_id or None
+        return str((job or {}).get("source_file_id") or "") or None
 
     def register_background_job(self, job: Mapping[str, object]) -> None:
         """Register a non-durable task shown through the shared job UI."""
-
         self._job_store.register_background_job(job)
 
-    def register_background_job_unless_processing(
-        self,
-        job_id_prefix: str,
-        job: Mapping[str, object],
-    ) -> Optional[Job]:
-        return self._job_store.register_background_job_unless_processing(
-            job_id_prefix,
-            job,
-        )
+    def register_background_job_unless_processing(self, job_id_prefix: str, job: Mapping[str, object]) -> Optional[Job]:
+        return self._job_store.register_background_job_unless_processing(job_id_prefix, job)
 
     def submit_background_task(self, task: Callable[..., None], *args: object) -> None:
         self._task_queue.submit(task, *args)
@@ -245,54 +197,26 @@ class ImportOrchestrator:
     def update_import_job(self, job_id: str, **updates: object) -> None:
         self._job_lifecycle.update_job(job_id, **updates)
 
-    def replace_imported_source(
-        self,
-        job_id: str,
-        extracted: Mapping[str, object],
-        source_file_id: str,
-    ) -> None:
+    def replace_imported_source(self, job_id: str, extracted: Mapping[str, object], source_file_id: str) -> None:
         """Publish an already parsed source without invoking any parser."""
-
-        self.update_import_job(
-            job_id,
-            phase="rebuilding_index",
-            message="正在把解析结果写入本地 SQLite 索引…",
-        )
+        self.update_import_job(job_id, phase="rebuilding_index", message="正在把解析结果写入本地 SQLite 索引…")
         with self._durable_operations.operation():
-            self._index_runtime.replace_source(
-                extracted,
-                source_file_id,
-                backup_existing=False,
-            )
+            self._index_runtime.replace_source(extracted, source_file_id, backup_existing=False)
 
     def index_text_document(self, job_id: str, target: Path) -> str:
         """Parse and publish one DOCX/EPUB without rebuilding the whole library."""
-
-        self.update_import_job(
-            job_id,
-            phase="text_parsing",
-            message="正在解析正文…",
-        )
+        self.update_import_job(job_id, phase="text_parsing", message="正在解析正文…")
         extracted = extract_source(target, self._root)
-        source = dict(extracted["source_file"])
-        source.setdefault("source_type", "word")
-        volume = dict(extracted["volume"])
-        volume.setdefault("source_type", "word")
-        works = [dict(item) for item in extracted.get("works", [])]
-        paragraphs = [dict(item) for item in extracted.get("paragraphs", [])]
-        for item in [*works, *paragraphs]:
-            item.setdefault("source_type", "word")
+        source = {**extracted["source_file"], "source_type": extracted["source_file"].get("source_type", "word")}
+        volume = {**extracted["volume"], "source_type": extracted["volume"].get("source_type", "word")}
+        works = [{**item, "source_type": item.get("source_type", "word")} for item in extracted.get("works", [])]
+        paragraphs = [{**item, "source_type": item.get("source_type", "word")} for item in extracted.get("paragraphs", [])]
         source_file_id = str(source["source_file_id"])
         targeted = {
-            "source_files": [source],
-            "volumes": [volume],
-            "works": works,
+            "source_files": [source], "volumes": [volume], "works": works, "paragraphs": paragraphs,
             "toc_entries": list(extracted.get("toc_entries", [])),
-            "paragraphs": paragraphs,
             "page_anchors": list(extracted.get("page_anchors", [])),
-            "pdf_pages": [],
-            "pdf_page_mappings": [],
-            "pdf_import_runs": [],
+            "pdf_pages": [], "pdf_page_mappings": [], "pdf_import_runs": [],
             "audit_issues": list(extracted.get("audit_issues", [])),
         }
         self.update_import_job(job_id, source_file_id=source_file_id)
@@ -300,11 +224,7 @@ class ImportOrchestrator:
         return source_file_id
 
     def progress_import_job(self, job_id: str, update: Dict[str, object]) -> None:
-        self._job_lifecycle.progress_job(
-            job_id,
-            update,
-            self.update_import_job,
-        )
+        self._job_lifecycle.progress_job(job_id, update, self.update_import_job)
 
     def ensure_import_not_cancelled(self, job_id: str) -> None:
         self._job_lifecycle.ensure_not_cancelled(job_id)
@@ -318,33 +238,19 @@ class ImportOrchestrator:
                 self._release_parser_jobs(source_file_id=source_file_id)
 
     def switch_import_job_route(
-        self,
-        job_id: str,
-        *,
-        parse_route: str,
-        force_mineru: bool,
-        vision_provider_id: Optional[str],
-        provider_name: Optional[str],
+        self, job_id: str, *, parse_route: str, force_mineru: bool,
+        vision_provider_id: Optional[str], provider_name: Optional[str],
     ) -> None:
         self._job_lifecycle.switch_route(
-            job_id,
-            parse_route=parse_route,
-            force_mineru=bool(force_mineru),
-            vision_provider_id=vision_provider_id,
-            provider_name=provider_name,
+            job_id, parse_route=parse_route, force_mineru=bool(force_mineru),
+            vision_provider_id=vision_provider_id, provider_name=provider_name,
         )
 
-    def validated_import_target(
-        self,
-        job_id: str,
-        context: Mapping[str, object],
-    ) -> Path:
+    def validated_import_target(self, job_id: str, context: Mapping[str, object]) -> Path:
         profile = context["profile"]
         attachment_key = profile.get("zotero_attachment_key")
         if not attachment_key:
-            return self._job_lifecycle.validated_target(
-                job_id, context, self.update_import_job,
-            )
+            return self._job_lifecycle.validated_target(job_id, context, self.update_import_job)
 
         target = Path(context["target"])
         digest = profile["zotero_sha256"]
@@ -372,20 +278,12 @@ class ImportOrchestrator:
         return path
 
     def configured_pdf_for_index(
-        self,
-        source_file_id: str,
-        *,
-        original_path: Optional[Path] = None,
+        self, source_file_id: str, *, original_path: Optional[Path] = None,
     ) -> Tuple[Path, Dict[str, object]]:
-        config_path = self._root / "config" / "pdf_imports.json"
-        config = load_import_config(config_path)
+        config = load_import_config(self._pdf_config_path)
         document = next(
-            (
-                item
-                for item in config.get("documents", [])
-                if isinstance(item, dict)
-                and str(item.get("source_file_id") or "") == source_file_id
-            ),
+            (item for item in config.get("documents", [])
+             if isinstance(item, dict) and str(item.get("source_file_id") or "") == source_file_id),
             None,
         )
         if document is None:
@@ -393,200 +291,87 @@ class ImportOrchestrator:
         file_name = str(document.get("file_name") or "").strip()
         if not file_name:
             raise UserFacingError("PDF 配置缺少文件名。")
-        path = original_path or Path(file_name)
+        path = original_path if original_path is not None else self._resolve_raw_pdf_path(file_name)
         if not path.is_absolute():
             path = self._root / "corpus" / "raw_pdf" / path
         if not path.is_file():
             raise UserFacingError(f"PDF 原文件不存在：{path.name}")
         return path, document
 
-    def rebuild_runtime_index(
-        self,
-        job_id: str,
-        expected_source_ids: Optional[List[str]] = None,
-    ) -> set[str]:
-        self.update_import_job(
-            job_id,
-            phase="rebuilding_index",
-            message="正在重建本地 SQLite 索引…",
-        )
+    def rebuild_runtime_index(self, job_id: str, expected_source_ids: Optional[List[str]] = None) -> set[str]:
+        self.update_import_job(job_id, phase="rebuilding_index", message="正在重建本地 SQLite 索引…")
         return self._index_runtime.rebuild(
-            lambda update: self.progress_import_job(job_id, update),
-            expected_source_ids or (),
+            lambda update: self.progress_import_job(job_id, update), expected_source_ids or (),
         )
 
-    def index_registered_pdf(
-        self,
-        job_id: str,
-        source_file_id: str,
-        *,
-        backup_existing: bool = False,
-    ) -> None:
+    def index_registered_pdf(self, job_id: str, source_file_id: str, *, backup_existing: bool = False) -> None:
         with self._index_runtime.mutation():
-            self.update_import_job(
-                job_id,
-                phase="text_parsing",
-                message="正在读取 PDF 文本并写入本地索引…",
-            )
+            self.update_import_job(job_id, phase="text_parsing", message="正在读取 PDF 文本并写入本地索引…")
             saved_job = self._job_store.job_and_context_snapshot(job_id)
             context = saved_job[1] if saved_job else None
-            original_path = None
-            if context and context["profile"].get("zotero_attachment_key"):
-                original_path = self.validated_import_target(job_id, context)
-            path, document = self.configured_pdf_for_index(
-                source_file_id, original_path=original_path,
+            original_path = (
+                self.validated_import_target(job_id, context)
+                if context and context["profile"].get("zotero_attachment_key")
+                else None
             )
+            path, document = self.configured_pdf_for_index(source_file_id, original_path=original_path)
             display_name = str(document.get("original_file_name") or path.name)
             try:
                 original_stamp = path.stat() if original_path is not None else None
-                extracted = self._extract_pdf(
-                    path,
-                    self._root,
-                    document,
-                    parsed_dir=self._root / "corpus" / "parsed" / "pdf",
-                )
-                if original_stamp is not None:
-                    if pdf_file_stamp(path.stat()) != pdf_file_stamp(original_stamp):
-                        raise UserFacingError("Zotero 原件在建立索引时发生变化，请重新同步。")
+                extracted = self._extract_pdf(path, self._root, document, parsed_dir=self._root / "corpus" / "parsed" / "pdf")
+                if original_stamp is not None and pdf_file_stamp(path.stat()) != pdf_file_stamp(original_stamp):
+                    raise UserFacingError("Zotero 原件在建立索引时发生变化，请重新同步。")
             except Exception as exc:
-                raise UserFacingError(
-                    f"{display_name} 未能进入索引：{type(exc).__name__}: {exc}"
-                ) from exc
-            extracted_sources = [
-                item
-                for item in extracted.get("source_files", [])
-                if isinstance(item, dict)
-            ]
-            if (
-                len(extracted_sources) != 1
-                or str(extracted_sources[0].get("source_file_id") or "")
-                != source_file_id
-            ):
-                raise UserFacingError(
-                    f"{display_name} 未能进入索引："
-                    "解析结果缺少对应的文献记录。"
-                )
+                raise UserFacingError(f"{display_name} 未能进入索引：{type(exc).__name__}: {exc}") from exc
+
+            sources = [item for item in extracted.get("source_files", []) if isinstance(item, dict)]
+            if len(sources) != 1 or str(sources[0].get("source_file_id") or "") != source_file_id:
+                raise UserFacingError(f"{display_name} 未能进入索引：解析结果缺少对应的文献记录。")
             if document.get("zotero_attachment_key") and original_path is not None and str(original_path) != document["file_name"]:
-                config_path = self._root / "config" / "pdf_imports.json"
-                with locked_import_config(config_path) as config:
+                with locked_import_config(self._pdf_config_path) as config:
                     for item in config["documents"]:
                         if item["source_file_id"] == source_file_id:
                             item["file_name"] = str(original_path)
                             break
-                    save_import_config(config_path, config)
-            self.update_import_job(
-                job_id,
-                phase="rebuilding_index",
-                message="正在写入本地 SQLite 索引…",
-            )
+                    save_import_config(self._pdf_config_path, config)
+            self.update_import_job(job_id, phase="rebuilding_index", message="正在写入本地 SQLite 索引…")
             with self._durable_operations.operation():
                 try:
-                    self._index_runtime.replace_source(
-                        extracted,
-                        source_file_id,
-                        backup_existing=backup_existing,
-                    )
+                    self._index_runtime.replace_source(extracted, source_file_id, backup_existing=backup_existing)
                 except RuntimeError as exc:
                     if not str(exc).startswith("写入后未找到文献记录："):
                         raise
-                    raise UserFacingError(
-                        f"{display_name} 未能进入索引：写入后未找到文献记录。"
-                    ) from exc
+                    raise UserFacingError(f"{display_name} 未能进入索引：写入后未找到文献记录。") from exc
 
-    def fail_import_at_index(
-        self,
-        job_id: str,
-        exc: Exception,
-        *,
-        parsed: bool = False,
-    ) -> None:
+    def fail_import_at_index(self, job_id: str, exc: Exception, *, parsed: bool = False) -> None:
         prefix = "文件已解析，但" if parsed else ""
         detail = str(exc).strip() or type(exc).__name__
         self.update_import_job(
-            job_id,
-            status="failed",
-            phase="index_failed",
-            failure_stage="index",
-            can_resume=True,
-            vision_failed=False,
-            mineru_failed=False,
-            mineru_interrupted=False,
-            can_retry_with_provider=False,
-            retry_provider_id=None,
-            retry_provider_name=None,
-            needs_provider_config=False,
-            message=(
-                f"{prefix}索引更新失败：{detail}。"
-                "可点击“重新建立索引”重试，"
-                "不会重新上传或调用解析 API。"
-            ),
+            job_id, phase="index_failed", failure_stage="index", **_FAILED_JOB_RESET,
+            message=f"{prefix}索引更新失败：{detail}。可点击“重新建立索引”重试，不会重新上传或调用解析 API。",
         )
 
-    def finalize_import_job(
-        self,
-        job_id: str,
-        source_file_id: str,
-        is_pdf: bool,
-    ) -> None:
+    def finalize_import_job(self, job_id: str, source_file_id: str, is_pdf: bool) -> None:
         metadata_note = ""
         if is_pdf:
-            self.update_import_job(
-                job_id,
-                phase="metadata_recognition",
-                message="索引已建立，正在自动识别书目信息…",
-            )
+            self.update_import_job(job_id, phase="metadata_recognition", message="索引已建立，正在自动识别书目信息…")
             try:
                 metadata = self._detect_metadata(source_file_id)
                 metadata = self._persist_metadata(source_file_id, metadata)
-                missing = list(
-                    metadata.get("metadata_missing_fields")
-                    or metadata_missing_fields(metadata)
-                )
-                labels = {
-                    "author": "作者",
-                    "title": "书名",
-                    "translator": "译者",
-                    "publisher": "出版社",
-                    "publish_place": "出版地",
-                    "publish_year": "出版年份",
-                    "journal_name": "出版刊物",
-                    "volume": "卷次",
-                    "issue": "期号",
-                    "page_range": "页码",
-                }
-                if metadata.get("document_type") == "thesis":
-                    labels.update(
-                        {"title": "篇名", "publisher": "学校", "publish_year": "年份"}
-                    )
-                missing_labels = [labels[field] for field in missing if field in labels]
-                metadata_note = "；书目信息已自动填入"
-                if missing_labels:
-                    metadata_note += "，缺少" + "、".join(missing_labels)
-                self.update_import_job(
-                    job_id,
-                    bibliographic_metadata=metadata,
-                    bibliographic_missing_fields=missing,
-                )
+                missing = list(metadata.get("metadata_missing_fields") or metadata_missing_fields(metadata))
+                labels = {**_METADATA_FIELD_LABELS, **(_THESIS_FIELD_OVERRIDES if metadata.get("document_type") == "thesis" else {})}
+                missing_labels = [labels[f] for f in missing if f in labels]
+                metadata_note = "；书目信息已自动填入" + ("，缺少" + "、".join(missing_labels) if missing_labels else "")
+                self.update_import_job(job_id, bibliographic_metadata=metadata, bibliographic_missing_fields=missing)
             except Exception as exc:
                 metadata_note = "；书目信息自动识别未完成，可在文献库中重试"
                 self.update_import_job(job_id, bibliographic_error=str(exc))
         self.ensure_import_not_cancelled(job_id)
-        self.update_import_job(
-            job_id,
-            status="completed",
-            phase="completed",
-            message="导入完成，已自动更新索引" + metadata_note,
-        )
+        self.update_import_job(job_id, status="completed", phase="completed", message="导入完成，已自动更新索引" + metadata_note)
 
     def prepare_import_job(
-        self,
-        job_id: str,
-        target: Path,
-        source_file_id: str,
-        profile: Dict[str, object],
-        is_pdf: bool,
-        force_mineru: bool = False,
-        vision_provider_id: Optional[str] = None,
+        self, job_id: str, target: Path, source_file_id: str, profile: Dict[str, object],
+        is_pdf: bool, force_mineru: bool = False, vision_provider_id: Optional[str] = None,
     ) -> bool:
         before = None
         if profile.get("zotero_attachment_key"):
@@ -595,20 +380,10 @@ class ImportOrchestrator:
                 target = self.validated_import_target(job_id, context)
                 before = target.stat()
             except (UserFacingError, OSError) as exc:
-                self.update_import_job(
-                    job_id, status="failed", phase="failed", can_resume=True,
-                    message=str(exc),
-                )
+                self.update_import_job(job_id, status="failed", phase="failed", can_resume=True, message=str(exc))
                 return False
         succeeded = self._parser_executor.execute(
-            job_id,
-            target,
-            source_file_id,
-            profile,
-            is_pdf,
-            force_mineru,
-            vision_provider_id,
-            jobs=self,
+            job_id, target, source_file_id, profile, is_pdf, force_mineru, vision_provider_id, jobs=self,
         )
         if succeeded and before is not None:
             try:
@@ -627,25 +402,13 @@ class ImportOrchestrator:
         return succeeded
 
     def run_import_job(
-        self,
-        job_id: str,
-        target: Path,
-        source_file_id: str,
-        profile: Dict[str, object],
-        is_pdf: bool,
-        force_mineru: bool = False,
-        vision_provider_id: Optional[str] = None,
+        self, job_id: str, target: Path, source_file_id: str, profile: Dict[str, object],
+        is_pdf: bool, force_mineru: bool = False, vision_provider_id: Optional[str] = None,
     ) -> None:
         try:
             self.ensure_import_not_cancelled(job_id)
             prepared = self.prepare_import_job(
-                job_id,
-                target,
-                source_file_id,
-                profile,
-                is_pdf,
-                force_mineru,
-                vision_provider_id,
+                job_id, target, source_file_id, profile, is_pdf, force_mineru, vision_provider_id,
             )
             self.ensure_import_not_cancelled(job_id)
             if not prepared:
@@ -660,141 +423,72 @@ class ImportOrchestrator:
         except ImportJobCancelled:
             self.finish_cancelled_import_job(job_id)
         except Exception as exc:
+            parsed = bool(is_pdf and (force_mineru or vision_provider_id or str(profile.get("detected_pdf_type")) != "native_text"))
             try:
-                self.fail_import_at_index(
-                    job_id,
-                    exc,
-                    parsed=bool(
-                        is_pdf
-                        and (
-                            force_mineru
-                            or vision_provider_id
-                            or str(profile.get("detected_pdf_type"))
-                            != "native_text"
-                        )
-                    ),
-                )
+                self.fail_import_at_index(job_id, exc, parsed=parsed)
             except ImportJobCancelled:
                 self.finish_cancelled_import_job(job_id)
 
+    def _resolve_parse_route(
+        self, profile: Mapping[str, object], force_mineru: bool, vision_provider_id: Optional[str],
+    ) -> str:
+        if vision_provider_id == PADDLE_PROVIDER_ID:
+            return "local_ocr"
+        if vision_provider_id:
+            return "vision"
+        if force_mineru:
+            return "mineru"
+        if str(profile.get("detected_pdf_type")) == "native_text":
+            return "native"
+        return "local_ocr" if local_ocr_available(self._root) else "mineru"
+
     def _build_import_job(
-        self,
-        target: Path,
-        profile: Dict[str, object],
-        source_file_id: str,
-        is_pdf: bool,
-        force_mineru: bool = False,
-        vision_provider_id: Optional[str] = None,
+        self, target: Path, profile: Dict[str, object], source_file_id: str, is_pdf: bool,
+        force_mineru: bool = False, vision_provider_id: Optional[str] = None,
         display_file_name: Optional[str] = None,
     ) -> Tuple[Job, JobContext]:
         job_id = f"import-{uuid.uuid4().hex[:12]}"
-        parse_route = None
-        provider_name = None
         if vision_provider_id == PADDLE_PROVIDER_ID:
-            provider_name = PADDLE_PROVIDER_NAME
+            provider_name: object = PADDLE_PROVIDER_NAME
         elif vision_provider_id:
-            try:
-                summary = vision_config_summary(resolve_vision_config_path(self._root))
-                provider = next(
-                    (
-                        item
-                        for item in summary.get("providers", [])
-                        if isinstance(item, dict)
-                        and str(item.get("id")) == str(vision_provider_id)
-                    ),
-                    None,
-                )
-                provider_name = provider.get("name") if provider else None
-            except VisionAPIError:
-                provider_name = None
-        if is_pdf:
-            parse_route = (
-                "local_ocr"
-                if vision_provider_id == PADDLE_PROVIDER_ID
-                else "vision"
-                if vision_provider_id
-                else "mineru"
-                if force_mineru
-                else "local_ocr"
-                if (
-                    str(profile.get("detected_pdf_type")) != "native_text"
-                    and local_ocr_available(self._root)
-                )
-                else "mineru"
-                if str(profile.get("detected_pdf_type")) != "native_text"
-                else "native"
-            )
+            match = next((p for p in self._vision_providers((VisionAPIError,)) if str(p.get("id")) == str(vision_provider_id)), None)
+            provider_name = match.get("name") if match else None
+        else:
+            provider_name = None
         job: Job = {
-            "job_id": job_id,
-            "status": "processing",
-            "can_resume": False,
-            "phase": "stored",
-            "message": "文件已保存，准备处理…",
-            "file_name": (
-                Path(str(display_file_name)).name
-                if display_file_name
-                else target.name
-            ),
-            "size_bytes": target.stat().st_size,
-            "source_file_id": source_file_id,
-            "detected_pdf_type": (
-                profile.get("detected_pdf_type") if is_pdf else None
-            ),
-            "parse_route": parse_route,
-            "force_mineru": bool(force_mineru),
-            "provider_id": vision_provider_id,
-            "provider_name": provider_name,
-            "vision_failed": False,
+            "job_id": job_id, "status": "processing", "can_resume": False,
+            "phase": "stored", "message": "文件已保存，准备处理…",
+            "file_name": Path(str(display_file_name)).name if display_file_name else target.name,
+            "size_bytes": target.stat().st_size, "source_file_id": source_file_id,
+            "detected_pdf_type": profile.get("detected_pdf_type") if is_pdf else None,
+            "parse_route": self._resolve_parse_route(profile, force_mineru, vision_provider_id) if is_pdf else None,
+            "force_mineru": bool(force_mineru), "provider_id": vision_provider_id,
+            "provider_name": provider_name, "vision_failed": False,
         }
         context: JobContext = {
-            "target": Path(target),
-            "source_file_id": source_file_id,
-            "profile": dict(profile),
-            "is_pdf": is_pdf,
-            "force_mineru": bool(force_mineru),
-            "vision_provider_id": vision_provider_id,
+            "target": Path(target), "source_file_id": source_file_id, "profile": dict(profile),
+            "is_pdf": is_pdf, "force_mineru": bool(force_mineru), "vision_provider_id": vision_provider_id,
         }
         return job, context
 
     def create_import_job(
-        self,
-        target: Path,
-        profile: Dict[str, object],
-        source_file_id: str,
-        is_pdf: bool,
-        force_mineru: bool = False,
-        vision_provider_id: Optional[str] = None,
-        consume_reservation: bool = False,
-        display_file_name: Optional[str] = None,
+        self, target: Path, profile: Dict[str, object], source_file_id: str, is_pdf: bool,
+        force_mineru: bool = False, vision_provider_id: Optional[str] = None,
+        consume_reservation: bool = False, display_file_name: Optional[str] = None,
     ) -> str:
         job, context = self._build_import_job(
-            target,
-            profile,
-            source_file_id,
-            is_pdf,
-            force_mineru=force_mineru,
-            vision_provider_id=vision_provider_id,
-            display_file_name=display_file_name,
+            target, profile, source_file_id, is_pdf,
+            force_mineru=force_mineru, vision_provider_id=vision_provider_id, display_file_name=display_file_name,
         )
         self._job_lifecycle.add_job(
-            job,
-            context,
-            target=target,
-            source_file_id=source_file_id,
-            profile=profile,
-            is_pdf=is_pdf,
-            force_mineru=force_mineru,
-            provider_id=vision_provider_id,
-            total_pages=int(profile.get("pdf_page_count") or 0),
-            consume_reservation=consume_reservation,
+            job, context, target=target, source_file_id=source_file_id, profile=profile,
+            is_pdf=is_pdf, force_mineru=force_mineru, provider_id=vision_provider_id,
+            total_pages=int(profile.get("pdf_page_count") or 0), consume_reservation=consume_reservation,
         )
         return str(job["job_id"])
 
     def register_pdf_for_import(
-        self,
-        target: Path,
-        *,
-        original_file_name: Optional[str] = None,
+        self, target: Path, *, original_file_name: Optional[str] = None,
         zotero_pdf: Optional[Tuple[str, str]] = None,
     ) -> Tuple[Dict[str, object], str, Path]:
         content_sha256 = sha256_file(target)
@@ -802,19 +496,13 @@ class ImportOrchestrator:
             raise UserFacingError("Zotero 原件内容已变化，请重新同步后再解析。")
         predicted_source_id = f"pdf-import-{content_sha256[:16]}"
         with self._index_runtime.mutation(), import_config_lock():
-            # A different parser is still the same document, including books
-            # indexed before source IDs were derived from the file hash.
-            matching_sources = [
-                source
-                for source in self._index_runtime.catalog()["source_files"]
-                if source.get("source_type") == "pdf"
-                and source.get("sha256") == content_sha256
+            matching = [
+                src for src in self._index_runtime.catalog()["source_files"]
+                if src.get("source_type") == "pdf" and src.get("sha256") == content_sha256
             ]
-            if zotero_pdf and matching_sources:
-                # A manual import can finish between Zotero's snapshot and
-                # admission. Let sync link it without rewriting its config.
+            if zotero_pdf and matching:
                 raise UserFacingError("文库中已有相同 PDF，复用已索引的文献。")
-            matching_ids = [str(source["source_file_id"]) for source in matching_sources]
+            matching_ids = [str(src["source_file_id"]) for src in matching]
             if matching_ids and predicted_source_id not in matching_ids:
                 if len(matching_ids) != 1:
                     raise UserFacingError("书库中已有多条相同 PDF 的记录，请先确认要保留的文献。")
@@ -823,19 +511,13 @@ class ImportOrchestrator:
                 self._job_store.reserve_source(predicted_source_id)
                 try:
                     document = register_pdf(
-                        self._root,
-                        target,
-                        original_file_name=original_file_name,
+                        self._root, target, original_file_name=original_file_name,
                         existing_source_file_id=predicted_source_id if matching_ids else None,
-                        zotero_pdf=zotero_pdf,
-                        content_sha256=content_sha256,
+                        zotero_pdf=zotero_pdf, content_sha256=content_sha256,
                     )
                     source_file_id = str(document["source_file_id"])
                     if source_file_id != predicted_source_id:
-                        self._job_store.replace_reservation(
-                            predicted_source_id,
-                            source_file_id,
-                        )
+                        self._job_store.replace_reservation(predicted_source_id, source_file_id)
                 except Exception:
                     self._job_store.release_reservation(predicted_source_id)
                     raise
@@ -848,298 +530,146 @@ class ImportOrchestrator:
 
     def release_item_reservations(self, items: Sequence[Mapping[str, object]]) -> None:
         self._job_store.release_reservations(
-            [
-                str(item.get("source_file_id") or "")
-                for item in items
-                if item.get("source_reserved")
-            ]
+            [str(item.get("source_file_id") or "") for item in items if item.get("source_reserved")]
         )
 
-    def cleanup_unreferenced_import_target(
-        self,
-        candidate: Optional[Path],
-    ) -> bool:
-        if candidate is None:
-            return False
-        target = Path(candidate)
-        try:
-            resolved = target.resolve()
-            allowed_roots = (
-                (self._root / "corpus" / "raw_pdf").resolve(),
-                (self._root / "corpus" / "raw_docx").resolve(),
-            )
-            if not any(parent in resolved.parents for parent in allowed_roots):
-                return False
-        except OSError:
-            return False
-        if resolved.suffix.lower() == ".pdf":
-            config_path = self._root / "config" / "pdf_imports.json"
-            with locked_import_config(config_path) as config:
-                with self._job_store.atomic():
-                    if self._job_store.target_is_referenced(resolved):
-                        return False
-                    for document in config.get("documents", []):
-                        if not isinstance(document, dict):
-                            continue
-                        configured_name = str(document.get("file_name") or "").strip()
-                        if not configured_name:
-                            continue
-                        configured_path = Path(configured_name)
-                        if not configured_path.is_absolute():
-                            configured_path = (
-                                self._root
-                                / "corpus"
-                                / "raw_pdf"
-                                / configured_path
-                            )
-                        if configured_path.resolve() == resolved:
-                            return False
-                    try:
-                        target.unlink(missing_ok=True)
-                    except OSError:
-                        return False
-            return True
+    def _unlink_if_unreferenced(self, target: Path, resolved: Path, config: Optional[Mapping[str, object]] = None) -> bool:
         with self._job_store.atomic():
             if self._job_store.target_is_referenced(resolved):
                 return False
+            if config is not None:
+                for doc in config.get("documents", []):
+                    if isinstance(doc, dict) and (name := str(doc.get("file_name") or "").strip()):
+                        if self._resolve_raw_pdf_path(name).resolve() == resolved:
+                            return False
             try:
                 target.unlink(missing_ok=True)
             except OSError:
                 return False
         return True
 
+    def cleanup_unreferenced_import_target(self, candidate: Optional[Path]) -> bool:
+        if candidate is None:
+            return False
+        target = Path(candidate)
+        try:
+            resolved = target.resolve()
+            allowed_roots = ((self._root / "corpus" / "raw_pdf").resolve(), (self._root / "corpus" / "raw_docx").resolve())
+            if not any(parent in resolved.parents for parent in allowed_roots):
+                return False
+        except OSError:
+            return False
+        if resolved.suffix.lower() == ".pdf":
+            with locked_import_config(self._pdf_config_path) as config:
+                return self._unlink_if_unreferenced(target, resolved, config)
+        return self._unlink_if_unreferenced(target, resolved)
+
     def queue_import_job(
-        self,
-        job_id: str,
-        target: Path,
-        profile: Dict[str, object],
-        source_file_id: str,
-        is_pdf: bool,
-        force_mineru: bool = False,
-        vision_provider_id: Optional[str] = None,
+        self, job_id: str, target: Path, profile: Dict[str, object], source_file_id: str,
+        is_pdf: bool, force_mineru: bool = False, vision_provider_id: Optional[str] = None,
     ) -> None:
         self._task_queue.submit(
-            self.run_import_job,
-            job_id,
-            target,
-            source_file_id,
-            profile,
-            is_pdf,
-            force_mineru,
-            vision_provider_id,
+            self.run_import_job, job_id, target, source_file_id, profile, is_pdf, force_mineru, vision_provider_id,
         )
+
+    def _enqueue_or_fail(
+        self, job_id: str, target: Path, profile: Dict[str, object], source_file_id: str,
+        is_pdf: bool, force_mineru: bool, vision_provider_id: Optional[str],
+    ) -> str:
+        try:
+            self.queue_import_job(
+                job_id, target, profile, source_file_id, is_pdf,
+                force_mineru=force_mineru, vision_provider_id=vision_provider_id,
+            )
+        except (ImportQueueFullError, ImportQueueClosedError):
+            self.fail_import_at_queue(job_id)
+        return job_id
 
     def fail_import_at_queue(self, job_id: str) -> None:
         self.update_import_job(
-            job_id,
-            status="failed",
-            phase="queue_failed",
-            failure_stage="queue",
-            can_resume=True,
-            vision_failed=False,
-            mineru_failed=False,
-            mineru_interrupted=False,
-            can_retry_with_provider=False,
-            retry_provider_id=None,
-            retry_provider_name=None,
-            needs_provider_config=False,
-            message=(
-                "导入任务暂时无法进入处理队列。"
-                "文件和任务进度已安全保留，可点击“继续导入”重试。"
-            ),
+            job_id, phase="queue_failed", failure_stage="queue", **_FAILED_JOB_RESET,
+            message="导入任务暂时无法进入处理队列。文件和任务进度已安全保留，可点击“继续导入”重试。",
         )
 
     def start_import_job(
-        self,
-        target: Path,
-        profile: Dict[str, object],
-        source_file_id: str,
-        is_pdf: bool,
-        force_mineru: bool = False,
-        vision_provider_id: Optional[str] = None,
-        consume_reservation: bool = False,
-        display_file_name: Optional[str] = None,
+        self, target: Path, profile: Dict[str, object], source_file_id: str, is_pdf: bool,
+        force_mineru: bool = False, vision_provider_id: Optional[str] = None,
+        consume_reservation: bool = False, display_file_name: Optional[str] = None,
     ) -> str:
         job_id = self.create_import_job(
-            target,
-            profile,
-            source_file_id,
-            is_pdf,
-            force_mineru=force_mineru,
-            vision_provider_id=vision_provider_id,
-            consume_reservation=consume_reservation,
-            display_file_name=display_file_name,
+            target, profile, source_file_id, is_pdf,
+            force_mineru=force_mineru, vision_provider_id=vision_provider_id,
+            consume_reservation=consume_reservation, display_file_name=display_file_name,
         )
-        try:
-            self.queue_import_job(
-                job_id,
-                target,
-                profile,
-                source_file_id,
-                is_pdf,
-                force_mineru=force_mineru,
-                vision_provider_id=vision_provider_id,
-            )
-        except (ImportQueueFullError, ImportQueueClosedError):
-            self.fail_import_at_queue(job_id)
-        return job_id
+        return self._enqueue_or_fail(job_id, target, profile, source_file_id, is_pdf, force_mineru, vision_provider_id)
 
     def start_retry_import_job(
-        self,
-        previous_job_id: str,
-        target: Path,
-        profile: Dict[str, object],
-        source_file_id: str,
-        is_pdf: bool,
-        *,
-        previous_statuses: Sequence[str],
-        force_mineru: bool = False,
-        vision_provider_id: Optional[str] = None,
-        display_file_name: Optional[str] = None,
+        self, previous_job_id: str, target: Path, profile: Dict[str, object], source_file_id: str,
+        is_pdf: bool, *, previous_statuses: Sequence[str], force_mineru: bool = False,
+        vision_provider_id: Optional[str] = None, display_file_name: Optional[str] = None,
     ) -> str:
         """Replace one durable retry source, then enqueue its successor."""
-
         job, context = self._build_import_job(
-            target,
-            profile,
-            source_file_id,
-            is_pdf,
-            force_mineru=force_mineru,
-            vision_provider_id=vision_provider_id,
-            display_file_name=display_file_name,
+            target, profile, source_file_id, is_pdf,
+            force_mineru=force_mineru, vision_provider_id=vision_provider_id, display_file_name=display_file_name,
         )
         job_id = str(job["job_id"])
         self._job_lifecycle.replace_job_for_retry(
-            previous_job_id,
-            job,
-            context,
-            previous_statuses=previous_statuses,
-            target=target,
-            source_file_id=source_file_id,
-            profile=profile,
-            is_pdf=is_pdf,
-            force_mineru=force_mineru,
-            provider_id=vision_provider_id,
+            previous_job_id, job, context, previous_statuses=previous_statuses,
+            target=target, source_file_id=source_file_id, profile=profile, is_pdf=is_pdf,
+            force_mineru=force_mineru, provider_id=vision_provider_id,
             total_pages=int(profile.get("pdf_page_count") or 0),
         )
-        try:
-            self.queue_import_job(
-                job_id,
-                target,
-                profile,
-                source_file_id,
-                is_pdf,
-                force_mineru=force_mineru,
-                vision_provider_id=vision_provider_id,
-            )
-        except (ImportQueueFullError, ImportQueueClosedError):
-            self.fail_import_at_queue(job_id)
-        return job_id
+        return self._enqueue_or_fail(job_id, target, profile, source_file_id, is_pdf, force_mineru, vision_provider_id)
 
     @staticmethod
-    def is_provider_retry_eligible(
-        job: Mapping[str, object],
-        context: Optional[Mapping[str, object]] = None,
-    ) -> bool:
+    def is_provider_retry_eligible(job: Mapping[str, object], context: Optional[Mapping[str, object]] = None) -> bool:
         return bool(
             str(job.get("status") or "") == "failed"
             and str(job.get("failure_stage") or "") != "index"
             and (context is None or bool(context.get("is_pdf")))
             and (
-                job.get("mineru_failed")
-                or job.get("vision_failed")
-                or (
-                    str(job.get("parse_route") or "") == "vision"
-                    and str(job.get("phase") or "") == "failed"
-                )
-                or job.get("needs_provider_config")
-                or job.get("can_retry_with_provider")
-                or job.get("mineru_interrupted")
+                job.get("mineru_failed") or job.get("vision_failed")
+                or (str(job.get("parse_route") or "") == "vision" and str(job.get("phase") or "") == "failed")
+                or job.get("needs_provider_config") or job.get("can_retry_with_provider") or job.get("mineru_interrupted")
             )
         )
 
     def public_import_job(self, job: Mapping[str, object]) -> Job:
         public_job = dict(job)
+        status = str(public_job.get("status") or "")
+        failure_stage = str(public_job.get("failure_stage") or "")
+        parse_route = str(public_job.get("parse_route") or "")
         local_retry_candidate = bool(
-            str(public_job.get("status") or "") == "failed"
-            and str(public_job.get("failure_stage") or "") != "index"
-            and str(public_job.get("parse_route") or "") == "mineru"
-            and str(public_job.get("provider_id") or "")
-            != MINERU_LOCAL_PROVIDER_ID
-            and (
-                public_job.get("mineru_failed")
-                or public_job.get("mineru_interrupted")
-            )
+            status == "failed" and failure_stage != "index" and parse_route == "mineru"
+            and str(public_job.get("provider_id") or "") != MINERU_LOCAL_PROVIDER_ID
+            and (public_job.get("mineru_failed") or public_job.get("mineru_interrupted"))
         )
         local_enabled = False
         if local_retry_candidate:
             try:
-                local_enabled = bool(
-                    mineru_local_config_summary(
-                        resolve_mineru_config_path(self._root)
-                    ).get("enabled")
-                )
+                local_enabled = bool(mineru_local_config_summary(resolve_mineru_config_path(self._root)).get("enabled"))
             except (UserFacingError, OSError, ValueError):
                 local_enabled = False
-        public_job["can_retry_with_local_mineru"] = bool(
-            local_retry_candidate and local_enabled
-        )
-        is_legacy_vision_failure = bool(
-            str(public_job.get("status") or "") == "failed"
-            and str(public_job.get("parse_route") or "") == "vision"
-            and str(public_job.get("phase") or "") == "failed"
-            and str(public_job.get("failure_stage") or "") != "index"
-        )
-        if is_legacy_vision_failure:
+        public_job["can_retry_with_local_mineru"] = bool(local_retry_candidate and local_enabled)
+        if status == "failed" and parse_route == "vision" and str(public_job.get("phase") or "") == "failed" and failure_stage != "index":
             public_job["vision_failed"] = True
-        is_parser_failure = self.is_provider_retry_eligible(public_job)
-        if not is_parser_failure:
-            if str(public_job.get("status") or "") == "failed" and (
-                str(public_job.get("failure_stage") or "") == "index"
-                or public_job.get("mineru_interrupted")
-            ):
-                public_job.update(
-                    can_retry_with_provider=False,
-                    retry_provider_id=None,
-                    retry_provider_name=None,
-                    needs_provider_config=False,
-                )
+        if not self.is_provider_retry_eligible(public_job):
+            if status == "failed" and (failure_stage == "index" or public_job.get("mineru_interrupted")):
+                public_job.update(_NO_PROVIDER_RETRY)
             return public_job
-        try:
-            summary = vision_config_summary(resolve_vision_config_path(self._root))
-        except (OSError, ValueError, VisionAPIError):
-            summary = {"providers": []}
+
         providers = [
-            item
-            for item in summary.get("providers", [])
-            if isinstance(item, dict)
-            and item.get("enabled")
-            and item.get("configured")
+            item for item in self._vision_providers((OSError, ValueError, VisionAPIError))
+            if item.get("enabled") and item.get("configured")
         ]
-        preferred_provider_id = str(public_job.get("retry_provider_id") or "")
-        provider = next(
-            (
-                item
-                for item in providers
-                if str(item.get("id") or "") == preferred_provider_id
-            ),
-            providers[0] if providers else None,
-        )
+        preferred_id = str(public_job.get("retry_provider_id") or "")
+        provider = next((p for p in providers if str(p.get("id") or "") == preferred_id), providers[0] if providers else None)
         if public_job.get("vision_failed"):
-            current_provider_id = str(public_job.get("provider_id") or "")
-            alternate_provider = next(
-                (
-                    item
-                    for item in providers
-                    if str(item.get("id") or "") != current_provider_id
-                ),
-                None,
-            )
-            if alternate_provider and (
-                provider is None
-                or str(provider.get("id") or "") == current_provider_id
-            ):
-                provider = alternate_provider
+            current_id = str(public_job.get("provider_id") or "")
+            alternate = next((p for p in providers if str(p.get("id") or "") != current_id), None)
+            if alternate and (provider is None or str(provider.get("id") or "") == current_id):
+                provider = alternate
         public_job.update(
             can_retry_with_provider=bool(provider),
             retry_provider_id=provider.get("id") if provider else None,
@@ -1152,30 +682,15 @@ class ImportOrchestrator:
         snapshot = self._job_store.job_snapshot(job_id)
         return self.public_import_job(snapshot) if snapshot is not None else None
 
-    def job_and_context(
-        self,
-        job_id: str,
-    ) -> Optional[Tuple[Job, JobContext]]:
+    def job_and_context(self, job_id: str) -> Optional[Tuple[Job, JobContext]]:
         """Return retry inputs as copies, never the synchronized state itself."""
-
         return self._job_store.job_and_context_snapshot(job_id)
 
-    def job_for_source(
-        self,
-        source_file_id: str,
-        *,
-        statuses: Sequence[str],
-    ) -> Optional[Job]:
-        return self._job_store.job_for_source(
-            source_file_id,
-            statuses=statuses,
-        )
+    def job_for_source(self, source_file_id: str, *, statuses: Sequence[str]) -> Optional[Job]:
+        return self._job_store.job_for_source(source_file_id, statuses=statuses)
 
     def active_job_for_source(self, source_file_id: str) -> Optional[Job]:
-        return self.job_for_source(
-            source_file_id,
-            statuses=("processing", "cancelling"),
-        )
+        return self.job_for_source(source_file_id, statuses=("processing", "cancelling"))
 
     def processing_job_with_prefix(self, job_id_prefix: str) -> Optional[Job]:
         return self._job_store.processing_job_with_prefix(job_id_prefix)
@@ -1186,47 +701,24 @@ class ImportOrchestrator:
     def has_active_jobs(self) -> bool:
         return self._job_store.has_active_jobs()
 
-    def resumable_import_jobs(self) -> List[Job]:
+    def _format_job_snapshots(self, snapshots: Sequence[Tuple[Job, JobContext]]) -> List[Job]:
         result: List[Job] = []
-        for job, context in self._job_store.resumable_snapshots():
+        for job, context in snapshots:
             public_job = self.public_import_job(job)
-            target = Path(context.get("target") or "")
             public_job["file_type"] = (
-                "pdf"
-                if context.get("is_pdf")
-                else target.suffix.lower().lstrip(".") or "docx"
+                "pdf" if context.get("is_pdf")
+                else Path(context.get("target") or "").suffix.lower().lstrip(".") or "docx"
             )
             result.append(public_job)
-        return sorted(
-            result,
-            key=lambda item: str(item.get("last_updated") or ""),
-            reverse=True,
-        )
+        return sorted(result, key=lambda item: str(item.get("last_updated") or ""), reverse=True)
+
+    def resumable_import_jobs(self) -> List[Job]:
+        return self._format_job_snapshots(self._job_store.resumable_snapshots())
 
     def active_import_jobs(self) -> List[Job]:
-        result: List[Job] = []
-        for job, context in self._job_store.active_snapshots():
-            public_job = self.public_import_job(job)
-            target = Path(context.get("target") or "")
-            public_job["file_type"] = (
-                "pdf"
-                if context.get("is_pdf")
-                else target.suffix.lower().lstrip(".") or "docx"
-            )
-            result.append(public_job)
-        return sorted(
-            result,
-            key=lambda item: str(item.get("last_updated") or ""),
-            reverse=True,
-        )
+        return self._format_job_snapshots(self._job_store.active_snapshots())
 
-    def retry_index_job(
-        self,
-        job_id: str,
-        target: Path,
-        source_file_id: str,
-        is_pdf: bool,
-    ) -> None:
+    def retry_index_job(self, job_id: str, target: Path, source_file_id: str, is_pdf: bool) -> None:
         try:
             if is_pdf:
                 self.index_registered_pdf(job_id, source_file_id)
@@ -1243,55 +735,35 @@ class ImportOrchestrator:
 
     def resume_import_job(self, job_id: str) -> Job:
         transition = self._job_lifecycle.begin_resume(
-            job_id,
-            infer_failure_stage=self.infer_import_failure_stage,
-            validate_target=self.validated_import_target,
+            job_id, infer_failure_stage=self.infer_import_failure_stage, validate_target=self.validated_import_target,
         )
+        ctx = transition.context
+        source_file_id = str(ctx.get("source_file_id") or "")
+        is_pdf = bool(ctx.get("is_pdf"))
         try:
             if transition.retry_index_only:
-                self._task_queue.submit(
-                    self.retry_index_job,
-                    job_id,
-                    transition.target,
-                    str(transition.context.get("source_file_id") or ""),
-                    bool(transition.context.get("is_pdf")),
-                )
+                self._task_queue.submit(self.retry_index_job, job_id, transition.target, source_file_id, is_pdf)
             else:
                 self.queue_import_job(
-                    job_id,
-                    transition.target,
-                    dict(transition.context.get("profile") or {}),
-                    str(transition.context.get("source_file_id") or ""),
-                    bool(transition.context.get("is_pdf")),
-                    force_mineru=bool(transition.context.get("force_mineru")),
-                    vision_provider_id=(
-                        str(transition.context["vision_provider_id"])
-                        if transition.context.get("vision_provider_id")
-                        else None
-                    ),
+                    job_id, transition.target, dict(ctx.get("profile") or {}), source_file_id, is_pdf,
+                    force_mineru=bool(ctx.get("force_mineru")),
+                    vision_provider_id=str(ctx["vision_provider_id"]) if ctx.get("vision_provider_id") else None,
                 )
         except (ImportQueueFullError, ImportQueueClosedError) as exc:
             self.fail_import_at_queue(job_id)
-            raise UserFacingError(
-                "导入任务暂时无法进入处理队列，已保留为可继续任务。"
-            ) from exc
+            raise UserFacingError("导入任务暂时无法进入处理队列，已保留为可继续任务。") from exc
         return transition.job
 
     def dismiss_import_job(self, job_id: str) -> str:
         source_file_id = self._job_source_id(job_id)
         result = self._job_lifecycle.dismiss_job(job_id)
         # A cancelling job releases its parser jobs once the worker stops.
-        if (
-            result == "dismissed"
-            and source_file_id
-            and source_file_id not in self._job_store.known_source_ids()
-        ):
+        if result == "dismissed" and source_file_id and source_file_id not in self._job_store.known_source_ids():
             self._release_parser_jobs(source_file_id=source_file_id)
         return result
 
     def begin_source_deletion(self, source_file_id: str) -> None:
         """Atomically reject imports while a document deletion is in flight."""
-
         self._job_store.begin_source_deletion(source_file_id)
 
     def end_source_deletion(self, source_file_id: str) -> None:
@@ -1299,36 +771,31 @@ class ImportOrchestrator:
 
     def purge_source_jobs(self, source_file_ids: Sequence[str]) -> List[str]:
         """Remove stale jobs after deletion and return visible cleanup warnings."""
-
         return self._job_lifecycle.purge_source_jobs(source_file_ids)
 
     def _rollback_unqueued_batch(self, queued_items: Sequence[Job]) -> None:
         self._job_lifecycle.rollback_unqueued_batch(queued_items)
 
-    def start_native_import_batch(
-        self,
-        items: List[Job],
-    ) -> List[str]:
+    def _start_import_batch(self, items: List[Job], *, remote: bool) -> List[str]:
         queued_items: List[Job] = []
         try:
             for item in items:
+                vision_provider_id = str(item["vision_provider_id"]) if remote and item.get("vision_provider_id") else None
+                extra = {"force_mineru": bool(item["force_mineru"]), "vision_provider_id": vision_provider_id} if remote else {}
                 try:
                     job_id = self.create_import_job(
-                        Path(item["target"]),
-                        dict(item["profile"]),
-                        str(item["source_file_id"]),
-                        bool(item["is_pdf"]),
+                        Path(item["target"]), dict(item["profile"]), str(item["source_file_id"]), bool(item["is_pdf"]),
                         consume_reservation=bool(item.get("source_reserved")),
-                        display_file_name=(
-                            str(item["display_file_name"])
-                            if item.get("display_file_name")
-                            else None
-                        ),
+                        display_file_name=str(item["display_file_name"]) if item.get("display_file_name") else None,
+                        **extra,
                     )
                 finally:
                     if item.get("source_reserved"):
                         self.release_import_reservation(str(item["source_file_id"]))
-                queued_items.append({**item, "job_id": job_id})
+                queued_entry: Job = {**item, "job_id": job_id}
+                if remote:
+                    queued_entry["vision_provider_id"] = vision_provider_id
+                queued_items.append(queued_entry)
         except Exception:
             self.release_item_reservations(items)
             self._rollback_unqueued_batch(queued_items)
@@ -1336,52 +803,12 @@ class ImportOrchestrator:
 
         if not queued_items:
             return []
-        self._batch_executor.submit_native(queued_items, jobs=self)
+        submit = self._batch_executor.submit_remote if remote else self._batch_executor.submit_native
+        submit(queued_items, jobs=self)
         return [str(item["job_id"]) for item in queued_items]
 
-    def start_remote_import_batch(
-        self,
-        items: List[Job],
-    ) -> List[str]:
-        queued_items: List[Job] = []
-        try:
-            for item in items:
-                vision_provider_id = (
-                    str(item["vision_provider_id"])
-                    if item.get("vision_provider_id")
-                    else None
-                )
-                try:
-                    job_id = self.create_import_job(
-                        Path(item["target"]),
-                        dict(item["profile"]),
-                        str(item["source_file_id"]),
-                        bool(item["is_pdf"]),
-                        force_mineru=bool(item["force_mineru"]),
-                        vision_provider_id=vision_provider_id,
-                        consume_reservation=bool(item.get("source_reserved")),
-                        display_file_name=(
-                            str(item["display_file_name"])
-                            if item.get("display_file_name")
-                            else None
-                        ),
-                    )
-                finally:
-                    if item.get("source_reserved"):
-                        self.release_import_reservation(str(item["source_file_id"]))
-                queued_items.append(
-                    {
-                        **item,
-                        "job_id": job_id,
-                        "vision_provider_id": vision_provider_id,
-                    }
-                )
-        except Exception:
-            self.release_item_reservations(items)
-            self._rollback_unqueued_batch(queued_items)
-            raise
+    def start_native_import_batch(self, items: List[Job]) -> List[str]:
+        return self._start_import_batch(items, remote=False)
 
-        if not queued_items:
-            return []
-        self._batch_executor.submit_remote(queued_items, jobs=self)
-        return [str(item["job_id"]) for item in queued_items]
+    def start_remote_import_batch(self, items: List[Job]) -> List[str]:
+        return self._start_import_batch(items, remote=True)
