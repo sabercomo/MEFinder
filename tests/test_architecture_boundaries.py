@@ -464,8 +464,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "alignment/segmentation.py": 350,
             "alignment/snapshots.py": 150,
             "alignment/overrides.py": 425,
-            # 锚点抽取与结构识别已拆出，上限随之下调（只降不升）。
-            "alignment/semantic.py": 1675,
+            # 锚点抽取与结构识别已拆出，0.6.8 精简重复骨架后上限随之收紧（1674→970 行，只降不升）。
+            "alignment/semantic.py": 990,
             "alignment/anchors.py": 875,
             "alignment/structure.py": 500,
             # 对齐产出的段质量门（噪声段/脚注块降级）拆为独立叶模块。
