@@ -150,7 +150,7 @@
 
 
 
-  function renderScanResults(data) {
+  function renderScanResults(data, selectedIndexes) {
     var statusEl = document.getElementById('scan-status');
     var resultsEl = document.getElementById('scan-results');
     var groups = {ready: [], ocr: [], unknown: [], processing: [], imported: [], conflict: []};
@@ -164,7 +164,7 @@
     });
     resultsEl.replaceChildren();
     var autoSelectable = groups.ready.concat(groups.ocr);
-    var autoSelected = new Set(autoSelectable.slice(0, SCAN_IMPORT_BATCH_LIMIT));
+    var autoSelected = selectedIndexes || new Set(autoSelectable.slice(0, SCAN_IMPORT_BATCH_LIMIT));
     function section(title, indexes, checkable, checkedIndexes) {
       if (!indexes.length) return;
       resultsEl.appendChild(importNode('div', 'scan-group-title', title + '（' + indexes.length + '）'));
@@ -198,7 +198,7 @@
     }
     section('可直接导入的新文件', groups.ready, true, autoSelected);
     section('需 OCR 的新文件', groups.ocr, true, autoSelected);
-    section('未预检测的新文件', groups.unknown, true, null);
+    section('未预检测的新文件', groups.unknown, true, selectedIndexes);
     section('正在导入', groups.processing, false, null);
     section('同名冲突', groups.conflict, false, null);
     section('已导入', groups.imported, false, null);
@@ -209,6 +209,8 @@
     if (groups.conflict.length) parts.push('冲突 ' + groups.conflict.length);
     document.getElementById('scan-results-summary').textContent = parts.join(' · ');
     document.getElementById('scan-results-head').style.display = 'flex';
+    updateScanImportButton();
+    if (!data) return;
     // Only warnings stay in the status line; the counts live in the results head.
     var warnings = [];
     var deferredNew = Math.max(0, autoSelectable.length - SCAN_IMPORT_BATCH_LIMIT);
@@ -218,7 +220,16 @@
     if (data.limit_reached) warnings.push('数量超出上限，仅显示前 ' + scanEntries.length + ' 个');
     (data.errors || []).forEach(function(err) { warnings.push(err.directory + '：' + err.error + ''); });
     statusEl.textContent = warnings.join(' ');
-    updateScanImportButton();
+  }
+
+  function markScannedImportComplete(path) {
+    var entry = path && scanEntries.find(function(item) {
+      return item.path === path && (item.status === 'processing' || item.status === 'new');
+    });
+    if (!entry) return;
+    var selectedIndexes = new Set(Array.from(document.querySelectorAll('#scan-results .scan-check:checked'), box => Number(box.dataset.index)));
+    entry.status = 'imported';
+    renderScanResults(null, selectedIndexes);
   }
 
   function handleScanCheckChange(input) {
@@ -551,6 +562,7 @@
           status: 'processing',
           step: 0,
           jobId: job.job_id,
+          scanPath: job.path,
           providerId: job.provider_id || null,
           providerName: job.provider_id === 'mineru-local' ? '本地 MinerU'
             : localOCRProviderName(job.provider_id)
@@ -870,7 +882,8 @@
     openSettings: function() { openVisionSettings(); },
     settled: function(sourceId) { delete calTransientStatus[sourceId]; },
     parsing: function(sourceId) { calTransientStatus[sourceId] = 'mapping'; },
-    completed: function() {
+    completed: function(scanPath) {
+      markScannedImportComplete(scanPath);
       loadMeta();
       global.MEFinder.library.refreshAfterChange().catch(function(error) {
         showToast('文献数据刷新失败：' + error.message, 'danger');

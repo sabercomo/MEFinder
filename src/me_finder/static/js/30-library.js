@@ -1334,7 +1334,11 @@
     renderLibraryList();
     if (libraryStore.selectedId === sourceId) {
       var src = libraryStore.sources.find(function(s) { return s.source_file_id === sourceId; });
-      if (src && src.source_type === 'pdf') renderDrawerCalibrationSummary(src);
+      if (src && src.source_type === 'pdf') {
+        var pill = document.querySelector('#library-drawer-content .detail-pills > .status-chip');
+        if (pill) pill.replaceWith(drawerStatusPillNode(src));
+        renderDrawerCalibrationSummary(src);
+      }
     }
   }
 

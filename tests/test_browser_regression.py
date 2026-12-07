@@ -791,6 +791,81 @@ class BrowserRegressionTests(unittest.TestCase):
         self.navigate("文献检索")
         self.wait_until(lambda: badge.inner_text() == expected, "导入后索引计数未刷新")
 
+    def test_directory_batch_updates_completed_rows_without_rescan_or_reselection(self) -> None:
+        page = self.page
+        directory = self.fixture.db.parent / "scan-fixtures"
+        directory.mkdir()
+        for index in range(1, 5):
+            write_test_docx(directory / f"scan-{index}.docx", f"只用于目录批量导入的测试正文：编号 {index}。")
+        saved = page.request.post(self.base_url + "/api/preferences", data={"scan_directories": [str(directory)]})
+        self.assertTrue(saved.ok)
+        page.reload()
+        self.navigate("文献导入")
+        page.locator("#scan-dir-list .scan-dir-row-path").get_by_text(saved.json()["scan_directories"][0], exact=True).wait_for()
+        page.get_by_role("button", name="开始扫描").click()
+
+        def checkbox(index: int):
+            return page.locator("#scan-results .scan-row", has_text=f"scan-{index}.docx").locator("input")
+
+        checkbox(3).uncheck()
+        checkbox(4).uncheck()
+        held: list[Route] = []
+        pattern = "**/api/import-status?job_id=*"
+        page.route(pattern, lambda route: held.append(route))
+        try:
+            page.locator("#scan-import-btn").click()
+            page.get_by_text("新文件 2 · 正在导入 2", exact=True).wait_for()
+            # Existing next-batch selection runs after submission; a later
+            # completion must preserve the user's changes to it.
+            checkbox(4).uncheck()
+            self.wait_until(lambda: len(held) == 2, "两个任务都应开始轮询")
+            for route in held:
+                route.continue_()
+        finally:
+            page.unroute(pattern)
+        self.wait_until(lambda: page.locator(".import-item-status.done").count() == 2, "两个导入任务应完成")
+        self.assertEqual(page.locator("#scan-results-summary").inner_text(), "新文件 2 · 已导入 2")
+        self.assertTrue(checkbox(3).is_checked())
+        self.assertFalse(checkbox(4).is_checked())
+
+    def test_calibration_updates_open_drawer_badge_without_closing_panel(self) -> None:
+        page = self.page
+        status = "needs_review"
+
+        def catalog(route: Route) -> None:
+            data = route.fetch().json()
+            for item in data.get("items", [data.get("item", {})]):
+                if item["source_file_id"] == "pdf-de":
+                    item["status"] = status
+            route.fulfill(json=data)
+
+        def calibration(route: Route) -> None:
+            nonlocal status
+            if route.request.method == "POST":
+                self.assertEqual(route.request.post_data_json["source_id"], "pdf-de")
+                status = "manual_mapped"
+                route.fulfill(json={"ok": True})
+            else:
+                route.continue_()
+
+        page.route("**/api/library?view=summary", catalog)
+        page.route("**/api/library/document?source_id=pdf-de", catalog)
+        page.route("**/api/calibration*", calibration)
+        page.reload()
+        page.wait_for_load_state("networkidle")
+        self.navigate("文献库")
+        page.locator('#library-list .library-entry[data-id="pdf-de"]').click()
+        badge = page.locator("#library-drawer-content .detail-pills .status-chip")
+        badge.filter(has_text="页码待确认").wait_for()
+        toggle = page.locator("#cal-collapse-toggle")
+        toggle.click()
+        page.get_by_role("button", name="手动调整").click()
+        page.get_by_role("button", name="添加分段").click()
+        page.get_by_role("button", name="保存校准配置").click()
+        page.locator("#cal-collapse-summary").get_by_text("页码已校准", exact=True).wait_for()
+        self.assertEqual(badge.inner_text(), "页码已校准")
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+
     def test_import_progress_recovers_after_local_status_request_disconnects(self) -> None:
         state = {"calls": 0, "completed": False}
 

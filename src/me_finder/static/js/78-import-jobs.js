@@ -283,7 +283,7 @@
           q.status = 'done';
           q.message = data.message || '导入完成，已自动更新索引';
           if (q.sourceFileId) host.settled(q.sourceFileId);
-          host.completed();
+          host.completed(q.scanPath);
         } else if (data.status === 'failed') {
           q.cancelRequested = false;
           q.status = 'error';
