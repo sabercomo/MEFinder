@@ -472,8 +472,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "alignment/segment_quality.py": 200,
             # 共有词假锚点移除（leave-one-out + 源端更优替代门）拆为独立叶模块。
             "alignment/anchor_validation.py": 150,
-            # 共用取值底座与三类文献抽取器已拆出，上限随之下调。
-            "bibliographic/metadata.py": 1550,
+            # 共用取值底座与三类文献抽取器已拆出，0.6.8 精简重复骨架后上限随之收紧（1520→835 行）。
+            "bibliographic/metadata.py": 850,
             "bibliographic/values.py": 325,
             "bibliographic/thesis.py": 300,
             "bibliographic/journal.py": 350,
