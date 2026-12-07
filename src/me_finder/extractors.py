@@ -22,6 +22,7 @@ from typing import (
 from urllib.parse import unquote, urlsplit
 
 from .bibliographic.collection_metadata import infer_collection_metadata
+from .import_resume import sha256_file
 from .normalization import (
     cn_volume_number,
     compact_text,
@@ -55,14 +56,6 @@ def w_attr(element: Optional[ET.Element], name: str) -> Optional[str]:
 
 def text_only(element: ET.Element) -> str:
     return "".join(t.text or "" for t in element.findall(".//w:t", NS)).strip()
-
-
-def file_sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def volume_number_from_name(name: str) -> int:
@@ -113,7 +106,7 @@ def source_file_record(path: Path, root: Path) -> Dict[str, object]:
         "container_format": "openxml_zip" if path.suffix.lower() == ".docx" else "ole_cfb",
         "file_name": path.name,
         "size_bytes": path.stat().st_size,
-        "sha256": file_sha256(path),
+        "sha256": sha256_file(path),
         "last_modified": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
     }
     if collection.get("author"):
@@ -126,7 +119,7 @@ def generic_docx_source_file_record(path: Path, root: Path) -> Dict[str, object]
 
     resolved_path = path.resolve()
     resolved_root = root.resolve()
-    digest = file_sha256(path)
+    digest = sha256_file(path)
     identity = hashlib.sha256(
         f"{path.name}\0{digest}".encode("utf-8", "ignore")
     ).hexdigest()[:32]
@@ -751,7 +744,7 @@ def _epub_ncx_pages(
 def extract_epub(path: Path, root: Path) -> Dict[str, object]:
     """Extract EPUB reading-order text and publisher-defined print pages."""
 
-    digest = file_sha256(path)
+    digest = sha256_file(path)
     identity = hashlib.sha256(
         f"{path.name}\0{digest}".encode("utf-8", "ignore")
     ).hexdigest()[:32]

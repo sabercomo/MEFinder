@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 from pathlib import Path
 from typing import BinaryIO, Iterator
@@ -22,13 +21,6 @@ def iter_file_chunks(
             if not chunk:
                 return
             yield chunk
-
-
-def sha256_file(path: Path, *, chunk_size: int = DEFAULT_CHUNK_SIZE) -> str:
-    digest = hashlib.sha256()
-    for chunk in iter_file_chunks(path, chunk_size=chunk_size):
-        digest.update(chunk)
-    return digest.hexdigest()
 
 
 def stream_copy(source: BinaryIO, target: BinaryIO, *, chunk_size: int = DEFAULT_CHUNK_SIZE) -> int:

@@ -15,7 +15,7 @@ from ..parsers.provider import (
     ParserSubmission,
     ParserTaskStatus,
 )
-from .io_utils import sha256_file
+from ..import_resume import sha256_file
 from .credential_pool import CredentialPool, CredentialPoolUnavailable
 from .job_ledger import DocumentJob, JobLedger, SliceJob
 from .merge import (
@@ -147,7 +147,9 @@ class LargeDocumentJobEngine:
                 )
             else:
                 descriptors = [
-                    original_file_descriptor(source, total_pages=total_pages)
+                    original_file_descriptor(
+                        source, total_pages=total_pages, sha256=source_digest
+                    )
                 ]
             self.ledger.add_slices(job.id, descriptors, self.provider.provider_id)
         except Exception as exc:

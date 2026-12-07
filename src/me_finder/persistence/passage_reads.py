@@ -12,6 +12,7 @@ from __future__ import annotations
 import sqlite3
 from typing import List, Optional, Sequence, Tuple
 
+from .bm25_topk import read_unscoped_bm25_topk
 from .paragraph_payload import PARAGRAPH_SELECT_COLUMNS
 from .paragraph_scope import Scope, source_filter_clause
 from .short_gram_index import short_gram_prefilter
@@ -32,18 +33,23 @@ def read_bm25_passage_rows(
     source_file_id: Optional[str],
     scope: Scope,
     limit: int,
+    columns: str = PARAGRAPH_SELECT_COLUMNS,
 ) -> List[sqlite3.Row]:
     """Return paragraphs matching ``fts_query``, best BM25 first, plus ``bm25_score``."""
 
+    if source_type == "all" and not source_file_id and scope is None:
+        fast_rows = read_unscoped_bm25_topk(connection, fts_query, limit, columns)
+        if fast_rows is not None:
+            return fast_rows
     source_clause, source_args = source_filter_clause(source_type, source_file_id, scope, "p")
     return connection.execute(
-        f"SELECT {PARAGRAPH_SELECT_COLUMNS}, "
+        f"SELECT {columns}, "
         "bm25(paragraphs_fts) AS bm25_score "
         "FROM paragraphs_fts JOIN paragraphs p "
         "ON p.rowid = paragraphs_fts.rowid "
         "WHERE paragraphs_fts MATCH ? AND p.eligible_for_search = 1"
         + source_clause
-        + " ORDER BY bm25(paragraphs_fts) LIMIT ?",
+        + " ORDER BY bm25(paragraphs_fts), p.rowid LIMIT ?",
         [fts_query, *source_args, limit],
     ).fetchall()
 

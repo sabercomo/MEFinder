@@ -828,6 +828,7 @@ class ImportOrchestrator:
                         original_file_name=original_file_name,
                         existing_source_file_id=predicted_source_id if matching_ids else None,
                         zotero_pdf=zotero_pdf,
+                        content_sha256=content_sha256,
                     )
                     source_file_id = str(document["source_file_id"])
                     if source_file_id != predicted_source_id:

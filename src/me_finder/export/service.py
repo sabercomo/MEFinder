@@ -32,7 +32,7 @@ from .page_selection import (
 )
 from .normalize import ExportOptions
 from .page_reconstruction import attach_export_layout
-from ..pdf.extractors import file_sha256
+from ..import_resume import sha256_file
 
 
 class IndexedDocumentNotFound(DocumentExportError):
@@ -136,7 +136,7 @@ def export_indexed_pdf(
             else None
         )
         source_digest = (
-            file_sha256(source_pdf)
+            sha256_file(source_pdf)
             if source_pdf is not None
             else _source_digest(source, Path(runtime_root))
         )
@@ -555,7 +555,7 @@ def _source_digest(source: Mapping[str, object], runtime_root: Path) -> str:
         raise UnsupportedDocumentExport(
             "文献索引缺少 source_sha256，且原 PDF 不可读。"
         )
-    return file_sha256(candidate)
+    return sha256_file(candidate)
 
 
 def _source_pdf_path(source: Mapping[str, object], runtime_root: Path) -> Path:

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Iterable, Iterator, List, Mapping, Sequence, Tuple
 
 from ..parsers.provider import NormalizedParseResult
-from .io_utils import sha256_file
+from ..import_resume import sha256_file
 
 
 class CoverageValidationError(ValueError):

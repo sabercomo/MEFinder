@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from src.me_finder.pdf.extractors import file_sha256
+from src.me_finder.import_resume import sha256_file
 from src.me_finder.errors import UserFacingError
 from src.me_finder.pdf.import_service import (
     attach_mineru_manifest,
@@ -33,7 +33,7 @@ class PDFImportConfigTests(unittest.TestCase):
 
     @staticmethod
     def _source_id(path: Path) -> str:
-        return f"pdf-import-{file_sha256(path)[:16]}"
+        return f"pdf-import-{sha256_file(path)[:16]}"
 
     def test_concatenated_config_recovers_the_last_complete_snapshot(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -235,7 +235,7 @@ class PDFImportConfigTests(unittest.TestCase):
                         {
                             "enabled": False,
                             "retained_after_removal": True,
-                            "retained_sha256": file_sha256(original),
+                            "retained_sha256": sha256_file(original),
                             "source_file_id": source_id,
                             "document_id": "OLD_DOCUMENT_ID",
                             "file_name": original.name,
@@ -274,7 +274,7 @@ class PDFImportConfigTests(unittest.TestCase):
                         {
                             "enabled": False,
                             "retained_after_removal": True,
-                            "retained_sha256": file_sha256(original),
+                            "retained_sha256": sha256_file(original),
                             "source_file_id": "legacy-pdf-id",
                             "document_id": "LEGACY_DOCUMENT",
                             "file_name": original.name,

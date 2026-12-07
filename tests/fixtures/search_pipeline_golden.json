@@ -7,10 +7,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -144,10 +144,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -274,10 +274,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -411,10 +411,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -541,10 +541,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -1652,10 +1652,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -6777,10 +6777,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -7888,10 +7888,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -8025,10 +8025,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -8050,10 +8050,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -8514,10 +8514,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -8651,10 +8651,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -9767,10 +9767,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -9792,10 +9792,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -10973,10 +10973,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -12154,10 +12154,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8
@@ -13335,10 +13335,10 @@
     "index_metadata": {
      "anchor_spec_version": 1,
      "database_built_at": "<timestamp>",
-     "database_schema_version": 13,
+     "database_schema_version": 14,
      "eligible_paragraph_count": 736,
      "paragraph_count": 736,
-     "paragraph_fts_version": 1,
+     "paragraph_fts_version": 2,
      "paragraph_payload_storage": "sparse_text_v1",
      "paragraph_short_gram_version": 1,
      "source_count": 8

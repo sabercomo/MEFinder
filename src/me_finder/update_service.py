@@ -17,6 +17,8 @@ from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener, urlopen
 
+from .import_resume import sha256_file
+
 
 DEFAULT_RELEASE_API = "https://api.github.com/repos/sabercomo/MEFinder/releases?per_page=20"
 MAX_RELEASE_BYTES = 2 * 1024 * 1024
@@ -186,14 +188,6 @@ def _read_limited(
     if len(data) > limit:
         raise UpdateError("更新服务器返回的数据过大。")
     return data
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 class UpdateService:
@@ -397,7 +391,7 @@ class UpdateService:
                 direct_opener=self.direct_opener,
             ).decode("ascii", errors="replace")
             expected = parse_sha256_text(checksum_text)
-            if target.is_file() and _sha256_file(target) == expected:
+            if target.is_file() and sha256_file(target) == expected:
                 actual = expected
             else:
                 partial.unlink(missing_ok=True)
@@ -457,7 +451,7 @@ class UpdateService:
                 message="正在重新校验安装包并启动安装程序…",
             )
         try:
-            if _sha256_file(target) != expected_sha256:
+            if sha256_file(target) != expected_sha256:
                 target.unlink(missing_ok=True)
                 with self._lock:
                     self._downloaded_path = None

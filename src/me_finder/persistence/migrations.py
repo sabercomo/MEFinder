@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from .connection import open_writable_index, table_exists
+from .fts_index import upgrade_fts5_search_index
 from .index_schema import DATABASE_SCHEMA_VERSION
 from .schema_installers import (
     install_bibliographic_update_schema,
@@ -77,6 +78,7 @@ INDEX_MIGRATIONS: tuple[Migration, ...] = (
     Migration(target_version=11, apply=upgrade_short_gram_triggers),
     Migration(target_version=12, apply=install_materials_schema),
     Migration(target_version=13, apply=install_material_images_schema),
+    Migration(target_version=14, apply=upgrade_fts5_search_index),
 )
 
 

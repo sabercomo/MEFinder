@@ -222,18 +222,18 @@ class CandidateRecall(PassageRetrieval):
         before, truncated = len(candidates), False
         fts_query = self.fts_match_expression(q_plain, "OR")
         if fts_query:
-            rows = read_bm25_passage_rows(self.db(), fts_query, source_type, source_file_id, scope, 701)
+            rows = read_bm25_passage_rows(self.db(), fts_query, source_type, source_file_id, scope, 701, RANK_COLUMNS)
             truncated = len(rows) >= 701
             query_grams = self._ngrams_set(q_plain)
-            prefiltered: List[Tuple[int, object]] = []
-            for row in rows:
-                overlap = gram_overlap(query_grams, str(row["plain_text"] or ""))
-                if overlap:
-                    prefiltered.append((overlap, row))
+            prefiltered = [
+                (overlap, (row["paragraph_rowid"], row["paragraph_id"]))
+                for row in rows
+                if (overlap := gram_overlap(query_grams, str(row["plain_text"] or "")))
+            ]
             prefiltered.sort(key=lambda item: item[0], reverse=True)
             if len(prefiltered) > FUZZY_RESCORE_LIMIT:
                 truncated = True
-            for _overlap, row in prefiltered[:FUZZY_RESCORE_LIMIT]:
+            for row in read_paragraph_rows(self.db(), [k for _, k in prefiltered[:FUZZY_RESCORE_LIMIT]]):
                 paragraph = paragraph_from_database_row(row)
                 plain = str(paragraph.get("plain_text") or "")
                 score = self._score_fuzzy_window(q_plain, paragraph, plain)

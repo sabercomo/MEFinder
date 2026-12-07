@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Iterable, List, Optional, Sequence
 
 from ..parsers.provider import ProviderCapabilities
-from .io_utils import sha256_file
+from ..import_resume import sha256_file
 
 
 class PDFSlicingError(RuntimeError):
@@ -233,7 +233,10 @@ class PhysicalPDFSlicer:
 
 
 def original_file_descriptor(
-    source_path: Path, *, total_pages: int
+    source_path: Path,
+    *,
+    total_pages: int,
+    sha256: Optional[str] = None,
 ) -> SliceDescriptor:
     """Represent a provider-compatible small PDF without making a copy."""
 
@@ -243,7 +246,7 @@ def original_file_descriptor(
         page_end=total_pages,
         global_page_offset=0,
         path=source,
-        sha256=sha256_file(source),
+        sha256=sha256 or sha256_file(source),
         size_bytes=source.stat().st_size,
         physical_slice=False,
     )

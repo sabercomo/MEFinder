@@ -33,12 +33,13 @@ def utc_now_iso() -> str:
 
 
 def sha256_file(path: Path, *, chunk_size: int = 1024 * 1024) -> str:
+    """Return the hex SHA-256 digest of ``path`` using bounded chunk reads."""
+
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
-        while True:
-            chunk = handle.read(chunk_size)
-            if not chunk:
-                break
+        while chunk := handle.read(chunk_size):
             digest.update(chunk)
     return digest.hexdigest()
 

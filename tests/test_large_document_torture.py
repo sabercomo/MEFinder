@@ -8,7 +8,7 @@ from pathlib import Path
 
 from src.me_finder.export.document import document_manifest, read_document_export
 from src.me_finder.large_document.engine import LargeDocumentJobEngine
-from src.me_finder.large_document.io_utils import sha256_file
+from src.me_finder.import_resume import sha256_file
 from src.me_finder.large_document.job_ledger import JobLedger
 from src.me_finder.large_document.merge import iter_normalized_pages
 from src.me_finder.large_document.slicing import PhysicalPDFSlicer

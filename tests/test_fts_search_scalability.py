@@ -324,6 +324,136 @@ class FTS5SearchScalabilityTests(unittest.TestCase):
         self.assertEqual(result["total"], 1)
         self.assertFalse(engine._fts_ready)
 
+    def test_v13_legacy_fts_upgrades_to_full_columnsize_idempotently(self) -> None:
+        from src.me_finder.persistence.index_schema import (
+            DATABASE_SCHEMA_VERSION,
+            PARAGRAPH_FTS_VERSION,
+        )
+        from src.me_finder.persistence.migrations import migrate_index_database
+
+        paragraphs = [
+            _paragraph(1, "黑格尔法哲学批判导言讨论了国家与市民社会。"),
+            _paragraph(2, "商品拜物教掩盖了人与人之间的社会关系。"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "index.sqlite3"
+            build_database(_source_index("pdf-a", paragraphs), database)
+            connection = sqlite3.connect(str(database))
+            connection.executescript(
+                """
+                DROP TRIGGER paragraphs_fts_ai;
+                DROP TRIGGER paragraphs_fts_ad;
+                DROP TRIGGER paragraphs_fts_au;
+                DROP TABLE paragraphs_fts;
+                CREATE VIRTUAL TABLE paragraphs_fts USING fts5(
+                    plain_text, content='paragraphs', content_rowid='rowid',
+                    tokenize='trigram', detail='none', columnsize=0
+                );
+                CREATE TRIGGER paragraphs_fts_ai AFTER INSERT ON paragraphs BEGIN
+                    INSERT INTO paragraphs_fts(rowid, plain_text) VALUES (new.rowid, new.plain_text);
+                END;
+                CREATE TRIGGER paragraphs_fts_ad AFTER DELETE ON paragraphs BEGIN
+                    INSERT INTO paragraphs_fts(paragraphs_fts, rowid, plain_text)
+                    VALUES ('delete', old.rowid, old.plain_text);
+                END;
+                CREATE TRIGGER paragraphs_fts_au AFTER UPDATE OF plain_text ON paragraphs BEGIN
+                    INSERT INTO paragraphs_fts(paragraphs_fts, rowid, plain_text)
+                    VALUES ('delete', old.rowid, old.plain_text);
+                    INSERT INTO paragraphs_fts(rowid, plain_text) VALUES (new.rowid, new.plain_text);
+                END;
+                INSERT INTO paragraphs_fts(paragraphs_fts) VALUES ('rebuild');
+                UPDATE metadata SET value_json = '1' WHERE key = 'paragraph_fts_version';
+                PRAGMA user_version = 13;
+                """
+            )
+            connection.commit()
+            connection.close()
+
+            self.assertTrue(migrate_index_database(database))
+            self.assertFalse(migrate_index_database(database))
+
+            connection = sqlite3.connect(str(database))
+            try:
+                ddl = connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE name = 'paragraphs_fts'"
+                ).fetchone()[0]
+                fts_ver = int(
+                    connection.execute(
+                        "SELECT value_json FROM metadata WHERE key = 'paragraph_fts_version'"
+                    ).fetchone()[0]
+                )
+                user_ver = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            finally:
+                connection.close()
+            self.assertIn("detail='full'", ddl)
+            self.assertIn("columnsize=1", ddl)
+            self.assertEqual(fts_ver, PARAGRAPH_FTS_VERSION)
+            self.assertEqual(user_ver, DATABASE_SCHEMA_VERSION)
+
+            engine = SearchEngine(database)
+            try:
+                hit = engine.search("黑格尔法哲学批判", mode="auto")
+            finally:
+                engine.close()
+            self.assertEqual(hit["total"], 1)
+
+    def test_unscoped_bm25_topk_matches_direct_join_with_ineligible_and_ties(self) -> None:
+        from src.me_finder.persistence.passage_reads import RANK_COLUMNS, read_bm25_passage_rows
+
+        paragraphs = []
+        for idx in range(1, 90):
+            # Identical text induces exact BM25 ties across the probe cutoff.
+            text = "马克思讨论商品拜物教与价值形式。" if idx <= 75 else f"马克思哲学补充段落{idx}号。"
+            paragraphs.append(_paragraph(idx, text))
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "index.sqlite3"
+            build_database(_source_index("pdf-a", paragraphs), database)
+            connection = sqlite3.connect(str(database))
+            connection.row_factory = sqlite3.Row
+            try:
+                connection.execute(
+                    "UPDATE paragraphs SET eligible_for_search = 0 WHERE paragraph_index % 3 = 0"
+                )
+                connection.commit()
+                for limit in (5, 20, 40, 100):
+                    got = read_bm25_passage_rows(
+                        connection, '"马克思"', "all", None, None, limit, RANK_COLUMNS
+                    )
+                    expected = connection.execute(
+                        f"SELECT {RANK_COLUMNS}, bm25(paragraphs_fts) AS bm25_score "
+                        "FROM paragraphs_fts JOIN paragraphs p ON p.rowid = paragraphs_fts.rowid "
+                        "WHERE paragraphs_fts MATCH ? AND p.eligible_for_search = 1 "
+                        "ORDER BY bm25(paragraphs_fts), p.rowid LIMIT ?",
+                        ('"马克思"', limit),
+                    ).fetchall()
+                    self.assertEqual(
+                        [(r["paragraph_id"], round(float(r["bm25_score"]), 9)) for r in got],
+                        [(r["paragraph_id"], round(float(r["bm25_score"]), 9)) for r in expected],
+                    )
+            finally:
+                connection.close()
+
+    def test_sha256_file_dedup_and_passthrough(self) -> None:
+        from src.me_finder.import_resume import sha256_file
+        from src.me_finder.large_document.slicing import original_file_descriptor
+        from src.me_finder.pdf.import_service import register_pdf
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pdf = root / "sample.pdf"
+            pdf.write_bytes(b"%PDF-1.4\nhello world\n")
+            digest = sha256_file(pdf)
+            with self.assertRaises(ValueError):
+                sha256_file(pdf, chunk_size=0)
+            with mock.patch("src.me_finder.large_document.slicing.sha256_file") as slice_hash:
+                desc = original_file_descriptor(pdf, total_pages=3, sha256=digest)
+                self.assertEqual(desc.sha256, digest)
+                slice_hash.assert_not_called()
+            with mock.patch("src.me_finder.pdf.import_service.sha256_file") as reg_hash:
+                doc = register_pdf(root, pdf, content_sha256=digest)
+                self.assertEqual(doc["source_file_id"], f"pdf-import-{digest[:16]}")
+                reg_hash.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

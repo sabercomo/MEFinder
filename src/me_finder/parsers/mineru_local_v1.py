@@ -18,13 +18,13 @@ Two contract differences against 3.x matter for citation anchors:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import mimetypes
 import re
 from pathlib import Path
 from typing import Dict, Mapping, Optional, Sequence
 
+from ..import_resume import sha256_file
 from ..normalization import NUMERIC_SUPERSCRIPTS
 from .mineru_local_http import MINERU_LOCAL_PROVIDER_ID, MinerULocalTransport
 from .provider import ParserProviderError, ParserTaskStatus
@@ -91,7 +91,7 @@ class MinerUV1Client:
 
         source = Path(path)
         size = source.stat().st_size
-        digest = _sha256_file(source)
+        digest = sha256_file(source)
         filename = source.name
         mime = mimetypes.guess_type(filename)[0] or "application/pdf"
         created = self.transport.json_request(
@@ -159,17 +159,6 @@ class MinerUV1Client:
 
     def file_content(self, file_id: str) -> bytes:
         return self.transport.download(f"/v1/files/{file_id}/content")
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        while True:
-            chunk = stream.read(UPLOAD_CHUNK_BYTES)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _upload_file_id(payload: Mapping[str, object]) -> str:

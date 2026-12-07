@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -23,6 +22,7 @@ from .auto_page_mapping import (
 from ..document_file_store import pdf_file_stamp
 from ..bibliographic.metadata import METADATA_FIELDS
 from ..document_heading import enrich_pdf_headings
+from ..import_resume import sha256_file
 from ..import_resume import resume_summary
 from ..normalization import (
     normalize_pdf_text,
@@ -102,14 +102,6 @@ def _attach_bibliographic_metadata(
     }
 
 
-def file_sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def load_pdf_import_config(config_path: Path) -> List[Dict[str, object]]:
     if not Path(config_path).exists():
         return []
@@ -179,7 +171,8 @@ def extract_pdf_source(
     parsed_dir: Optional[Path] = None,
 ) -> Dict[str, List[Dict[str, object]]]:
     started_at = datetime.now(timezone.utc).isoformat()
-    source_file_id = str(config.get("source_file_id") or f"pdf-{file_sha256(path)[:12]}")
+    content_sha256 = sha256_file(path)
+    source_file_id = str(config.get("source_file_id") or f"pdf-{content_sha256[:12]}")
     document_id = str(config.get("document_id") or source_file_id)
     title = str(config.get("title") or path.stem)
     author = config.get("author")
@@ -196,6 +189,7 @@ def extract_pdf_source(
         title,
         profile,
         original_file_name=original_file_name,
+        content_sha256=content_sha256,
     )
     if config.get("zotero_attachment_key"):
         if source_file["sha256"] != config["zotero_sha256"]:
@@ -499,8 +493,10 @@ def source_file_record(
     profile: Dict[str, object],
     *,
     original_file_name: Optional[str] = None,
+    content_sha256: Optional[str] = None,
 ) -> Dict[str, object]:
     display_file_name = Path(str(original_file_name or path.name)).name or path.name
+    file_stat = path.stat()
     record = {
         "source_file_id": source_file_id,
         "source_type": "pdf",
@@ -512,9 +508,9 @@ def source_file_record(
         "container_format": "pdf",
         "file_name": display_file_name,
         "display_title": title,
-        "size_bytes": path.stat().st_size,
-        "sha256": file_sha256(path),
-        "last_modified": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+        "size_bytes": file_stat.st_size,
+        "sha256": content_sha256 or sha256_file(path),
+        "last_modified": datetime.fromtimestamp(file_stat.st_mtime, timezone.utc).isoformat(),
         "open_source_url": f"/source/{source_file_id}",
         "pdf_profile": profile,
     }

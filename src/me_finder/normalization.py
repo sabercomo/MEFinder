@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from difflib import SequenceMatcher
-from typing import List, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 
 QUOTE_TRANSLATION = str.maketrans(
@@ -364,19 +364,58 @@ def _is_hangul_jamo(ch: str) -> bool:
     return 0x1100 <= value <= 0x11FF or 0xA960 <= value <= 0xA97F or 0xD7B0 <= value <= 0xD7FF
 
 
+_PLAIN_CHAR_KEPT_MAX = 32768
+_PLAIN_CHAR_KEPT: Dict[str, int] = {}
+
+
+def _plain_char_kept(ch: str) -> int:
+    if len(_PLAIN_CHAR_KEPT) >= _PLAIN_CHAR_KEPT_MAX:
+        _PLAIN_CHAR_KEPT.clear()
+    if unicodedata.combining(ch) or _is_hangul_jamo(ch):
+        _PLAIN_CHAR_KEPT[ch] = -1
+        return -1
+    if is_invisible_format(ch):
+        _PLAIN_CHAR_KEPT[ch] = 0
+        return 0
+    translated = ch.translate(QUOTE_TRANSLATION).translate(PUNCT_TRANSLATION).lower()
+    kept = sum(
+        1 for piece in translated if not piece.isspace() and not is_ignored_punctuation(piece)
+    )
+    _PLAIN_CHAR_KEPT[ch] = kept
+    return kept
+
+
 def plain_spans(text: str) -> List[SourceSpan]:
     """Source spans of ``normalize_with_spans(text, "plain")``, faster.
 
     ``_nfkc_with_spans`` only merges characters into one segment around
     combining marks and Hangul jamo.  Without those, every segment is a single
     source character, so each output character's span is that character's own
-    ``(index, index + 1)`` and the whole pipeline reduces to a per-character
-    table -- provided NFKC of the full text equals the per-character NFKC
-    (otherwise the full pipeline reconciles, and so do we).  Equivalence is
-    pinned by a property test.
+    ``(index, index + 1)`` and the whole pipeline reduces to a cached
+    per-character table -- provided NFKC of the full text is already normalized
+    or equals the per-character NFKC (otherwise the full pipeline reconciles,
+    and so do we).  Equivalence is pinned by a property test.
     """
 
     raw = text or ""
+    if not raw:
+        return []
+    if unicodedata.is_normalized("NFKC", raw):
+        spans: List[SourceSpan] = []
+        append = spans.append
+        get_kept = _PLAIN_CHAR_KEPT.get
+        for index, ch in enumerate(raw):
+            count = get_kept(ch)
+            if count is None:
+                count = _plain_char_kept(ch)
+            if count == 1:
+                append((index, index + 1))
+            elif count == -1:
+                return normalize_with_spans(raw, "plain")[1]
+            elif count > 1:
+                spans.extend([(index, index + 1)] * count)
+        return spans
+
     nfkc = {ch: unicodedata.normalize("NFKC", ch) for ch in set(raw)}
     if any(
         unicodedata.combining(ch) or any(_is_hangul_jamo(piece) for piece in form)
@@ -393,10 +432,13 @@ def plain_spans(text: str) -> List[SourceSpan]:
             for lowered in translated.lower()
             if not lowered.isspace() and not is_ignored_punctuation(lowered)
         )
-    spans: List[SourceSpan] = []
+    spans = []
+    append = spans.append
     for index, ch in enumerate(raw):
         count = kept[ch]
-        if count:
+        if count == 1:
+            append((index, index + 1))
+        elif count > 1:
             spans.extend([(index, index + 1)] * count)
     return spans
 

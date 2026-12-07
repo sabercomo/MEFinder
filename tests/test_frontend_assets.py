@@ -731,8 +731,9 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 连续美元符号不可拆成行内定界符；带空格的算式不吞掉下一笔金额。
     # 设置页增加 ChatGPT 接入教程链接。
     # 0.6.7：同步装配后的版本号。
+    # 0.6.8：同步装配后的版本号。
     BASELINE_SHA256 = (
-        "327ed6cad5e2a26313c8862404f4089d33f01341a471c69425c443ac248e2bc5"
+        "d8e2bce0a274bcba8e7900b7a4e77075cf7a238f1171eff889f6a5b1a89b79a9"
     )
     BASELINE_BYTES = 2027491
 

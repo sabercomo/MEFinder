@@ -25,7 +25,8 @@ from ..import_config_store import (
 )
 from ..errors import UserFacingError
 from ..index_publisher import indexed_word_source_count, rebuild_local_index
-from .extractors import detect_pdf_type, file_sha256
+from ..import_resume import sha256_file
+from .extractors import detect_pdf_type
 from .parser_adapters import (
     parse_pdf_with_local_ocr,
     parse_pdf_with_mineru,
@@ -223,6 +224,7 @@ def register_pdf(
     original_file_name: Optional[str] = None,
     existing_source_file_id: Optional[str] = None,
     zotero_pdf: Optional[Tuple[str, str]] = None,
+    content_sha256: Optional[str] = None,
 ) -> Dict[str, object]:
     """Add or update one PDF in the configured corpus without overwriting originals."""
 
@@ -232,7 +234,7 @@ def register_pdf(
     if not display_file_name:
         display_file_name = pdf_path.name
     config_path = Path(config_path or root / "config" / "pdf_imports.json")
-    content_sha256 = file_sha256(pdf_path)
+    content_sha256 = content_sha256 or sha256_file(pdf_path)
     if zotero_pdf and zotero_pdf[1] != content_sha256:
         raise UserFacingError("Zotero 原件内容已变化，请重新同步后再解析。")
     stored_name = str(pdf_path.resolve()) if zotero_pdf else pdf_path.name

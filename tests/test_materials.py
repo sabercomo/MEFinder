@@ -22,6 +22,7 @@ from src.me_finder.backup_service import create_backup, restore_backup
 from src.me_finder.database import build_database, delete_source_from_database, replace_source_in_database
 from src.me_finder.errors import UserFacingError
 from src.me_finder.materials.controller import MaterialsController
+from src.me_finder.persistence.index_schema import DATABASE_SCHEMA_VERSION
 from src.me_finder.materials.images import collect_image, edit_image, image_path, prepare_pdf_image, read_image, render_pdf_preview
 from src.me_finder.materials.service import list_materials, mutate_materials
 from src.me_finder.persistence.connection import open_readonly_snapshot, open_write
@@ -146,7 +147,10 @@ class MaterialsTests(unittest.TestCase):
         captured = self.collect(selection(TEXTS[0]))
         self.assertEqual(self.locate(captured["excerpt_ids"][0])["excerpt"]["citation_start"], "38")
         with open_write(self.db) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 13)
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone()[0],
+                DATABASE_SCHEMA_VERSION,
+            )
         self.assertFalse(migrate_index_database(self.db))
 
     def test_batch_is_atomic_and_repeated_collection_only_adds_tags(self) -> None:
