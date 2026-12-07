@@ -1,4 +1,37 @@
-2026-12-06: **自定义 API、文本翻译与本地 OCR 的 P0/P1/P2/P3 修复已在源码完成；未重新打包，既有安装包不含这些改动。**
+2026-12-07:**v0.6.7 正式发布。** 自定义 API 与摘录翻译、素材库操作及可选 ChatGPT MCP 隧道已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版。[下载 v0.6.7](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.7)。
+
+# MEFinder 0.6.7
+
+## 0.6.7 更新
+
+- **摘录翻译**：素材库和检索详情可直接翻译选中的内容。译文有独立的复制和取消操作，不覆盖原文。
+- **自定义 API**：「设置 → 接口」统一管理地址和密钥，可分别绑定用于 PDF 视觉解析和文本翻译的模型。支持 Magpie 和 CC Switch 地址预设；MinerU 回退只考虑启用了视觉解析的接口。
+- **素材库**：标签可以删除而不会删除已收藏素材；标签栏可收起，素材库与检索详情的栏宽可拖动。
+- **MCP**：原有 STDIO 不变；可选 `--chatgpt-tunnel` 接入 ChatGPT 网页聊天，`--read-only` 提供 14 个只读工具。见[配置教程](https://github.com/sabercomo/MEFinder/blob/ae753287ff7f2bca088e55b48fe100e2069828cd/docs/MCP_CLIENT_SETUP.md#chatgpt)。
+
+## 下载
+
+- **Apple Silicon**：`macos-arm64.dmg`（macOS 14+）；**Intel Mac**：`macos-x86_64.dmg`（macOS 12+）。两者均附 ZIP。
+- **Windows x64**：`windows-setup.exe` 为安装版，`windows-portable.zip` 为便携版。
+- **已试用 0.6.8 的用户**：0.6.7 不支持已经升级到数据库 v14 的书库。回退时请使用升级前的备份。
+
+## 验证与校验和
+
+发布提交 `ae75328`，产品源码与试装提交 `d0547b8` 一致。macOS arm64 全量 unittest 2,990 项（74 项跳过）、x86_64 2,990 项（79 项跳过），均无失败；两架构 DMG 可挂载、应用签名与 MCP 冒烟通过。[CI](https://github.com/sabercomo/MEFinder/actions/runs/47772843075) 与 [Windows 安装、升级、卸载、便携和 MCP 冒烟](https://github.com/sabercomo/MEFinder/actions/runs/47771117300)通过。macOS 为临时签名、未公证，Intel 经 Rosetta 构建，未在 Intel 真机验收；Windows 包未签名。
+
+| 文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `MEFinder-v0.6.7-macos-arm64.dmg` | 104,401,091 | `b9a0226065eae648e73812e7d77c3dcd23b984dea3f93d37d30f7d65d8e2f18d` |
+| `MEFinder-v0.6.7-macos-arm64.zip` | 96,656,938 | `7fb1fbfe128ffdd8a7a7947d362069fd6525654f9155a2e3174ccccea91a73e8` |
+| `MEFinder-v0.6.7-macos-x86_64.dmg` | 110,019,672 | `860c7eceb97c41f4da4adc7df5c5ccc1a2f9eb5344167acab58287b7ddd88082` |
+| `MEFinder-v0.6.7-macos-x86_64.zip` | 103,196,368 | `c8d17da2a9e74856e8e6c1371466c971c6946c566e97a6215e862415fe636585` |
+| `MEFinder-v0.6.7-windows-setup.exe` | 82,856,338 | `cefb5300b2893f2f75f752edb4f08cb1a0f838f933bc5b71d50ba2ad06b72b3b` |
+| `MEFinder-v0.6.7-windows-portable.zip` | 97,183,510 | `09590ce6b99ec9215432ad5d32053301d08a919a6ac4b247abfe96a8245532b8` |
+
+每个包均附同名 `.sha256.txt`。
+
+## 开发测试包历史（非正式下载）
+
 
 # MEFinder 0.6.7
 

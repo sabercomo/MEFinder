@@ -1,3 +1,18 @@
+2026-12-07：**v0.6.7 正式发布。** 自定义 API 与摘录翻译、素材库操作及可选 ChatGPT MCP 隧道已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版。[下载 v0.6.7](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.7) · [详细说明](release-notes-0.6.7.md)。
+
+发布提交 `ae75328`，产品源码与试装提交 `d0547b8` 一致。macOS arm64 全量 unittest 2,990 项（74 项跳过）、x86_64 2,990 项（79 项跳过），均无失败；两架构 DMG 可挂载、应用签名与 MCP 冒烟通过。[CI](https://github.com/sabercomo/MEFinder/actions/runs/47772843075) 与 [Windows 安装、升级、卸载、便携和 MCP 冒烟](https://github.com/sabercomo/MEFinder/actions/runs/47771117300)通过。macOS 为临时签名、未公证，Intel 经 Rosetta 构建，未在 Intel 真机验收；Windows 包未签名。
+
+| 文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `MEFinder-v0.6.7-macos-arm64.dmg` | 104,401,091 | `b9a0226065eae648e73812e7d77c3dcd23b984dea3f93d37d30f7d65d8e2f18d` |
+| `MEFinder-v0.6.7-macos-arm64.zip` | 96,656,938 | `7fb1fbfe128ffdd8a7a7947d362069fd6525654f9155a2e3174ccccea91a73e8` |
+| `MEFinder-v0.6.7-macos-x86_64.dmg` | 110,019,672 | `860c7eceb97c41f4da4adc7df5c5ccc1a2f9eb5344167acab58287b7ddd88082` |
+| `MEFinder-v0.6.7-macos-x86_64.zip` | 103,196,368 | `c8d17da2a9e74856e8e6c1371466c971c6946c566e97a6215e862415fe636585` |
+| `MEFinder-v0.6.7-windows-setup.exe` | 82,856,338 | `cefb5300b2893f2f75f752edb4f08cb1a0f838f933bc5b71d50ba2ad06b72b3b` |
+| `MEFinder-v0.6.7-windows-portable.zip` | 97,183,510 | `09590ce6b99ec9215432ad5d32053301d08a919a6ac4b247abfe96a8245532b8` |
+
+每个包均附同名 `.sha256.txt`。
+
 2026-11-25：**v0.6.6 正式发布。** 公式纯文本复制、可选本地 PaddleOCR、素材读取和桌面首屏修复已进入 macOS Apple Silicon / Intel 与 Windows 安装版、便携版。[下载 v0.6.6](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.6) · [详细说明](release-notes-0.6.6.md)。
 
 发布源码 `a5636be`。全量 unittest 2,943 项：macOS arm64 跳过 58 项、x86_64 跳过 63 项、Windows 双包各跳过 57 项，均无失败；macOS 冻结侧车与安装镜像校验、[Windows 已上传附件冒烟](https://github.com/sabercomo/MEFinder/actions/runs/45640009415)通过。Windows Word 与 Intel 真机未实测。
