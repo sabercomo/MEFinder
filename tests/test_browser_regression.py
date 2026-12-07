@@ -1368,6 +1368,74 @@ class BrowserRegressionTests(unittest.TestCase):
         row.get_by_text("待测试",exact=True).wait_for()
 
 
+    def test_vision_probe_single_flight_survives_repaint_and_retry(self) -> None:
+        p = self.page
+        held = []
+        observed = []
+        pattern = "**/api/vision-providers/test"
+
+        def hold_probe(route: Route) -> None:
+            observed.append(route.request.post_data_json["provider_id"])
+            held.append(route)
+
+        p.route(pattern, hold_probe)
+        try:
+            for uid in ("probe-a", "probe-b"):
+                response = p.request.post(self.base_url + "/api/vision-providers", data={
+                    "action": "save_provider", "provider": {
+                        "id": uid, "name": uid, "api_base": "http://127.0.0.1:1/v1", "text_model": "t"}})
+                self.assertTrue(response.ok, response.text())
+            self.navigate("设置")
+            p.get_by_role("tab", name="自定义 API", exact=True).click()
+            row_a = p.locator('.vision-ledger-row[data-provider-id="probe-a"]')
+            row_b = p.locator('.vision-ledger-row[data-provider-id="probe-b"]')
+            a = row_a.get_by_role("button", name="检测probe-a", exact=True)
+            b = row_b.get_by_role("button", name="检测probe-b", exact=True)
+            a.wait_for()
+            with p.expect_request(pattern) as request:
+                a.evaluate("button => { for (let i = 0; i < 5; i++) button.click(); }")
+            self.assertEqual(request.value.post_data_json["provider_id"], "probe-a")
+            self.assertFalse(p.locator("#app-dialog").is_visible())
+            self.wait_until(lambda: len(held) >= 1, "first detection must reach the fake service")
+            self.assertTrue(a.is_disabled())
+            # Even synthetic delegated events must not bypass the per-provider guard.
+            a.dispatch_event("click")
+            b.click()
+            self.wait_until(lambda: any(r.request.post_data_json["provider_id"] == "probe-b" for r in held),
+                            "independent provider must be able to run concurrently")
+            response_b = next(r for r in held if r.request.post_data_json["provider_id"] == "probe-b")
+            held.remove(response_b)
+            success = {"ok": True, "latency_ms": 10, "checks": {"translation": {"model": "t", "ok": True}}}
+            response_b.fulfill(json=success)
+            row_b.get_by_text("已连通", exact=True).wait_for()
+            # Rendering B replaces the whole ledger. A must remain disabled.
+            self.assertTrue(a.is_disabled())
+            a.dispatch_event("click")
+            response_a = next(r for r in held if r.request.post_data_json["provider_id"] == "probe-a")
+            held.remove(response_a)
+            response_a.fulfill(status=400, json={"ok": False, "error": "fixture failure"})
+            row_a.get_by_text("连接失败", exact=True).wait_for()
+            self.assertTrue(a.is_enabled())
+            # Deliberate retry is permitted after failure, without automatic retry.
+            a.click()
+            self.wait_until(lambda: any(r.request.post_data_json["provider_id"] == "probe-a" for r in held),
+                            "manual retry must reach fake service")
+            retry = next(r for r in held if r.request.post_data_json["provider_id"] == "probe-a")
+            held.remove(retry)
+            retry.fulfill(json=success)
+            row_a.get_by_text("已连通", exact=True).wait_for()
+            self.assertTrue(a.is_enabled())
+            self.assertTrue(b.is_enabled())
+            # All held requests should now have been answered; an extra request
+            # must fail the test, not be mistaken for a successful retry.
+            self.assertEqual(observed, ["probe-a", "probe-b", "probe-a"])
+            self.assertEqual(held, [])
+        finally:
+            # Never let an intercepted request fall through to an upstream service.
+            for route in held:
+                route.abort()
+            p.unroute(pattern, hold_probe)
+
     def test_managed_status_distinguishes_revoked_model_and_disconnect(self) -> None:
         p = self.page
         bridge = self.fixture.db.parent / "agent.json"

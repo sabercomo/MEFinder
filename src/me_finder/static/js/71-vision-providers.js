@@ -36,6 +36,7 @@
   const basePop = {open: false, active: -1, flat: [], showAll: false};
   const rolePickers = [];
   let gatewayRules = [], importQuery = '', writePending = false, writeRevision = 0, visionNameAutoValue = '';
+  const pendingVisionTests = new Set();
 
   const byId = id => document.getElementById(id);
   const valOf = id => byId(id).value.trim();
@@ -616,6 +617,7 @@
     ].map(([text, action, cls]) => {
       const isEdit = action === 'editVisionProvider';
       return el('button', cls, isEdit && editing ? '收起' : text, {
+        disabled: action === 'testVisionProvider' && pendingVisionTests.has(p.id),
         type: 'button', data: {action, providerId: p.id},
         attrs: {'aria-label': text + p.name, 'aria-controls': isEdit ? card.id : null, 'aria-expanded': isEdit ? editing : null}
       });
@@ -875,12 +877,16 @@
   }
 
   async function testVisionProvider(providerId) {
+    if (writePending || pendingVisionTests.has(providerId)) return;
     const p = findProvider(providerId);
     if (!p) return;
     if (!p.enabled || (!p.configured && !p.text_configured)) return showToast('请先启用接口并绑定可用模型');
     const rev = writeRevision;
-    showToast(`正在测试 ${p.name}…`);
+    pendingVisionTests.add(providerId);
+    const button = findProviderBtn(providerId, 'testVisionProvider');
+    if (button) button.disabled = true;
     try {
+      showToast(`正在测试 ${p.name}…`);
       const resp = await MEFinderApi.fetch('/api/vision-providers/test', jsonPost({provider_id: providerId}));
       const data = await resp.json();
       if (rev !== writeRevision) return;
@@ -896,6 +902,10 @@
       parserStore.visionTestResults[p.id] = {sig: providerSig(p), ok: false};
       renderVisionProviders();
       showToast(`${p.name} 连接失败：${e.message}`);
+    } finally {
+      pendingVisionTests.delete(providerId);
+      const currentButton = findProviderBtn(providerId, 'testVisionProvider');
+      if (currentButton) currentButton.disabled = false;
     }
   }
 
