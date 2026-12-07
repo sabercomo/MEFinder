@@ -11,6 +11,7 @@
 
 ## 变更内容
 
+- **自定义 API**：点击「检测」立即测试已绑定的模型，不再弹二次确认；测试结果提示、删除确认不变。
 - **导入计数**：导入成功后自动刷新检索页的索引条数，不必重启；批量导入时旧响应不会盖过新计数。
 - **文档包页码**：新版导出的文档包会随单一印刷页码保存原库的验证状态，重新导入后仍可用于引文。旧包未保存验证状态，只保留页码候选；可从原库重导出或在目标库重新校准，不需要升级数据库结构。
 - **FTS5 BM25 索引结构升级（DB `v13 → v14`）**：`persistence/fts_index.py` 将 `paragraphs_fts` 从 `detail='none', columnsize=0` 升级为 `detail='full', columnsize=1`，避免 SQLite `bm25()` 对每条命中段落回主表读取并重分词 `plain_text`；在 `persistence/migrations.py` 注册幂等迁移 `upgrade_fts5_search_index`（跳过重复重建短 gram 索引）。

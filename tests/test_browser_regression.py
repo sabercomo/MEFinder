@@ -1232,8 +1232,11 @@ class BrowserRegressionTests(unittest.TestCase):
         row=p.locator(".vision-ledger-row",has_text="纯文本")
         p.route("**/api/vision-providers/test",lambda r:r.fulfill(json={
             "ok":True,"latency_ms":10,"checks":{"translation":{"model":"t","ok":True}}}))
-        row.get_by_role("button", name="检测纯文本").click()
-        p.locator("#app-dialog").get_by_role("button",name="检测",exact=True).click()
+        detect = row.get_by_role("button", name="检测纯文本")
+        with p.expect_request("**/api/vision-providers/test", timeout=3000) as request:
+            detect.click()
+        self.assertEqual(request.value.post_data_json["provider_id"], detect.get_attribute("data-provider-id"))
+        self.assertFalse(p.locator("#app-dialog").is_visible())
         p.get_by_text("纯文本 文本翻译连接成功 · 10 ms",exact=True).wait_for()
         row.locator(".ui-switch-track").click()
         row.get_by_text("已停用",exact=True).wait_for()
@@ -1243,8 +1246,7 @@ class BrowserRegressionTests(unittest.TestCase):
         p.locator("#vision-text-model").fill("t2")
         p.locator("#vision-save-provider").click()
         row.get_by_text("待测试",exact=True).wait_for()
-        row.get_by_role("button",name="检测纯文本").click()
-        p.locator("#app-dialog").get_by_role("button",name="检测",exact=True).click()
+        detect.click()
         row.get_by_text("已连通",exact=True).wait_for()
         row.get_by_role("button",name="编辑纯文本").click()
         p.locator("#vision-api-key").fill("fixture-new-key")

@@ -878,8 +878,6 @@
     const p = findProvider(providerId);
     if (!p) return;
     if (!p.enabled || (!p.configured && !p.text_configured)) return showToast('请先启用接口并绑定可用模型');
-    const probes = [p.model && '视觉测试图', p.text_model && '翻译测试句'].filter(Boolean).join('和');
-    if (!await showAppConfirm(`向「${p.name}」发送固定${probes}，验证当前绑定是否可用`, {title: '检测接口？', confirmText: '检测'})) return;
     const rev = writeRevision;
     showToast(`正在测试 ${p.name}…`);
     try {
