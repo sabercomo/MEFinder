@@ -79,9 +79,11 @@ class ParallelTestRunnerIntegrationTests(unittest.TestCase):
                     def test_chdir_isolated(self):
                         prev = os.getcwd()
                         with tempfile.TemporaryDirectory() as d:
-                            os.chdir(d)
-                            self.assertEqual(os.path.realpath(os.getcwd()), os.path.realpath(d))
-                        os.chdir(prev)
+                            try:
+                                os.chdir(d)
+                                self.assertEqual(os.path.realpath(os.getcwd()), os.path.realpath(d))
+                            finally:
+                                os.chdir(prev)
 
                     @unittest.skip("expected skip")
                     def test_skip(self):
