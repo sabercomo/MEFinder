@@ -244,6 +244,39 @@ class DocumentImportCoordinatorTests(unittest.TestCase):
         self.assertEqual([p.name for p in (self.root / "corpus" / "raw_docx").glob("*.epub")], [valid.name])
         self.assertEqual(broken.read_bytes(), b"invalid zip")
 
+    def test_directory_import_rejects_encrypted_epub_without_aborting_batch(self) -> None:
+        valid, encrypted = self.root / "valid.epub", self.root / "encrypted.epub"
+        write_epub(valid)
+        with zipfile.ZipFile(encrypted, "w") as archive:
+            archive.writestr("META-INF/container.xml", "<container/>")
+        raw = bytearray(encrypted.read_bytes())
+        raw[6] |= 0x01
+        cd_pos = raw.find(b"PK\x01\x02")
+        raw[cd_pos + 8] |= 0x01
+        encrypted.write_bytes(bytes(raw))
+
+        result = self.coordinator.import_local([str(encrypted), str(valid)], [self.root])
+
+        self.assertEqual(len(result["errors"]), 1)
+        self.assertIn("已加密", result["errors"][0]["error"])
+        self.assertEqual([item["file_name"] for item in result["jobs"]], [valid.name])
+        self.assertEqual(
+            [p.name for p in (self.root / "corpus" / "raw_docx").glob("*.epub")],
+            [valid.name],
+        )
+
+    def test_directory_import_unexpected_error_cleans_earlier_copied_files(self) -> None:
+        first, second = self.root / "first.epub", self.root / "second.epub"
+        write_epub(first)
+        write_epub(second)
+        with mock.patch(
+            "src.me_finder.application.document_import_coordinator.validate_epub_package",
+            side_effect=[None, RuntimeError("unexpected boom")],
+        ):
+            with self.assertRaisesRegex(RuntimeError, "unexpected boom"):
+                self.coordinator.import_local([str(first), str(second)], [self.root])
+        self.assertEqual(list((self.root / "corpus" / "raw_docx").glob("*.epub")), [])
+
     def test_incomplete_stream_removes_temp_file_and_reservation(self) -> None:
         with self.assertRaisesRegex(UserFacingError, "上传数据不完整"):
             self.coordinator.import_stream(

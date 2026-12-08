@@ -1078,6 +1078,12 @@ class DocumentImportCoordinator:
                     )
                 self._jobs.cleanup_unreferenced_import_target(owned_target)
                 self._jobs.release_item_reservations(prepared_items)
+                for item in prepared_items:
+                    self._jobs.cleanup_unreferenced_import_target(
+                        Path(item["owned_target"])
+                        if item.get("owned_target")
+                        else None
+                    )
                 raise
 
         try:

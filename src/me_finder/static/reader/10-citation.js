@@ -26,7 +26,9 @@
 
   function citationPageVerified(target) {
     var payload = target && target.citationPayload;
-    return Boolean(payload && (!payload.page_range || payload.page_range.verified === true));
+    if (!payload) return false;
+    if (payload.page_range) return payload.page_range.verified === true;
+    return Boolean(payload.citation_formats && payload.citation_formats.page_verified === true);
   }
 
   function citationCanCopy(target) {
@@ -40,6 +42,7 @@
   }
 
   function citationUnavailableReason(target) {
+    if (target && target.citationError) return target.citationError;
     return citationPageVerified(target) ? '书目信息不完整，暂不可复制' : '页码未验证，暂不可复制';
   }
 
@@ -291,6 +294,7 @@
     var serial = state.citationRequestSerial + 1;
     state.citationRequestSerial = serial;
     state.citationLoading = true;
+    target.citationError = '';
     updateCitationControls();
     try {
       var response = await r.fetchFunction()(config.citationEndpoint, {
@@ -315,6 +319,7 @@
       ) {
         return false;
       }
+      target.citationError = '';
       target.citationPayload = payload;
       if (!citationCanCopy(target)) {
         r.setAlert(
@@ -329,6 +334,8 @@
       var message = error && error.message
         ? error.message
         : '引文生成失败';
+      target.citationPayload = null;
+      target.citationError = message;
       r.setAlert(message, 'error');
       r.notify(message);
       return false;

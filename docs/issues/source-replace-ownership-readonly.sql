@@ -183,6 +183,10 @@ raw_records(tab, id, typed_owner, typed_volume, typed_work, typed_paragraph, raw
     JOIN volume_refs wv ON wv.tab='works' AND wv.id=w.work_id
     LEFT JOIN source_owners s ON s.tab=p.tab AND s.id=p.id
     WHERE p.tab='paragraphs' AND p.volume_id<>wv.volume_id
+  UNION ALL SELECT 'paragraph_volume_work_owner_conflict',v.id,w.work_id,vo.owner,wo.owner,NULL
+    FROM volume_refs v JOIN work_refs w ON w.tab=v.tab AND w.id=v.id
+    JOIN volume_owners vo ON vo.volume_id=v.volume_id JOIN work_owners wo ON wo.work_id=w.work_id
+    WHERE v.tab='paragraphs' AND vo.owner<>wo.owner
 
   UNION ALL SELECT 'work_missing_volume',r.id,r.volume_id,o.owner,p.owner,NULL
     FROM volume_refs r LEFT JOIN work_owners o ON o.work_id=r.id
@@ -272,6 +276,14 @@ raw_records(tab, id, typed_owner, typed_volume, typed_work, typed_paragraph, raw
   UNION ALL SELECT 'typed_payload_reference_conflict',tab,id,field,CAST(typed_value AS TEXT),payload_value
     FROM typed_payload_refs WHERE typeof(typed_value) IN ('text','integer')
       AND CAST(typed_value AS TEXT)<>'' AND CAST(typed_value AS TEXT)<>payload_value
+  UNION ALL SELECT 'invalid_typed_identifier',id,'source_file_id',typeof(typed_owner),NULL,tab
+    FROM records WHERE typed_owner IS NOT NULL AND typeof(typed_owner) NOT IN ('text','integer')
+  UNION ALL SELECT 'invalid_typed_identifier',id,'volume_id',typeof(typed_volume),NULL,tab
+    FROM records WHERE typed_volume IS NOT NULL AND typeof(typed_volume) NOT IN ('text','integer')
+  UNION ALL SELECT 'invalid_typed_identifier',id,'work_id',typeof(typed_work),NULL,tab
+    FROM records WHERE typed_work IS NOT NULL AND typeof(typed_work) NOT IN ('text','integer')
+  UNION ALL SELECT 'invalid_typed_identifier',id,'paragraph_id',typeof(typed_paragraph),NULL,tab
+    FROM records WHERE typed_paragraph IS NOT NULL AND typeof(typed_paragraph) NOT IN ('text','integer')
   UNION ALL SELECT 'invalid_json_identifier',id,field,kind,CAST(value AS TEXT),tab
     FROM unique_members WHERE kind NOT IN ('text','integer','null')
   UNION ALL SELECT 'duplicate_json_identifier',id,field,CAST(n AS TEXT),NULL,tab

@@ -673,6 +673,133 @@ assert.equal(choose('und',[zh,de],'zh'),'zh');
         self.assertIn("reader.openForSearchResult(item, {returnLabel: '检索结果'})", APP_JS)
         self.assertIn("function openSource(sourceId, page)", APP_JS)
 
+    def test_reader_citation_error_and_missing_page_range_do_not_misreport(self) -> None:
+        import json
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is required to execute reader citation helpers")
+        script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const alerts = [];
+const notices = [];
+const makeEl = () => ({
+  disabled: false,
+  hidden: false,
+  textContent: '',
+  attrs: {},
+  setAttribute(k, v) { this.attrs[k] = v; },
+  querySelectorAll() { return []; },
+});
+const elements = {
+  current: makeEl(),
+  cite: makeEl(),
+  citationBar: makeEl(),
+  copyFootnote: makeEl(),
+  copyGbt: makeEl(),
+  clearSelection: makeEl(),
+  tagSelection: makeEl(),
+  alignmentActions: makeEl(),
+  citationContext: makeEl(),
+};
+const state = {
+  open: true,
+  sourceId: 'S1',
+  currentIndex: 0,
+  items: new Map([[0, {text_raw: '正文', page_verified: true, citation_formats: {can_copy: false}}]]),
+  citationLoading: false,
+  citationMenuOpen: true,
+  citationRange: null,
+  citationRequestSerial: 0,
+  selectionDragging: false,
+  alignmentTargets: [],
+  alignmentLoading: false,
+  elements,
+};
+let nextFetch = async () => { throw new Error('服务暂时不可用'); };
+const internal = {
+  state,
+  config: {citationEndpoint: '/api/document/citation'},
+  itemAnchor: () => 'A0',
+  codePointLength: s => Array.from(s).length,
+  backendPageDisplay: () => '第 1 页',
+  utf16ToCodePointIndex: (_s, i) => i,
+  clampInteger: v => v,
+  fetchFunction: () => (...args) => nextFetch(...args),
+  setAlert: (msg, tone) => alerts.push({msg, tone}),
+  notify: msg => notices.push(msg),
+};
+const ctx = {
+  window: null,
+  document: {},
+  setTimeout: fn => { fn(); return 1; },
+  __MEFinderReaderInternal: internal,
+};
+ctx.window = ctx;
+const src = fs.readFileSync(process.argv[1], 'utf8');
+vm.runInNewContext(src, ctx);
+
+(async () => {
+  // 1. Missing page_range with unverified citation_formats must report unverified page.
+  state.citationRange = {
+    startIndex: 0, endIndex: 0, startAnchorId: 'A0', endAnchorId: 'A0',
+    startDisplay: '第 1 页', endDisplay: '第 1 页',
+    citationPayload: {citation_formats: {page_verified: false, can_copy: false}},
+  };
+  internal.updateCitationControls();
+  const missingRangeText = elements.citationContext.textContent;
+
+  // 2. Prefetch failure must report real error message, not unverified page.
+  state.citationRange = null;
+  ctx.getSelection = () => ({
+    isCollapsed: false,
+    rangeCount: 1,
+    toString: () => '正文',
+    getRangeAt: () => ({
+      startContainer: {nodeType: 1, closest: sel => sel === '.mef-reader-item-text' ? body : article},
+      endContainer: {nodeType: 1, closest: sel => sel === '.mef-reader-item-text' ? body : article},
+      startOffset: 0,
+      endOffset: 2,
+    }),
+  });
+  const article = {dataset: {readerIndex: '0'}};
+  const body = {closest: () => article, contains: () => true};
+  elements.content = {contains: () => true};
+  ctx.document.createTreeWalker = () => ({nextNode: () => null});
+  ctx.document.createRange = () => ({selectNodeContents(){}, setEnd(){}, toString: () => '正'});
+  internal.scheduleSelectionCapture();
+  await new Promise(resolve => setImmediate(resolve));
+  const failedContext = elements.citationContext.textContent;
+  await internal.copyCachedCitation('gb');
+  const failedNotice = notices[notices.length - 1];
+  console.log(JSON.stringify({missingRangeText, failedContext, failedNotice}));
+})();
+"""
+        citation_js = Path(__file__).resolve().parents[1] / "src/me_finder/static/reader/10-citation.js"
+        completed = subprocess.run(
+            [node, "-e", script, str(citation_js)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        payload = json.loads(completed.stdout)
+        self.assertIn("页码未验证", payload["missingRangeText"])
+        self.assertNotIn("书目信息不完整", payload["missingRangeText"])
+        self.assertIn("服务暂时不可用", payload["failedContext"])
+        self.assertNotIn("页码未验证", payload["failedContext"])
+        self.assertEqual(payload["failedNotice"], "服务暂时不可用")
+
+    def test_accept_auto_mapping_and_metadata_save_refresh_existing_search(self) -> None:
+        bib_js = (
+            Path(__file__).resolve().parents[1]
+            / "src/me_finder/static/js/40-bibliography.js"
+        ).read_text(encoding="utf-8")
+        for fn_name in ("async function acceptAutoMapping(", "async function saveBibliographicMetadata("):
+            start = bib_js.index(fn_name)
+            end = bib_js.index("\n  }", start)
+            self.assertIn("refreshSearchForSource(sourceId)", bib_js[start:end], fn_name)
+
 
 if __name__ == "__main__":
     unittest.main()

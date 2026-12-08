@@ -942,6 +942,9 @@
       var data = await resp.json();
       if (!resp.ok || !data.ok) throw new Error(data.error || '保存失败');
       showToast('书目信息已保存并立即生效', 'success');
+      var searchRefresh = global.MEFinder && global.MEFinder.refreshSearchForSource
+        ? global.MEFinder.refreshSearchForSource(sourceId)
+        : null;
       bibEditorDirty = false;
       bibEditMode[sourceId] = false;  // 保存后回到查看态
       delete bibEditorTypeOverride[sourceId];
@@ -949,6 +952,7 @@
       delete bibFieldCache[sourceId];
       await global.MEFinder.library.load(true);
       await selectLibDoc(sourceId);
+      await searchRefresh;
     } catch(e) { showToast('保存失败：' + e.message, 'danger'); }
   }
 
@@ -1038,9 +1042,13 @@
       var data = await resp.json();
       if (!resp.ok || !data.ok) throw new Error(data.error || '接受失败');
       showToast('自动映射已接受为人工映射', 'success');
+      var searchRefresh = global.MEFinder && global.MEFinder.refreshSearchForSource
+        ? global.MEFinder.refreshSearchForSource(sourceId)
+        : null;
       await loadMeta();
       await global.MEFinder.library.load(true);
       await selectLibDoc(sourceId);
+      await searchRefresh;
     } catch(e) {
       showToast('接受失败：' + e.message, 'danger');
     }

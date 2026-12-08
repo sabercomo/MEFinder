@@ -21,7 +21,7 @@ from typing import (
 from ..app_context import AppPaths
 from ..bibliographic.metadata import metadata_missing_fields
 from ..document_file_store import pdf_file_stamp
-from ..extractors import extract_source
+from ..extractors import extract_source, format_archive_read_error
 from ..import_job_journal import ImportJobJournal
 from ..import_queue import (
     ImportQueueClosedError,
@@ -67,6 +67,10 @@ Parser = Callable[..., object]
 PDFExtractor = Callable[..., Dict[str, object]]
 MetadataDetector = Callable[[str], Dict[str, object]]
 MetadataPersister = Callable[[str, Dict[str, object]], Dict[str, object]]
+
+
+class TextDocumentParseError(UserFacingError):
+    """Raised when extracting a DOCX/EPUB/DOC source fails before indexing."""
 
 
 class IndexRuntimePort(Protocol):
@@ -273,7 +277,18 @@ class ImportOrchestrator:
             phase="text_parsing",
             message="正在解析正文…",
         )
-        extracted = extract_source(target, self._root)
+        try:
+            extracted = extract_source(target, self._root)
+        except ImportJobCancelled:
+            raise
+        except Exception as exc:
+            label = target.suffix.lstrip(".").upper() or "文本"
+            detail = (
+                str(exc).strip()
+                if isinstance(exc, UserFacingError)
+                else format_archive_read_error(exc, label)
+            )
+            raise TextDocumentParseError(detail) from exc
         source = dict(extracted["source_file"])
         source.setdefault("source_type", "word")
         volume = dict(extracted["volume"])
@@ -500,6 +515,26 @@ class ImportOrchestrator:
         *,
         parsed: bool = False,
     ) -> None:
+        if isinstance(exc, TextDocumentParseError):
+            detail = str(exc).strip() or type(exc).__name__
+            if not detail.endswith(("。", "！", "？")):
+                detail = f"{detail}。"
+            self.update_import_job(
+                job_id,
+                status="failed",
+                phase="failed",
+                failure_stage=None,
+                can_resume=False,
+                vision_failed=False,
+                mineru_failed=False,
+                mineru_interrupted=False,
+                can_retry_with_provider=False,
+                retry_provider_id=None,
+                retry_provider_name=None,
+                needs_provider_config=False,
+                message=f"文件解析失败：{detail}",
+            )
+            return
         prefix = "文件已解析，但" if parsed else ""
         detail = str(exc).strip() or type(exc).__name__
         self.update_import_job(
@@ -1231,7 +1266,7 @@ class ImportOrchestrator:
             if is_pdf:
                 self.index_registered_pdf(job_id, source_file_id)
             else:
-                self.rebuild_runtime_index(job_id)
+                source_file_id = self.index_text_document(job_id, target)
             self.finalize_import_job(job_id, source_file_id, is_pdf)
         except ImportJobCancelled:
             self.finish_cancelled_import_job(job_id)

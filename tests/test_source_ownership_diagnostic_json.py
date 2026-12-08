@@ -134,6 +134,40 @@ class JsonIdentifierContract(unittest.TestCase):
                 r = harness.mismatched_reference_scenario("mismatch", table, field, "A"+suffix, "B"+suffix)
                 self.assertIn("typed_payload_reference_conflict", {row[0] for row in r["findings"]})
 
+    def test_standalone_typed_blob_reference_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "blob.sqlite3"
+            with closing(sqlite3.connect(db)) as connection, connection:
+                connection.executescript(harness.SCHEMA)
+                harness.source(connection, "A")
+                connection.execute(
+                    "INSERT INTO works(work_id, volume_id, source_type, payload_json) VALUES ('W', ?, 'pdf', '{}')",
+                    (b"B-V",),
+                )
+            findings = harness.run_sql(db)
+            self.assertIn(["invalid_typed_identifier", "W", "volume_id", "blob", None, "works"], findings)
+
+    def test_unowned_paragraph_reports_cross_source_volume_and_work(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "cross.sqlite3"
+            with closing(sqlite3.connect(db)) as connection, connection:
+                connection.executescript(harness.SCHEMA)
+                harness.source(connection, "A")
+                harness.source(connection, "B")
+                harness.volume(connection, "A-V", "A")
+                connection.execute(
+                    "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                    "VALUES ('B-W', NULL, 'pdf', '{\"source_file_id\":\"B\"}')"
+                )
+                connection.execute(
+                    "INSERT INTO paragraphs(paragraph_id, volume_id, work_id, source_file_id, "
+                    "source_type, paragraph_index, eligible_for_search, text_raw, normalized_text, "
+                    "compact_text, plain_text, payload_json) "
+                    "VALUES ('P', 'A-V', 'B-W', '', 'pdf', 0, 0, '', '', '', '', '{}')"
+                )
+            findings = harness.run_sql(db)
+            self.assertIn(["paragraph_volume_work_owner_conflict", "P", "B-W", "A", "B", None], findings)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

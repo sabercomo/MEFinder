@@ -791,8 +791,16 @@ class BatchDirectoryImportTests(unittest.TestCase):
                         "completed",
                     )
                     self.assertEqual(
+                        by_name[document.name]["status"],
+                        "failed",
+                    )
+                    self.assertEqual(
                         by_name[document.name]["phase"],
-                        "index_failed",
+                        "failed",
+                    )
+                    self.assertFalse(by_name[document.name]["can_resume"])
+                    self.assertIsNone(
+                        by_name[document.name].get("failure_stage")
                     )
                     connection = sqlite3.connect(
                         root / "data" / "index.sqlite3"

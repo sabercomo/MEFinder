@@ -7,6 +7,7 @@ import posixpath
 import re
 import struct
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timezone
@@ -768,19 +769,41 @@ def _read_epub_package(archive: zipfile.ZipFile) -> Tuple[str, ET.Element]:
     return opf_member, opf
 
 
+def format_archive_read_error(exc: Exception, label: str) -> str:
+    """Describe a corrupt, encrypted, or malformed ZIP/XML document error."""
+
+    if isinstance(exc, (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError)):
+        return f"{label} 文件不是有效的 ZIP 容器"
+    if isinstance(exc, ET.ParseError):
+        return f"{label} 的容器或正文不是有效的 XML"
+    if isinstance(exc, NotImplementedError):
+        return f"{label} 使用了暂不支持的 ZIP 压缩方式"
+    if isinstance(exc, RuntimeError) and "encrypted" in str(exc).lower():
+        return f"{label} 文件受密码保护或已加密，无法读取"
+    detail = str(exc).strip().rstrip("。")
+    return detail or type(exc).__name__
+
+
 def validate_epub_package(path: Path) -> None:
     """Reject unreadable EPUB containers or package metadata before queuing."""
 
     try:
         with zipfile.ZipFile(path) as archive:
             _read_epub_package(archive)
-    except (zipfile.BadZipFile, ET.ParseError, ValueError) as exc:
-        if isinstance(exc, zipfile.BadZipFile):
-            detail = "EPUB 文件不是有效的 ZIP 容器"
-        elif isinstance(exc, ET.ParseError):
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        ET.ParseError,
+        ValueError,
+        RuntimeError,
+        NotImplementedError,
+        zlib.error,
+        EOFError,
+    ) as exc:
+        if isinstance(exc, ET.ParseError):
             detail = "EPUB 的容器或书目信息不是有效的 XML"
         else:
-            detail = str(exc).rstrip("。")
+            detail = format_archive_read_error(exc, "EPUB")
         raise UserFacingError(f"{detail}，请换用有效的 EPUB 后重新导入。") from exc
 
 

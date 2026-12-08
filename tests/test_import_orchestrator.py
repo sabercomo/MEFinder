@@ -1007,7 +1007,8 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.queue.run_next()
 
         self.assertEqual(orchestrator.job_status(job_id)["status"], "completed")
-        self.assertEqual(len(self.runtime.rebuild_calls), 1)
+        self.assertEqual(self.runtime.rebuild_calls, [])
+        self.assertEqual(len(self.runtime.replace_calls), 1)
         self.assertEqual(self.mineru_calls, 0)
         self.assertEqual(self.provider_calls, 0)
 
@@ -1532,6 +1533,128 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.assertFalse(status["can_retry_with_provider"])
         self.assertTrue(status["needs_provider_config"])
         self.assertIn("可在设置中配置自定义 API", status["message"])
+
+    def test_text_parse_failures_are_not_retryable_or_marked_parsed(self) -> None:
+        broken_epub = self.root / "missing-spine.epub"
+        with zipfile.ZipFile(broken_epub, "w") as archive:
+            archive.writestr(
+                "META-INF/container.xml",
+                '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>',
+            )
+            archive.writestr(
+                "OEBPS/content.opf",
+                '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Broken</dc:title></metadata>'
+                '<manifest><item id="c1" href="missing.xhtml" media-type="application/xhtml+xml"/></manifest>'
+                '<spine><itemref idref="c1"/></spine></package>',
+            )
+        broken_docx = self.root / "corrupt.docx"
+        broken_docx.write_bytes(b"not a zip file")
+
+        orchestrator = self._orchestrator()
+        for target, fmt, expected_fragment in (
+            (broken_epub, "epub", "spine 资源不存在"),
+            (broken_docx, "docx", "DOCX 文件不是有效的 ZIP 容器"),
+        ):
+            with self.subTest(fmt=fmt):
+                job_id = orchestrator.start_import_job(
+                    target,
+                    {"detected_pdf_type": fmt},
+                    f"{fmt}-bad",
+                    False,
+                )
+                self.queue.run_next()
+                status = orchestrator.job_status(job_id)
+                self.assertEqual(status["status"], "failed")
+                self.assertEqual(status["phase"], "failed")
+                self.assertIsNone(status["failure_stage"])
+                self.assertFalse(status["can_resume"])
+                self.assertIn("文件解析失败", status["message"])
+                self.assertIn(expected_fragment, status["message"])
+                self.assertNotIn("文件已解析", status["message"])
+                self.assertNotIn("重新建立索引", status["message"])
+
+        # Restart restoration must keep non-PDF parse failures non-resumable.
+        restarted = self._orchestrator()
+        restored_jobs = restarted.resumable_import_jobs()
+        self.assertEqual(len(restored_jobs), 2)
+        for status in restored_jobs:
+            self.assertFalse(status["can_resume"])
+            self.assertIsNone(status.get("failure_stage"))
+            self.assertEqual(status["phase"], "failed")
+            with self.assertRaises(UserFacingError):
+                restarted.resume_import_job(str(status["job_id"]))
+
+    def test_text_index_write_failure_remains_retryable_via_single_source_replace(self) -> None:
+        orchestrator = self._orchestrator()
+        target = self._target("good.epub")
+        extracted = {
+            "source_file": {"source_file_id": "epub-good", "source_type": "word"},
+            "volume": {"volume_id": "epub-good-V", "source_file_id": "epub-good"},
+            "works": [{"work_id": "epub-good-W", "volume_id": "epub-good-V"}],
+            "toc_entries": [],
+            "paragraphs": [],
+            "page_anchors": [],
+            "audit_issues": [],
+        }
+        job_id = orchestrator.start_import_job(
+            target,
+            {"detected_pdf_type": "epub"},
+            "epub-good-tmp",
+            False,
+        )
+        self.runtime.replace_failure = RuntimeError("database is locked")
+        with mock.patch(
+            "src.me_finder.application.import_orchestrator.extract_source",
+            return_value=extracted,
+        ):
+            self.queue.run_next()
+
+        failed = orchestrator.job_status(job_id)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["failure_stage"], "index")
+        self.assertTrue(failed["can_resume"])
+        self.assertIn("重新建立索引", failed["message"])
+
+        self.runtime.replace_failure = None
+        with mock.patch(
+            "src.me_finder.application.import_orchestrator.extract_source",
+            return_value=extracted,
+        ):
+            orchestrator.resume_import_job(job_id)
+            self.queue.run_next()
+
+        completed = orchestrator.job_status(job_id)
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(self.runtime.rebuild_calls, [])
+        self.assertEqual(len(self.runtime.replace_calls), 2)
+
+    def test_retry_legacy_text_index_job_on_corrupt_file_clears_resume_flag(self) -> None:
+        orchestrator = self._orchestrator()
+        broken_docx = self.root / "legacy-broken.docx"
+        broken_docx.write_bytes(b"not a zip")
+        job_id = orchestrator.start_import_job(
+            broken_docx,
+            {"detected_pdf_type": "docx"},
+            "docx-legacy",
+            False,
+        )
+        orchestrator.update_import_job(
+            job_id,
+            status="failed",
+            phase="index_failed",
+            failure_stage="index",
+            can_resume=True,
+            message="legacy retryable failure",
+        )
+        orchestrator.retry_index_job(job_id, broken_docx, "docx-legacy", False)
+        status = orchestrator.job_status(job_id)
+        self.assertEqual(status["status"], "failed")
+        self.assertFalse(status["can_resume"])
+        self.assertIsNone(status["failure_stage"])
+        self.assertIn("文件解析失败", status["message"])
+        self.assertNotIn("文件已解析", status["message"])
 
 
 if __name__ == "__main__":
