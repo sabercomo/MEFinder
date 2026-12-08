@@ -152,14 +152,7 @@ class PageMappingCoordinator:
                         phase="completed",
                         message="页码校准已生效",
                     )
-                except (
-                    UserFacingError,
-                    OSError,
-                    ValueError,
-                    RuntimeError,
-                    sqlite3.Error,
-                    json.JSONDecodeError,
-                ) as exc:
+                except Exception as exc:
                     self._import_jobs.update_import_job(
                         job_id,
                         status="failed",
@@ -228,14 +221,7 @@ class PageMappingCoordinator:
                     phase="completed",
                     message="自动页码映射已接受",
                 )
-        except (
-            UserFacingError,
-            OSError,
-            ValueError,
-            RuntimeError,
-            sqlite3.Error,
-            json.JSONDecodeError,
-        ) as exc:
+        except Exception as exc:
             if job_registered:
                 self._import_jobs.update_import_job(
                     job_id,

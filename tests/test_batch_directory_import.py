@@ -813,6 +813,215 @@ class BatchDirectoryImportTests(unittest.TestCase):
                     finally:
                         connection.close()
                     self.assertEqual(indexed_pdf, 1)
+                    self.assertFalse(
+                        (root / "corpus" / "raw_docx" / document.name).exists()
+                    )
+                    self.assertTrue(document.is_file())
+                finally:
+                    if server is not None:
+                        server.shutdown()
+                        server.server_close()
+                    if handler is not None:
+                        handler.close_runtime()
+                    os.chdir(previous_cwd)
+
+    def test_failed_bad_docx_and_epub_do_not_block_other_pdf_calibration(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "app"
+            source_dir = Path(temp_dir) / "library"
+            (root / "data").mkdir(parents=True)
+            (root / "config").mkdir(parents=True)
+            source_dir.mkdir()
+            paper = source_dir / "healthy.pdf"
+            good_docx = source_dir / "good.docx"
+            bad_docx = source_dir / "broken.docx"
+            bad_epub = source_dir / "missing-spine.epub"
+            write_native_pdf(paper, "CALIBRATE-OK")
+            write_test_docx(good_docx, "正常文档内容应该保留。")
+            bad_docx.write_bytes(b"not a zip file")
+            with zipfile.ZipFile(bad_epub, "w") as archive:
+                archive.writestr(
+                    "META-INF/container.xml",
+                    '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>',
+                )
+                archive.writestr(
+                    "OEBPS/content.opf",
+                    '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf">'
+                    '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Broken</dc:title></metadata>'
+                    '<manifest><item id="c1" href="missing.xhtml" media-type="application/xhtml+xml"/></manifest>'
+                    '<spine><itemref idref="c1"/></spine></package>',
+                )
+            build_database({"metadata": {}}, root / "data" / "index.sqlite3")
+            (root / "config" / "pdf_imports.json").write_text(
+                '{"documents": []}',
+                encoding="utf-8",
+            )
+            save_preferences(
+                {"scan_directories": [str(source_dir)]},
+                root / "config" / "preferences.json",
+            )
+
+            def extract_pdf_with_mapping(
+                path: Path,
+                runtime_root: Path,
+                config: dict[str, object],
+                parsed_dir: Path | None = None,
+            ) -> dict[str, list[dict[str, object]]]:
+                extracted = fake_native_extraction(
+                    path, runtime_root, config, parsed_dir
+                )
+                segments = (config.get("page_mapping") or {}).get("segments") or []
+                if segments:
+                    start = str(segments[0]["citation_page_start"])
+                    extracted["paragraphs"][0]["citation_page_start"] = start
+                    extracted["paragraphs"][0]["citation_page_end"] = start
+                    extracted["paragraphs"][0]["page_display"] = start
+                return extracted
+
+            previous_cwd = Path.cwd()
+            server = None
+            handler = None
+            with patch(
+                "src.me_finder.import_assembly.detect_imported_pdf",
+                return_value={
+                    "detected_pdf_type": "native_text",
+                    "pdf_page_count": 1,
+                },
+            ), patch(
+                "src.me_finder.import_assembly.extract_pdf_source",
+                side_effect=extract_pdf_with_mapping,
+            ), patch(
+                "src.me_finder.pdf.extractors.extract_pdf_source",
+                side_effect=extract_pdf_with_mapping,
+            ):
+                try:
+                    os.chdir(root)
+                    handler = make_handler(root / "data" / "index.sqlite3")
+                    handler.log_message = lambda *_args: None
+                    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+                    threading.Thread(
+                        target=server.serve_forever,
+                        daemon=True,
+                    ).start()
+                    base_url = f"http://127.0.0.1:{server.server_port}"
+
+                    response = self._post_json(
+                        base_url + "/api/import-local",
+                        {
+                            "paths": [
+                                str(paper),
+                                str(good_docx),
+                                str(bad_docx),
+                                str(bad_epub),
+                            ]
+                        },
+                    )
+                    statuses = self._wait_for_jobs(
+                        base_url,
+                        [str(job["job_id"]) for job in response["jobs"]],
+                    )
+                    by_name = {
+                        str(status["file_name"]): status for status in statuses
+                    }
+                    self.assertEqual(by_name[paper.name]["status"], "completed")
+                    self.assertEqual(by_name[good_docx.name]["status"], "completed")
+                    for bad_name in (bad_docx.name, bad_epub.name):
+                        self.assertEqual(by_name[bad_name]["status"], "failed")
+                        self.assertFalse(by_name[bad_name]["can_resume"])
+                        self.assertIn("文件解析失败", str(by_name[bad_name]["message"]))
+                        self.assertFalse(
+                            (root / "corpus" / "raw_docx" / bad_name).exists()
+                        )
+                    self.assertTrue(
+                        (root / "corpus" / "raw_docx" / good_docx.name).is_file()
+                    )
+                    self.assertTrue(bad_docx.is_file())
+                    self.assertTrue(bad_epub.is_file())
+
+                    # Also verify direct HTTP upload removes a failed DOCX copy.
+                    upload_request = Request(
+                        base_url + "/api/import",
+                        data=b"uploaded corrupt docx",
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "X-File-Name": "uploaded-broken.docx",
+                        },
+                        method="POST",
+                    )
+                    with urlopen(upload_request, timeout=5) as upload_response:
+                        uploaded = json.loads(
+                            upload_response.read().decode("utf-8")
+                        )
+                    upload_status = self._wait_for_jobs(
+                        base_url, [str(uploaded["job_id"])]
+                    )[0]
+                    self.assertEqual(upload_status["status"], "failed")
+                    self.assertFalse(upload_status["can_resume"])
+                    self.assertFalse(
+                        (root / "corpus" / "raw_docx" / "uploaded-broken.docx").exists()
+                    )
+                    self.assertTrue(
+                        (root / "corpus" / "raw_docx" / good_docx.name).is_file()
+                    )
+
+                    pdf_source_id = str(by_name[paper.name]["source_file_id"])
+                    calibrated = self._post_json(
+                        base_url + "/api/calibration",
+                        {
+                            "source_id": pdf_source_id,
+                            "segments": [
+                                {
+                                    "pdf_page_start": 0,
+                                    "pdf_page_end": 0,
+                                    "citation_page_start": "42",
+                                    "number_style": "arabic",
+                                }
+                            ],
+                        },
+                    )
+                    self.assertEqual(calibrated, {"ok": True, "rebuilt": True})
+
+                    # Pre-existing corrupt copies left by an older build must
+                    # also not block calibrating another PDF.
+                    (root / "corpus" / "raw_docx" / "legacy-bad.docx").write_bytes(
+                        b"corrupt legacy docx"
+                    )
+                    (root / "corpus" / "raw_docx" / "legacy-bad.epub").write_bytes(
+                        bad_epub.read_bytes()
+                    )
+                    with self.assertLogs(level="WARNING"):
+                        recalibrated = self._post_json(
+                            base_url + "/api/calibration",
+                            {
+                                "source_id": pdf_source_id,
+                                "segments": [
+                                    {
+                                        "pdf_page_start": 0,
+                                        "pdf_page_end": 0,
+                                        "citation_page_start": "99",
+                                        "number_style": "arabic",
+                                    }
+                                ],
+                            },
+                        )
+                    self.assertEqual(recalibrated, {"ok": True, "rebuilt": True})
+                    with closing(
+                        sqlite3.connect(root / "data" / "index.sqlite3")
+                    ) as connection:
+                        citation_page = connection.execute(
+                            "SELECT citation_page_start FROM paragraphs "
+                            "WHERE source_file_id = ?",
+                            (pdf_source_id,),
+                        ).fetchone()[0]
+                        word_count = connection.execute(
+                            "SELECT COUNT(*) FROM source_files "
+                            "WHERE source_type = 'word'"
+                        ).fetchone()[0]
+                    self.assertEqual(citation_page, "99")
+                    self.assertEqual(word_count, 1)
                 finally:
                     if server is not None:
                         server.shutdown()

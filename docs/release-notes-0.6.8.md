@@ -1,4 +1,4 @@
-2026-12-08: **0.6.8 有 macOS arm64 本地试用包，未正式发版。修复目录批量导入和 PDF 页码校准完成后的界面状态不同步。**
+2026-12-08: **0.6.8 有 macOS arm64 本地试用包，未正式发版。修复目录批量导入和 PDF 页码校准完成后的界面状态不同步；导入失败或取消后清理未入库副本，损坏的 Word/EPUB 不再中断整库重建。**
 
 # MEFinder 0.6.8
 
@@ -32,7 +32,10 @@
 - **`structured_reader.py` 单文件瘦身重构**：纯结构重构（保留全部 10 个外部符号与中文报错文案），抽出 `_open_source`、`_normalize_anchor_span`、`_read_window_slice`、`_shared_item_fields`、`_marx_engels_text`、`_payload_map` 与 `_matching_pdf_indices`，将 `bibliographic_metadata` 并入同一合并循环，复用已解析的 `CitationPageResolution` 消除每条记录重复调用 `resolve_citation_page` 一次；文件由 `1,166` 行降至 `648` 行（净删 **518 行 / `-44.4%`**，有效代码行 `1,047 → 542` / `-48.2%`，体积 `41,167 → 31,421 B` / `-23.7%`，AST 语句 `441 → 363` / `-17.7%`，最长行 137 字符），`tests/` 零改动。
 - **`persistence/` 跨文件重复收口（单源写入与 DDL 常量）**：纯结构去重（不压行、不删注释，SQLite `SCHEMA` 逐表/列/外键/索引等价）。① `persistence/index_build.py`（`263 → 264`）新增公开 `dict_rows` 与 `insert_source_files`，并为 `insert_remaining_index_rows` 增加可选 `source_id_override` 与 `replace_works` 参数；`persistence/source_replace.py`（`375 → 267`）直接复用它们消除 5 张表与 4 张附表的双份 `INSERT` 骨架，同时抽出内部 `_purge_source_rows` 与 `_refresh_metadata_totals` 收口替换/删除重复逻辑（保留 `works` `INSERT` 与不删作品组成员等既有差异）。② `persistence/index_schema.py`（`260 → 294`）沿用 `MATERIALS_SCHEMA` 范式导出 `DOCUMENT_GROUPS_TABLE_SQL`、`DOCUMENT_GROUP_MEMBERS_TABLE_SQL`、`DOCUMENT_GROUP_MEMBERS_INDEX_SQL`、`TEXT_ALIGNMENT_CORE_SCHEMA`、`TEXT_SEGMENT_PARAGRAPH_SPANS_TABLE_SQL` 与 `TEXT_SEGMENT_PARAGRAPH_SPANS_INDEX_SQL`；`persistence/schema_installers.py`（`455 → 353`）直接复用并保留全部存量 `ALTER TABLE` / 旧列迁移分支，不改动新库 `SCHEMA` 表集合。4 文件合计 `1,353 → 1,178` 行（净删 **175 行 / `-12.9%`**，有效代码行 `1,223 → 1,044`，`ruff format --line-length 100` 净删 **186 行 / `-13.7%`**，AST 节点 `4,202 → 3,512` / `-16.4%`，非空白字符 `42,903 → 36,345` / `-15.3%`，超 100 字符行 `34 → 8`，注释 `22 → 22` 全保留；两组跨文件 6 行重复窗口分别 `32 → 0` 与 `23 → 0`），同步收紧 `test_architecture_boundaries.py` 中 `persistence/source_replace.py` 行数上限 `380 → 280`。`0.6.8` 累计生产代码净删 **4,433 行**。
 - **可选并行测试入口与测试隔离修复（`scripts/run_tests_parallel.py`）**：修复 `test_alignment_progress.py` / `test_alignment_offline_boundary.py` 缺失 `begin_embedding_run()` 及 `test_alignment_offline_boundary.py` / `test_semantic_alignment_runtime.py` 在 `patch.dict("sys.modules", ...)` 中意外卸载 `numpy` C 扩展的两类顺序依赖；新增零依赖多进程 `unittest` 并行脚本（热缓存 10 核实测 `33.1s – 41.5s`，CI/发布仍保留原串行门禁）。
-- **验证基线**：`ruff check src tests scripts` 零告警；原生串行全量 `unittest discover -t . -s tests` **3,002 项通过**（`213.774s`，`skipped=75`），此前 `3a76e1f` 修复包 51 项 Chrome 用例已由 Codex 实测通过（本轮未改前端资产）。
+- **导入失败清理**：非 PDF 文本解析失败、取消或忽略任务后，删除对应未入库的 `corpus/raw_docx/` 副本；已入库文档、仍被其他任务引用或正在使用的目标不会被误删；重启后仍保留原始失败信息，可重新选择文件导入。
+- **整库重建容错**：重建索引时遇到损坏或不可读的 Word/EPUB 语料，跳过该文件并在审计结果中标记 `word_import_failed` 告警，其余文档继续完成重建；若同时存在原文缺失等致命问题，仍整体失败并一并列出。
+- **页码校准任务异常**：校准与自动页码映射的后台任务把意外异常也记为任务失败并保留原始错误信息，不再让任务停留在处理中。
+- **验证基线**：`ruff check src tests scripts` 零告警；原生串行全量 `unittest discover -t . -s tests` **3,064 项通过**（`246.695s`，`skipped=81`，真实 Chrome 回归默认跳过），此前 `3a76e1f` 修复包 51 项 Chrome 用例已由 Codex 实测通过（本轮未改前端资产）。
 
 ## 实测数据（3.31 GB 真库副本 · 65 本书 / 63,994 段）
 

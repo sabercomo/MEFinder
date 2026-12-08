@@ -4,6 +4,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -503,6 +504,96 @@ class IndexPublicationGuardTests(unittest.TestCase):
                 self.build()
 
         self.assert_old_database_is_untouched(original_bytes)
+
+    @staticmethod
+    def _write_valid_docx(path: Path, body: str = "正常段落正文。") -> None:
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                f"<w:body><w:p><w:r><w:t>{body}</w:t></w:r></w:p></w:body></w:document>",
+            )
+
+    @staticmethod
+    def _write_missing_spine_epub(path: Path) -> None:
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(
+                "META-INF/container.xml",
+                '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>',
+            )
+            archive.writestr(
+                "OEBPS/content.opf",
+                '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Broken</dc:title></metadata>'
+                '<manifest><item id="c1" href="missing.xhtml" media-type="application/xhtml+xml"/></manifest>'
+                '<spine><itemref idref="c1"/></spine></package>',
+            )
+
+    def test_unindexed_corrupt_word_and_epub_do_not_block_full_rebuild(self) -> None:
+        good_docx = self.word_corpus / "good.docx"
+        self._write_valid_docx(good_docx, "保留的正常 Word 正文。")
+        self.write_pdf_config([])
+        initial = self.build()
+        good_id = str(initial["source_files"][0]["source_file_id"])
+
+        (self.word_corpus / "broken.docx").write_bytes(b"not a zip archive")
+        self._write_missing_spine_epub(self.word_corpus / "missing-spine.epub")
+
+        pdf_source = self.pdf_corpus / "healthy.pdf"
+        pdf_source.write_bytes(b"%PDF-1.4\n")
+        self.write_pdf_config(
+            [{"source_file_id": "pdf-healthy", "file_name": pdf_source.name}]
+        )
+        with patch(
+            "src.me_finder.indexer.extract_configured_pdfs",
+            return_value=self.empty_pdf_extraction("pdf-healthy"),
+        ), self.assertLogs(level="WARNING"):
+            rebuilt = self.build()
+
+        source_ids = {item["source_file_id"] for item in rebuilt["source_files"]}
+        self.assertEqual(source_ids, {good_id, "pdf-healthy"})
+        word_failures = [
+            issue
+            for issue in rebuilt["audit_issues"]
+            if issue.get("issue_type") == "word_import_failed"
+        ]
+        self.assertEqual(
+            {issue.get("file_name") for issue in word_failures},
+            {"broken.docx", "missing-spine.epub"},
+        )
+        for issue in word_failures:
+            self.assertEqual(issue.get("severity"), "warning")
+            self.assertNotIn("source_file_id", issue)
+
+    def test_corrupt_active_word_source_still_blocks_full_rebuild(self) -> None:
+        active_docx = self.word_corpus / "active.docx"
+        self._write_valid_docx(active_docx, "活动索引中的 Word 正文。")
+        self.write_pdf_config([])
+        initial = self.build()
+        active_id = str(initial["source_files"][0]["source_file_id"])
+        original_bytes = self.database_path.read_bytes()
+
+        active_docx.write_bytes(b"corrupted after indexing")
+        with patch("src.me_finder.indexer.extract_configured_pdfs") as extractor, self.assertLogs(
+            level="WARNING"
+        ):
+            with self.assertRaises(IncompleteIndexBuildError) as raised:
+                self.build()
+
+        extractor.assert_not_called()
+        issue_types = [issue.get("issue_type") for issue in raised.exception.audit_issues]
+        self.assertIn("word_source_set_incomplete", issue_types)
+        self.assertIn("word_import_failed", issue_types)
+        self.assertIn(active_id, str(raised.exception))
+        failure_issue = next(
+            issue
+            for issue in raised.exception.audit_issues
+            if issue.get("issue_type") == "word_import_failed"
+        )
+        self.assertEqual(failure_issue.get("severity"), "error")
+        self.assertEqual(self.database_path.read_bytes(), original_bytes)
 
 
 if __name__ == "__main__":

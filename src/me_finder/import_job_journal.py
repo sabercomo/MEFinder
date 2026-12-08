@@ -289,9 +289,20 @@ class ImportJobJournal:
                 )
                 target = Path(target_text).expanduser() if target_text else None
                 updates: Dict[str, object] = {}
-                if context["profile"].get("zotero_attachment_key"):
-                    # Zotero paths are transient. The resume path validates the
-                    # attachment identity and digest before a worker uses it.
+                terminal_text_failure = (
+                    not bool(context.get("is_pdf"))
+                    and str(record.get("status") or "").lower() == "failed"
+                    and record.get("can_resume") is False
+                    and not record.get("failure_stage")
+                    and str(record.get("phase") or "").lower() != "index_failed"
+                )
+                if (
+                    context["profile"].get("zotero_attachment_key")
+                    or terminal_text_failure
+                ):
+                    # Zotero paths are transient; rejected non-PDF copies are
+                    # deleted immediately after terminal parse failures while
+                    # keeping the original error message visible across restarts.
                     pass
                 elif target is None or not target.is_file():
                     updates = {

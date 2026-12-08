@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import sqlite3
 from datetime import datetime, timezone
@@ -12,8 +13,10 @@ from typing import Dict, List
 from .persistence.connection import connect_index
 from . import __version__
 from .database import ANCHOR_SPEC_VERSION, DEFAULT_DATABASE_PATH, build_database, load_database_index
+from .errors import UserFacingError
 from .extractors import (
     extract_source,
+    format_archive_read_error,
     is_marx_engels_volume_name,
     volume_number_from_name,
 )
@@ -429,8 +432,31 @@ def build_index(
     pdf_pages: List[Dict[str, object]] = []
     pdf_page_mappings: List[Dict[str, object]] = []
     pdf_import_runs: List[Dict[str, object]] = []
+    failed_word_issues: List[Dict[str, object]] = []
     for path in files:
-        extracted = extract_source(path, root)
+        try:
+            extracted = extract_source(path, root)
+        except Exception as exc:
+            label = path.suffix.lstrip(".").upper() or "文本"
+            detail = (
+                str(exc).strip()
+                if isinstance(exc, UserFacingError)
+                else format_archive_read_error(exc, label)
+            )
+            logging.warning(
+                "skipping unreadable corpus document %s during index rebuild: %s",
+                path.name,
+                detail,
+            )
+            failed_word_issues.append(
+                {
+                    "severity": "warning",
+                    "issue_type": "word_import_failed",
+                    "file_name": path.name,
+                    "message": f"{path.name}: {detail}",
+                }
+            )
+            continue
         mark_word_records(extracted)
         source_files.append(extracted["source_file"])
         volumes.append(extracted["volume"])
@@ -443,9 +469,15 @@ def build_index(
         source_files, existing_word_source_ids
     )
     if word_publication_issues:
+        fatal_word_failures = [
+            {**issue, "severity": "error"} for issue in failed_word_issues
+        ]
         # Missing Word originals are known before PDF extraction; fail without
         # consuming parser/API quota or touching either publication artifact.
-        raise IncompleteIndexBuildError(word_publication_issues)
+        raise IncompleteIndexBuildError(
+            [*word_publication_issues, *fatal_word_failures]
+        )
+    audit_issues.extend(failed_word_issues)
     if include_pdf:
         configured_pdfs, pdf_config_issue = _enabled_pdf_configs(
             Path(pdf_config_path)

@@ -20,7 +20,7 @@ from typing import (
 
 from ..app_context import AppPaths
 from ..bibliographic.metadata import metadata_missing_fields
-from ..document_file_store import pdf_file_stamp
+from ..document_file_store import indexed_document_path, pdf_file_stamp
 from ..extractors import extract_source, format_archive_read_error
 from ..import_job_journal import ImportJobJournal
 from ..import_queue import (
@@ -325,10 +325,13 @@ class ImportOrchestrator:
         self._job_lifecycle.ensure_not_cancelled(job_id)
 
     def finish_cancelled_import_job(self, job_id: str) -> None:
+        saved = self._job_store.job_and_context_snapshot(job_id)
         source_file_id = self._job_source_id(job_id)
         try:
             self._job_lifecycle.finish_cancelled_job(job_id)
         finally:
+            if saved is not None and self._job_store.job_snapshot(job_id) is None:
+                self._cleanup_failed_text_target(saved[1])
             if source_file_id:
                 self._release_parser_jobs(source_file_id=source_file_id)
 
@@ -533,6 +536,11 @@ class ImportOrchestrator:
                 retry_provider_name=None,
                 needs_provider_config=False,
                 message=f"文件解析失败：{detail}",
+            )
+            saved = self._job_store.job_and_context_snapshot(job_id)
+            self._cleanup_failed_text_target(
+                saved[1] if saved is not None else None,
+                exclude_job_id=job_id,
             )
             return
         prefix = "文件已解析，但" if parsed else ""
@@ -890,9 +898,49 @@ class ImportOrchestrator:
             ]
         )
 
+    def _target_is_indexed(self, resolved: Path) -> bool:
+        resolved_root = self._root.resolve()
+        raw_docx_root = resolved_root / "corpus" / "raw_docx"
+        for source in self._index_runtime.catalog().get("source_files", []):
+            if not isinstance(source, Mapping):
+                continue
+            candidate: Optional[Path] = None
+            if source.get("relative_path"):
+                try:
+                    candidate = indexed_document_path(resolved_root, source)
+                except OSError:
+                    candidate = None
+            elif source.get("source_type") == "word" and source.get("file_name"):
+                try:
+                    candidate = (
+                        raw_docx_root / str(source["file_name"])
+                    ).resolve()
+                except OSError:
+                    candidate = None
+            if candidate is not None and candidate == resolved:
+                return True
+        return False
+
+    def _cleanup_failed_text_target(
+        self,
+        context: Optional[Mapping[str, object]],
+        *,
+        exclude_job_id: Optional[str] = None,
+    ) -> None:
+        if not context or context.get("is_pdf"):
+            return
+        raw_target = context.get("target")
+        if raw_target:
+            self.cleanup_unreferenced_import_target(
+                Path(str(raw_target)),
+                exclude_job_id=exclude_job_id,
+            )
+
     def cleanup_unreferenced_import_target(
         self,
         candidate: Optional[Path],
+        *,
+        exclude_job_id: Optional[str] = None,
     ) -> bool:
         if candidate is None:
             return False
@@ -911,7 +959,9 @@ class ImportOrchestrator:
             config_path = self._root / "config" / "pdf_imports.json"
             with locked_import_config(config_path) as config:
                 with self._job_store.atomic():
-                    if self._job_store.target_is_referenced(resolved):
+                    if self._job_store.target_is_referenced(
+                        resolved, exclude_job_id=exclude_job_id
+                    ):
                         return False
                     for document in config.get("documents", []):
                         if not isinstance(document, dict):
@@ -935,7 +985,11 @@ class ImportOrchestrator:
                         return False
             return True
         with self._job_store.atomic():
-            if self._job_store.target_is_referenced(resolved):
+            if self._job_store.target_is_referenced(
+                resolved, exclude_job_id=exclude_job_id
+            ):
+                return False
+            if self._target_is_indexed(resolved):
                 return False
             try:
                 target.unlink(missing_ok=True)
@@ -1313,15 +1367,21 @@ class ImportOrchestrator:
         return transition.job
 
     def dismiss_import_job(self, job_id: str) -> str:
+        saved = self._job_store.job_and_context_snapshot(job_id)
         source_file_id = self._job_source_id(job_id)
         result = self._job_lifecycle.dismiss_job(job_id)
         # A cancelling job releases its parser jobs once the worker stops.
-        if (
-            result == "dismissed"
-            and source_file_id
-            and source_file_id not in self._job_store.known_source_ids()
-        ):
-            self._release_parser_jobs(source_file_id=source_file_id)
+        if result == "dismissed":
+            if (
+                saved is not None
+                and str(saved[0].get("status") or "") != "completed"
+            ):
+                self._cleanup_failed_text_target(saved[1])
+            if (
+                source_file_id
+                and source_file_id not in self._job_store.known_source_ids()
+            ):
+                self._release_parser_jobs(source_file_id=source_file_id)
         return result
 
     def begin_source_deletion(self, source_file_id: str) -> None:

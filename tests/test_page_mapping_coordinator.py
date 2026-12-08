@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import threading
 import unittest
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -666,6 +667,52 @@ class PageMappingCoordinatorTests(unittest.TestCase):
 
         self.assertEqual(jobs.registered, [])
         self.assertEqual(jobs.updates, [])
+
+    def test_manual_and_accept_rebuild_mark_job_failed_on_unexpected_error(
+        self,
+    ) -> None:
+        events: list[object] = []
+        config = ConfigHarness(events, self._config())
+        jobs = RecordingJobs(events)
+        jobs.rebuild_error = zipfile.BadZipFile("corrupt archive")
+        coordinator, _index, _jobs, _queries = self._coordinator(
+            events=events,
+            config=config,
+            jobs=jobs,
+        )
+        with self.assertRaises(zipfile.BadZipFile):
+            coordinator.apply_manual_page_mapping("pdf-one", [])
+        self.assertEqual(jobs.updates[-1][1]["status"], "failed")
+        self.assertIn("corrupt archive", str(jobs.updates[-1][1]["message"]))
+
+        index = RecordingIndex(
+            events,
+            source={
+                "pdf_profile": {
+                    "auto_page_mapping": {
+                        "applied_segments": [
+                            {
+                                "pdf_page_start": 0,
+                                "pdf_page_end": 0,
+                                "citation_page_start": "1",
+                            }
+                        ]
+                    }
+                }
+            },
+        )
+        accept_jobs = RecordingJobs(events)
+        accept_jobs.rebuild_error = zipfile.BadZipFile("corrupt archive")
+        accept_coordinator, _index, _jobs, _queries = self._coordinator(
+            events=events,
+            config=config,
+            index=index,
+            jobs=accept_jobs,
+        )
+        with self.assertRaises(zipfile.BadZipFile):
+            accept_coordinator.accept_auto_page_mapping("pdf-one")
+        self.assertEqual(accept_jobs.updates[-1][1]["status"], "failed")
+        self.assertIn("corrupt archive", str(accept_jobs.updates[-1][1]["message"]))
 
     @staticmethod
     def _event_name(event: object) -> object:

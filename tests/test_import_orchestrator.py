@@ -1656,6 +1656,154 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.assertIn("文件解析失败", status["message"])
         self.assertNotIn("文件已解析", status["message"])
 
+    def test_text_parse_failures_clean_up_unindexed_corpus_copies_and_keep_good_sibling(
+        self,
+    ) -> None:
+        raw_docx = self.root / "corpus" / "raw_docx"
+        raw_docx.mkdir(parents=True, exist_ok=True)
+        keep_docx = raw_docx / "keep.docx"
+        with zipfile.ZipFile(keep_docx, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body><w:p><w:r><w:t>healthy sibling</w:t></w:r></w:p></w:body></w:document>",
+            )
+        broken_epub = raw_docx / "missing-spine.epub"
+        with zipfile.ZipFile(broken_epub, "w") as archive:
+            archive.writestr(
+                "META-INF/container.xml",
+                '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>',
+            )
+            archive.writestr(
+                "OEBPS/content.opf",
+                '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Broken</dc:title></metadata>'
+                '<manifest><item id="c1" href="missing.xhtml" media-type="application/xhtml+xml"/></manifest>'
+                '<spine><itemref idref="c1"/></spine></package>',
+            )
+        broken_docx = raw_docx / "corrupt.docx"
+        broken_docx.write_bytes(b"not a zip file")
+
+        orchestrator = self._orchestrator()
+        first_docx_job = orchestrator.start_import_job(
+            broken_docx, {"detected_pdf_type": "docx"}, "docx-bad-1", False
+        )
+        epub_job = orchestrator.start_import_job(
+            broken_epub, {"detected_pdf_type": "epub"}, "epub-bad-1", False
+        )
+        self.queue.run_next()
+        self.queue.run_next()
+
+        self.assertFalse(broken_docx.exists())
+        self.assertFalse(broken_epub.exists())
+        self.assertTrue(keep_docx.is_file())
+        self.assertIn("文件解析失败", orchestrator.job_status(first_docx_job)["message"])
+        self.assertIn("文件解析失败", orchestrator.job_status(epub_job)["message"])
+
+        # Re-importing a corrupt copy with the same filename before dismissing
+        # the previous terminal failure must still delete the new copy.
+        broken_docx.write_bytes(b"still not a zip")
+        second_docx_job = orchestrator.start_import_job(
+            broken_docx, {"detected_pdf_type": "docx"}, "docx-bad-2", False
+        )
+        self.queue.run_next()
+        self.assertFalse(broken_docx.exists())
+        self.assertTrue(keep_docx.is_file())
+        self.assertFalse(orchestrator.job_status(second_docx_job)["can_resume"])
+
+        # Restart restoration must keep the real parse error instead of
+        # replacing it with "missing target".
+        restarted = self._orchestrator()
+        restored_by_id = {
+            str(item["job_id"]): item for item in restarted.resumable_import_jobs()
+        }
+        self.assertIn(
+            "DOCX 文件不是有效的 ZIP 容器",
+            str(restored_by_id[first_docx_job]["message"]),
+        )
+        self.assertIn(
+            "spine 资源不存在",
+            str(restored_by_id[epub_job]["message"]),
+        )
+        for job_id in (first_docx_job, epub_job, second_docx_job):
+            self.assertFalse(restored_by_id[job_id]["can_resume"])
+            self.assertNotIn(
+                "待恢复的原始文件不存在", str(restored_by_id[job_id]["message"])
+            )
+
+        # Never delete an already-indexed copy even if a job targeting it fails.
+        self.runtime.sources = [
+            {
+                "source_file_id": "docx-indexed-keep",
+                "source_type": "word",
+                "file_name": keep_docx.name,
+                "relative_path": f"corpus/raw_docx/{keep_docx.name}",
+            }
+        ]
+        with mock.patch(
+            "src.me_finder.application.import_orchestrator.extract_source",
+            side_effect=RuntimeError("boom"),
+        ):
+            keep_job = orchestrator.start_import_job(
+                keep_docx, {"detected_pdf_type": "docx"}, "docx-keep-recheck", False
+            )
+            self.queue.run_next()
+        self.assertEqual(orchestrator.job_status(keep_job)["status"], "failed")
+        self.assertTrue(keep_docx.is_file())
+
+    def test_cancelled_and_dismissed_unindexed_text_jobs_clean_up_corpus_copy(
+        self,
+    ) -> None:
+        raw_docx = self.root / "corpus" / "raw_docx"
+        raw_docx.mkdir(parents=True, exist_ok=True)
+        keep_docx = raw_docx / "keep.docx"
+        keep_docx.write_bytes(b"keep-me")
+        cancelled_docx = raw_docx / "cancelled.docx"
+        cancelled_docx.write_bytes(b"cancel-me")
+        dismissed_docx = raw_docx / "dismissed.docx"
+        dismissed_docx.write_bytes(b"dismiss-me")
+
+        orchestrator = self._orchestrator()
+        cancel_id = orchestrator.start_import_job(
+            cancelled_docx, {"detected_pdf_type": "docx"}, "docx-cancel", False
+        )
+        self.assertEqual(orchestrator.dismiss_import_job(cancel_id), "cancelling")
+        self.queue.run_next()
+        self.assertFalse(cancelled_docx.exists())
+        self.assertTrue(keep_docx.is_file())
+
+        self.queue.failure = ImportQueueFullError("queue full")
+        dismiss_id = orchestrator.start_import_job(
+            dismissed_docx, {"detected_pdf_type": "docx"}, "docx-dismiss", False
+        )
+        self.queue.failure = None
+        self.assertEqual(orchestrator.dismiss_import_job(dismiss_id), "dismissed")
+        self.assertFalse(dismissed_docx.exists())
+        self.assertTrue(keep_docx.is_file())
+
+        # Dismissing a stale failed job must not remove a later indexed file at
+        # the same path.
+        shared_docx = raw_docx / "reused.docx"
+        shared_docx.write_bytes(b"bad")
+        stale_id = orchestrator.start_import_job(
+            shared_docx, {"detected_pdf_type": "docx"}, "docx-stale", False
+        )
+        self.queue.run_next()
+        self.assertFalse(shared_docx.exists())
+        shared_docx.write_bytes(b"good-indexed-copy")
+        self.runtime.sources = [
+            {
+                "source_file_id": "docx-good-reused",
+                "source_type": "word",
+                "file_name": shared_docx.name,
+                "relative_path": f"corpus/raw_docx/{shared_docx.name}",
+            }
+        ]
+        self.assertEqual(orchestrator.dismiss_import_job(stale_id), "dismissed")
+        self.assertTrue(shared_docx.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

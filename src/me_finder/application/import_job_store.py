@@ -373,14 +373,30 @@ class ImportJobStore:
                 self._jobs.pop(job_id, None)
                 self._contexts.pop(job_id, None)
 
-    def target_is_referenced(self, target: Path) -> bool:
+    def target_is_referenced(
+        self,
+        target: Path,
+        *,
+        exclude_job_id: Optional[str] = None,
+    ) -> bool:
         resolved = Path(target).resolve()
         with self._lock:
-            return any(
-                Path(context.get("target") or "").resolve() == resolved
-                for context in self._contexts.values()
-                if context.get("target")
-            )
+            for job_id, context in self._contexts.items():
+                if exclude_job_id is not None and job_id == exclude_job_id:
+                    continue
+                raw_target = context.get("target")
+                if not raw_target:
+                    continue
+                job = self._jobs.get(job_id) or {}
+                if (
+                    not context.get("is_pdf")
+                    and str(job.get("status") or "") == "failed"
+                    and job.get("can_resume") is False
+                ):
+                    continue
+                if Path(raw_target).resolve() == resolved:
+                    return True
+            return False
 
     def _reserve_source_locked(self, source_file_id: str) -> None:
         if source_file_id in self._deleting_source_ids:

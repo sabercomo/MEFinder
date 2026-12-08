@@ -412,8 +412,23 @@ class ImportJobStoreTests(unittest.TestCase):
             )
 
             self.assertTrue(self.store.target_is_referenced(target))
+            self.assertFalse(
+                self.store.target_is_referenced(target, exclude_job_id="target")
+            )
+            self.store.update_job("target", {"can_resume": False})
+            self.assertFalse(self.store.target_is_referenced(target))
+            self.store.update_job("target", {"can_resume": True})
+            self.assertTrue(self.store.target_is_referenced(target))
             self.store.remove_job("target")
             self.assertFalse(self.store.target_is_referenced(target))
+
+            pdf_target = Path(temporary) / "paper.pdf"
+            pdf_target.write_bytes(b"%PDF")
+            self.store.add_import_job(
+                self.job("pdf-failed", "pdf-one", status="failed", can_resume=False),
+                self.context("pdf-one", pdf_target, is_pdf=True),
+            )
+            self.assertTrue(self.store.target_is_referenced(pdf_target))
 
 
 if __name__ == "__main__":

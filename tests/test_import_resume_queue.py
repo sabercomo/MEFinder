@@ -208,6 +208,46 @@ class ImportJobJournalTests(unittest.TestCase):
             self.assertIn("不存在", str(restored[0]["error"]))
             self.assertIn("不存在", str(restored[0]["message"]))
 
+    def test_startup_preserves_terminal_text_parse_failure_without_target(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            target = root / "broken.docx"
+            target.write_bytes(b"not a zip")
+            journal = ImportJobJournal(root / "jobs")
+            journal.save_job(
+                {
+                    "job_id": "bad-docx",
+                    "status": "processing",
+                    "phase": "stored",
+                    "file_name": target.name,
+                },
+                target=target,
+                source_file_id="docx-bad",
+                profile={"detected_pdf_type": "docx"},
+                is_pdf=False,
+            )
+            journal.update_job(
+                "bad-docx",
+                status="failed",
+                phase="failed",
+                failure_stage=None,
+                can_resume=False,
+                message="文件解析失败：DOCX 文件不是有效的 ZIP 容器。",
+            )
+            target.unlink()
+
+            restored = journal.load_startup_jobs()
+
+            self.assertEqual(len(restored), 1)
+            self.assertEqual(restored[0]["status"], "failed")
+            self.assertFalse(restored[0]["can_resume"])
+            self.assertEqual(
+                restored[0]["message"],
+                "文件解析失败：DOCX 文件不是有效的 ZIP 容器。",
+            )
+
     def test_startup_refuses_checkpoint_when_file_content_changed(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
