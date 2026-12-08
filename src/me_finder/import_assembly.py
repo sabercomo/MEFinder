@@ -89,7 +89,7 @@ def assemble_import(context: AppContext) -> ImportAssembly:
             rebuild_local_index(
                 runtime_root,
                 on_progress,
-                database_path=database_path,
+                database_path=database_path, published_text_only=True,
             )
         ),
         replace_source=lambda extracted, path, *, backup_existing: (

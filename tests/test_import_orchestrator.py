@@ -559,6 +559,7 @@ class ImportOrchestratorTests(unittest.TestCase):
         backup_path.write_bytes(b"backup")
         config_guard = threading.RLock()
         backup_in_restore = threading.Event()
+        register_attempted_mutation = threading.Event()
         register_attempted_config = threading.Event()
         registration_results: list[Tuple[Dict[str, object], str, Path]] = []
 
@@ -573,10 +574,20 @@ class ImportOrchestratorTests(unittest.TestCase):
             finally:
                 config_guard.release()
 
+        original_mutation = self.runtime.mutation
+
+        @contextmanager
+        def observed_mutation() -> Iterator[None]:
+            if threading.current_thread().name == "register-order":
+                register_attempted_mutation.set()
+            with original_mutation():
+                yield
+
         def restore(*_args: object, **_kwargs: object) -> Dict[str, object]:
             backup_in_restore.set()
-            if not register_attempted_config.wait(timeout=1):
-                raise RuntimeError("registration never attempted config lock")
+            if not register_attempted_mutation.wait(timeout=5):
+                raise RuntimeError("registration never attempted the index lock")
+            self.assertFalse(register_attempted_config.is_set())
             return {"count": 1}
 
         def register(*_args: object, **_kwargs: object) -> Dict[str, object]:
@@ -621,20 +632,21 @@ class ImportOrchestratorTests(unittest.TestCase):
         ), mock.patch(
             "src.me_finder.application.import_orchestrator.reuse_registered_pdf_copy",
             return_value=target,
-        ):
+        ), mock.patch.object(self.runtime, "mutation", observed_mutation):
             backup_thread.start()
-            self.assertTrue(backup_in_restore.wait(timeout=1))
+            self.assertTrue(backup_in_restore.wait(timeout=5))
             register_thread = threading.Thread(
                 target=register_target,
                 name="register-order",
                 daemon=True,
             )
             register_thread.start()
-            backup_thread.join(timeout=2)
-            register_thread.join(timeout=2)
+            backup_thread.join(timeout=10)
+            register_thread.join(timeout=10)
 
         self.assertFalse(backup_thread.is_alive())
         self.assertFalse(register_thread.is_alive())
+        self.assertTrue(register_attempted_config.is_set())
         self.assertEqual(registration_results[0][1], "pdf-registered-order")
         self.assertEqual(orchestrator.job_status(job_id)["status"], "completed")
         with self.assertRaisesRegex(UserFacingError, "正在准备导入"):
@@ -1479,7 +1491,7 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.assertEqual(len(self.runtime.replace_calls), 1)
         self.assertEqual(self.runtime.rebuild_calls, [])
 
-    def test_native_batch_finalization_cannot_complete_a_cancelled_job(self) -> None:
+    def test_native_batch_finalization_rejects_cancellation_after_publication(self) -> None:
         orchestrator = self._orchestrator()
         target = self._target("cancel-before-finalize.docx")
         job_id = orchestrator.start_native_import_batch(
@@ -1500,10 +1512,8 @@ class ImportOrchestratorTests(unittest.TestCase):
             source_file_id: str,
             is_pdf: bool,
         ) -> None:
-            self.assertEqual(
-                orchestrator.dismiss_import_job(current_job_id),
-                "cancelling",
-            )
+            with self.assertRaisesRegex(UserFacingError, "正在写入本地索引"):
+                orchestrator.dismiss_import_job(current_job_id)
             original_finalize(current_job_id, source_file_id, is_pdf)
 
         with mock.patch.object(
@@ -1513,7 +1523,7 @@ class ImportOrchestratorTests(unittest.TestCase):
         ):
             self.queue.run_next()
 
-        self.assertIsNone(orchestrator.job_status(job_id))
+        self.assertEqual(orchestrator.job_status(job_id)["status"], "completed")
         self.assertIsNone(self.journal.get_job(job_id))
 
     def test_permanent_mineru_failure_keeps_public_retry_fields(self) -> None:
@@ -1658,6 +1668,73 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.assertIsNone(status["failure_stage"])
         self.assertIn("文件解析失败", status["message"])
         self.assertNotIn("文件已解析", status["message"])
+
+    def test_text_parse_failure_is_not_visible_before_copy_cleanup(self) -> None:
+        raw_docx = self.root / "corpus" / "raw_docx"
+        raw_docx.mkdir(parents=True)
+        target = raw_docx / "bad.docx"
+        target.write_bytes(b"not a zip archive")
+        orchestrator = self._orchestrator()
+        job_id = orchestrator.start_import_job(
+            target, {"detected_pdf_type": "docx"}, "docx-bad", False,
+        )
+        cleanup = orchestrator.cleanup_unreferenced_import_target
+        states = []
+
+        def observe_cleanup(*args, **kwargs):
+            states.append(orchestrator.job_status(job_id)["status"])
+            self.assertTrue(target.is_file())
+            return cleanup(*args, **kwargs)
+
+        with mock.patch.object(
+            orchestrator, "cleanup_unreferenced_import_target",
+            side_effect=observe_cleanup,
+        ):
+            self.queue.run_next()
+
+        self.assertEqual(states, ["processing"])
+        self.assertEqual(orchestrator.job_status(job_id)["status"], "failed")
+        self.assertFalse(target.exists())
+
+    def test_text_index_retry_can_be_cancelled_before_publication(self) -> None:
+        raw_docx = self.root / "corpus" / "raw_docx"
+        raw_docx.mkdir(parents=True)
+        target = self._target("corpus/raw_docx/retry.docx")
+        orchestrator = self._orchestrator()
+        job_id = orchestrator.start_import_job(
+            target, {"detected_pdf_type": "docx"}, "docx-retry", False,
+        )
+        self.runtime.replace_failure = RuntimeError("database is locked")
+        self.queue.run_next()
+        self.assertTrue(orchestrator.job_status(job_id)["can_resume"])
+
+        self.runtime.replace_failure = None
+        orchestrator.resume_import_job(job_id)
+        self.assertEqual(orchestrator.dismiss_import_job(job_id), "cancelling")
+        self.queue.run_next()
+
+        self.assertIsNone(orchestrator.job_status(job_id))
+        self.assertEqual(len(self.runtime.replace_calls), 1)
+        self.assertFalse(target.exists())
+
+    def test_text_import_rejects_cancellation_after_single_source_publish_starts(self) -> None:
+        orchestrator = self._orchestrator()
+        target = self._target()
+        job_id = orchestrator.start_import_job(
+            target, {"detected_pdf_type": "docx"}, "docx-committing", False,
+        )
+        replace = self.runtime.replace_source
+
+        def publish(*args, **kwargs):
+            with self.assertRaisesRegex(UserFacingError, "正在写入本地索引"):
+                orchestrator.dismiss_import_job(job_id)
+            return replace(*args, **kwargs)
+
+        with mock.patch.object(self.runtime, "replace_source", side_effect=publish):
+            self.queue.run_next()
+
+        self.assertEqual(orchestrator.job_status(job_id)["status"], "completed")
+        self.assertEqual(len(self.runtime.replace_calls), 1)
 
     def test_text_parse_failures_clean_up_unindexed_corpus_copies_and_keep_good_sibling(
         self,

@@ -254,15 +254,25 @@ class ImportOrchestrator:
         job_id: str,
         extracted: Mapping[str, object],
         source_file_id: str,
+        *,
+        text_import: bool = False,
     ) -> None:
         """Publish an already parsed source without invoking any parser."""
 
-        self.update_import_job(
-            job_id,
-            phase="rebuilding_index",
-            message="正在把解析结果写入本地 SQLite 索引…",
-        )
-        with self._durable_operations.operation():
+        with self._durable_operations.operation(), self._index_runtime.mutation():
+            with self._job_store.atomic():
+                updates = {}
+                if text_import:
+                    self.ensure_import_not_cancelled(job_id)
+                    updates["source_file_id"] = source_file_id
+                self.update_import_job(
+                    job_id,
+                    phase="rebuilding_index",
+                    message="正在把解析结果写入本地 SQLite 索引…",
+                    **updates,
+                )
+                if text_import:
+                    self._job_store.update_context(job_id, {"text_publication_started": True})
             self._index_runtime.replace_source(
                 extracted,
                 source_file_id,
@@ -272,6 +282,7 @@ class ImportOrchestrator:
     def index_text_document(self, job_id: str, target: Path) -> str:
         """Parse and publish one DOCX/EPUB without rebuilding the whole library."""
 
+        self.ensure_import_not_cancelled(job_id)
         self.update_import_job(
             job_id,
             phase="text_parsing",
@@ -310,8 +321,7 @@ class ImportOrchestrator:
             "pdf_import_runs": [],
             "audit_issues": list(extracted.get("audit_issues", [])),
         }
-        self.update_import_job(job_id, source_file_id=source_file_id)
-        self.replace_imported_source(job_id, targeted, source_file_id)
+        self.replace_imported_source(job_id, targeted, source_file_id, text_import=True)
         return source_file_id
 
     def progress_import_job(self, job_id: str, update: Dict[str, object]) -> None:
@@ -522,6 +532,12 @@ class ImportOrchestrator:
             detail = str(exc).strip() or type(exc).__name__
             if not detail.endswith(("。", "！", "？")):
                 detail = f"{detail}。"
+            self.ensure_import_not_cancelled(job_id)
+            saved = self._job_store.job_and_context_snapshot(job_id)
+            self._cleanup_failed_text_target(
+                saved[1] if saved is not None else None,
+                exclude_job_id=job_id,
+            )
             self.update_import_job(
                 job_id,
                 status="failed",
@@ -536,11 +552,6 @@ class ImportOrchestrator:
                 retry_provider_name=None,
                 needs_provider_config=False,
                 message=f"文件解析失败：{detail}",
-            )
-            saved = self._job_store.job_and_context_snapshot(job_id)
-            self._cleanup_failed_text_target(
-                saved[1] if saved is not None else None,
-                exclude_job_id=job_id,
             )
             return
         prefix = "文件已解析，但" if parsed else ""

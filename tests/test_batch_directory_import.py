@@ -992,22 +992,23 @@ class BatchDirectoryImportTests(unittest.TestCase):
                     (root / "corpus" / "raw_docx" / "legacy-bad.epub").write_bytes(
                         bad_epub.read_bytes()
                     )
-                    with self.assertLogs(level="WARNING"):
-                        recalibrated = self._post_json(
-                            base_url + "/api/calibration",
-                            {
-                                "source_id": pdf_source_id,
-                                "segments": [
-                                    {
-                                        "pdf_page_start": 0,
-                                        "pdf_page_end": 0,
-                                        "citation_page_start": "99",
-                                        "number_style": "arabic",
-                                    }
-                                ],
-                            },
-                        )
+                    recalibrated = self._post_json(
+                        base_url + "/api/calibration",
+                        {
+                            "source_id": pdf_source_id,
+                            "segments": [
+                                {
+                                    "pdf_page_start": 0,
+                                    "pdf_page_end": 0,
+                                    "citation_page_start": "99",
+                                    "number_style": "arabic",
+                                }
+                            ],
+                        },
+                    )
                     self.assertEqual(recalibrated, {"ok": True, "rebuilt": True})
+                    self.assertTrue((root / "corpus" / "raw_docx" / "legacy-bad.docx").is_file())
+                    self.assertTrue((root / "corpus" / "raw_docx" / "legacy-bad.epub").is_file())
                     with closing(
                         sqlite3.connect(root / "data" / "index.sqlite3")
                     ) as connection:
@@ -1030,7 +1031,7 @@ class BatchDirectoryImportTests(unittest.TestCase):
                         handler.close_runtime()
                     os.chdir(previous_cwd)
 
-    def test_cancelling_text_import_during_full_rebuild_does_not_orphan_indexed_record(
+    def test_cancelling_text_import_during_full_rebuild_does_not_publish_it(
         self,
     ) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -1175,8 +1176,8 @@ class BatchDirectoryImportTests(unittest.TestCase):
                     docx_job_id = str(docx_resp["jobs"][0]["job_id"])
                     self.assertTrue(docx_worker_paused.wait(timeout=5))
 
-                    # Start a full rebuild via PDF calibration; pause right after
-                    # build_index has already extracted corpus/raw_docx/concurrent.docx.
+                    # Pause calibration after the indexer has enumerated the
+                    # text corpus, when the pending DOCX copy is already on disk.
                     pause_rebuild_pdf = True
                     calibration_result: list[dict[str, object]] = []
                     calibration_errors: list[BaseException] = []
@@ -1227,7 +1228,8 @@ class BatchDirectoryImportTests(unittest.TestCase):
                     self.assertTrue(cleanup_finished.wait(timeout=5))
 
                     stored_copy = root / "corpus" / "raw_docx" / concurrent_docx.name
-                    self.assertTrue(stored_copy.is_file())
+                    self.assertFalse(stored_copy.exists())
+                    self.assertTrue(concurrent_docx.is_file())
                     with closing(
                         sqlite3.connect(root / "data" / "index.sqlite3")
                     ) as connection:
@@ -1236,17 +1238,12 @@ class BatchDirectoryImportTests(unittest.TestCase):
                             "WHERE source_type = 'word' AND file_name = ?",
                             (concurrent_docx.name,),
                         ).fetchone()
-                    self.assertIsNotNone(row)
-                    docx_source_id = str(row[0])
-
-                    # Opening the original indexed file must succeed (not 404).
-                    with urlopen(
-                        f"{base_url}/source/{docx_source_id}", timeout=5
-                    ) as source_resp:
-                        self.assertEqual(source_resp.status, 200)
-                        self.assertEqual(
-                            source_resp.read(), concurrent_docx.read_bytes()
-                        )
+                    self.assertIsNone(row)
+                    search = self._post_json(
+                        base_url + "/api/search",
+                        {"query": "并发取消与整库重建竞态验证唯一正文片段", "mode": "exact"},
+                    )
+                    self.assertEqual(search["total"], 0)
 
                     # A subsequent full rebuild must also succeed without
                     # word_source_set_incomplete.
