@@ -32,7 +32,12 @@ def validate_foreign_references(connection: sqlite3.Connection,
         "works": ("work_id", (
             ("works", "parent_work_id"), ("toc_entries", "work_id"),
             ("paragraphs", "work_id"), ("page_anchors", "work_id"),
-        ), "SELECT w.work_id, v.source_file_id FROM works w LEFT JOIN volumes v ON v.volume_id=w.volume_id WHERE w.work_id IN ({})"),
+        ), (
+            # A legacy volume may have no typed owner while its work declares one.
+            "SELECT w.work_id, COALESCE(NULLIF(v.source_file_id, ''), "
+            "CASE WHEN json_valid(w.payload_json) THEN json_extract(w.payload_json, '$.source_file_id') END) "
+            "FROM works w LEFT JOIN volumes v ON v.volume_id=w.volume_id WHERE w.work_id IN ({})"
+        )),
         "paragraphs": ("paragraph_id", (
             ("page_anchors", "start_paragraph_id"), ("page_anchors", "end_paragraph_id"),
             ("page_anchors", "paragraph_id"),

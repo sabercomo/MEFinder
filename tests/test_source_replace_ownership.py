@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -188,3 +189,82 @@ class SourceReplaceOwnershipTests(unittest.TestCase):
             ).fetchone()
             self.assertEqual(typed, "legacy-null")
             self.assertIsNone(json.loads(payload)["source_file_id"])
+
+
+    def test_foreign_work_payload_owner_is_used_if_legacy_volume_owner_is_unknown(self) -> None:
+        for owner in (None, ""):
+            with self.subTest(volume_owner=owner):
+                legacy = source_rows(f"legacy-{owner!r}")
+                legacy["volumes"][0]["source_file_id"] = owner
+                legacy["works"][0]["source_file_id"] = legacy["source_files"][0]["source_file_id"]
+                self.replace(legacy)
+                replacement = source_rows("A", "must never be published")
+                replacement["paragraphs"][0]["work_id"] = legacy["works"][0]["work_id"]
+                before = self.snapshot(self.db)
+                with self.assertRaisesRegex(ValueError, r"paragraphs.*work_id.*belongs to"):
+                    self.replace(replacement)
+                self.assertEqual(self.snapshot(self.db), before)
+
+    def test_work_with_no_declared_legacy_owner_is_not_reclassified(self) -> None:
+        legacy = source_rows("legacy")
+        del legacy["volumes"][0]["source_file_id"]
+        self.replace(legacy)
+        replacement = source_rows("A", "legacy work is allowed")
+        replacement["paragraphs"][0]["work_id"] = "legacy-W"
+        self.replace(replacement)
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT work_id FROM paragraphs WHERE paragraph_id='A-P'"
+            ).fetchone(), ("legacy-W",))
+
+    def diagnostic_findings(self) -> set[tuple[str, str]]:
+        """Execute the shipped SQL script against the same schema as the app."""
+        script = Path(__file__).resolve().parents[1] / "docs/issues/source-replace-ownership-readonly.sql"
+        with self.db.open("rb") as stream:
+            before = hashlib.file_digest(stream, "sha256").hexdigest()
+        pending = ""
+        findings = set()
+        with closing(sqlite3.connect(f"{self.db.as_uri()}?mode=ro", uri=True)) as connection:
+            for line in script.read_text(encoding="utf-8").splitlines(keepends=True):
+                pending += line
+                if sqlite3.complete_statement(pending):
+                    findings.update((row[0], str(row[1])) for row in connection.execute(pending))
+                    pending = ""
+            self.assertEqual(connection.execute("PRAGMA query_only").fetchone(), (1,))
+        with self.db.open("rb") as stream:
+            self.assertEqual(hashlib.file_digest(stream, "sha256").hexdigest(), before)
+        self.assertFalse(pending.strip())
+        return findings
+
+    def test_readonly_diagnostics_accept_a_healthy_index_and_legacy_anchor_alias(self) -> None:
+        self.assertFalse(self.diagnostic_findings())
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute(
+                "UPDATE page_anchors SET paragraph_id=NULL, payload_json=? WHERE paragraph_id='A-P'",
+                (json.dumps({"source_file_id": "A", "paragraph_id": "A-P", "end_paragraph_id": "A-P"}),),
+            )
+        self.assertFalse(self.diagnostic_findings())
+
+    def test_readonly_diagnostics_find_legacy_work_owner_and_cross_source_anchor(self) -> None:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("UPDATE volumes SET source_file_id=NULL, payload_json='{}' WHERE volume_id='B-V'")
+            connection.execute(
+                "UPDATE works SET payload_json=? WHERE work_id='B-W'",
+                (json.dumps({"source_file_id": "B", "volume_id": "B-V"}),),
+            )
+            connection.execute(
+                "UPDATE paragraphs SET work_id='B-W', payload_json=? WHERE paragraph_id='A-P'",
+                (json.dumps({"source_file_id": "A", "volume_id": "A-V", "work_id": "B-W"}),),
+            )
+            connection.execute(
+                "UPDATE page_anchors SET payload_json=? WHERE paragraph_id='A-P'",
+                (json.dumps({"source_file_id": "A", "start_paragraph_id": "A-P", "end_paragraph_id": "B-P"}),),
+            )
+            anchor_id = str(connection.execute(
+                "SELECT row_id FROM page_anchors WHERE paragraph_id='A-P'"
+            ).fetchone()[0])
+        self.assertTrue({
+            ("unknown_direct_owner", "volumes"),
+            ("paragraph_foreign_work", "A-P"),
+            ("anchor_foreign_end", anchor_id),
+        } <= self.diagnostic_findings())

@@ -37,3 +37,10 @@ sqlite3 -readonly /path/to/consistent-copy.sqlite3 < docs/issues/source-replace-
 脚本只查询，区分明确冲突、悬空、旧格式未知。输出是候选异常，不是自动修复指令。即使没有输出，也无法证明原件归属正确（例如 typed 与 JSON 同时指向同一个错误但确实存在的文献）。以原件或可靠备份确认后再在副本验证修复方案。
 
 复审证据见 [#28 补充评论](https://github.com/sabercomo/MEFinder/issues/28#issuecomment-7494972505)。精简 SQLite 模型中 11 个间接异源场景被当前逻辑接受、被候选校验拦截，7 类直接异源拒绝保持，8 个诊断场景通过；这些不是完整仓库实测结果。新增仓库回归测试及全量门禁需在合并前运行。
+
+
+## 2026-12-08：旧版作品归属复测
+
+**已证实。** [PR #29](https://github.com/sabercomo/MEFinder/pull/29) 在完整仓库的 SQLite 夹具上拦截了复审所列的 11 种异源写入。但旧卷归属为空时，PR 只查卷，仍会接受对另一文献作品的引用，即使作品 JSON 明示了归属。见 `test_foreign_work_payload_owner_is_used_if_legacy_volume_owner_is_unknown`。
+
+单源替换仍以卷的 typed 归属为先；卷归属未知时才查作品 JSON。两者都未声明归属时维持旧行为。只读诊断对作品引用采用相同规则；回归在真实索引 schema 上覆盖健康库、旧版锚点别名和异源记录，并校验查询前后库文件的 SHA-256 不变。

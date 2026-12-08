@@ -25,6 +25,11 @@ UNION ALL SELECT 'typed_payload_owner_conflict', tab, id, owner, payload_owner F
 UNION ALL SELECT 'invalid_payload_json', tab, id, owner, NULL FROM checked WHERE NOT json_valid(raw);
 
 -- Paragraph references: a correct volume does not prove a correct work.
+WITH work_owners AS (
+  SELECT w.work_id, w.volume_id, COALESCE(NULLIF(v.source_file_id,''),
+    CAST(json_extract(CASE WHEN json_valid(w.payload_json) THEN w.payload_json ELSE '{}' END,'$.source_file_id') AS TEXT)) AS owner
+  FROM works w LEFT JOIN volumes v ON v.volume_id=w.volume_id
+)
 SELECT 'paragraph_missing_volume' AS finding, p.paragraph_id, p.source_file_id, p.volume_id, NULL AS related_owner
 FROM paragraphs p LEFT JOIN volumes v ON v.volume_id=p.volume_id
 WHERE p.volume_id IS NOT NULL AND p.volume_id<>'' AND v.volume_id IS NULL
@@ -34,29 +39,31 @@ WHERE v.source_file_id IS NOT NULL AND v.source_file_id<>'' AND p.source_file_id
 UNION ALL SELECT 'paragraph_missing_work',p.paragraph_id,p.source_file_id,p.work_id,NULL
 FROM paragraphs p LEFT JOIN works w ON w.work_id=p.work_id
 WHERE p.work_id IS NOT NULL AND p.work_id<>'' AND w.work_id IS NULL
-UNION ALL SELECT 'paragraph_foreign_work',p.paragraph_id,p.source_file_id,p.work_id,v.source_file_id
-FROM paragraphs p JOIN works w ON w.work_id=p.work_id JOIN volumes v ON v.volume_id=w.volume_id
-WHERE v.source_file_id IS NOT NULL AND v.source_file_id<>'' AND p.source_file_id<>v.source_file_id
+UNION ALL SELECT 'paragraph_foreign_work',p.paragraph_id,p.source_file_id,p.work_id,w.owner
+FROM paragraphs p JOIN work_owners w ON w.work_id=p.work_id
+WHERE w.owner IS NOT NULL AND w.owner<>'' AND p.source_file_id<>w.owner
 UNION ALL SELECT 'paragraph_work_volume_conflict',p.paragraph_id,p.source_file_id,p.work_id,w.volume_id
 FROM paragraphs p JOIN works w ON w.work_id=p.work_id
 WHERE p.volume_id IS NOT NULL AND p.volume_id<>'' AND w.volume_id IS NOT NULL AND w.volume_id<>'' AND p.volume_id<>w.volume_id;
 
 -- Catalog rows and TOC references, including owners held only in JSON.
-WITH wr AS (
-  SELECT w.*,v.source_file_id AS owner,v.volume_id AS found_volume,
+WITH work_rows AS (
+  SELECT w.*,v.source_file_id AS volume_owner,v.volume_id AS found_volume,
     CAST(json_extract(CASE WHEN json_valid(w.payload_json) THEN w.payload_json ELSE '{}' END,'$.source_file_id') AS TEXT) AS payload_owner,
     CAST(json_extract(CASE WHEN json_valid(w.payload_json) THEN w.payload_json ELSE '{}' END,'$.parent_work_id') AS TEXT) AS parent_id
   FROM works w LEFT JOIN volumes v ON v.volume_id=w.volume_id
+), wr AS (
+  SELECT *, COALESCE(NULLIF(volume_owner,''),payload_owner) AS owner FROM work_rows
 ), tr AS (
-  SELECT t.*,v.source_file_id AS volume_owner,wv.source_file_id AS work_owner,v.volume_id AS found_volume,w.work_id AS found_work,w.volume_id AS work_volume,
+  SELECT t.*,v.source_file_id AS volume_owner,w.owner AS work_owner,v.volume_id AS found_volume,w.work_id AS found_work,w.volume_id AS work_volume,
     CAST(json_extract(CASE WHEN json_valid(t.payload_json) THEN t.payload_json ELSE '{}' END,'$.source_file_id') AS TEXT) AS payload_owner
   FROM toc_entries t LEFT JOIN volumes v ON v.volume_id=t.volume_id
-  LEFT JOIN works w ON w.work_id=t.work_id LEFT JOIN volumes wv ON wv.volume_id=w.volume_id
+  LEFT JOIN wr w ON w.work_id=t.work_id
 )
 SELECT 'work_missing_volume' AS finding, work_id AS record_id, volume_id AS ref, owner, payload_owner FROM wr
 WHERE volume_id IS NOT NULL AND volume_id<>'' AND found_volume IS NULL
-UNION ALL SELECT 'work_payload_owner_conflict', work_id,volume_id,owner,payload_owner FROM wr
-WHERE owner IS NOT NULL AND owner<>'' AND payload_owner IS NOT NULL AND payload_owner<>'' AND owner<>payload_owner
+UNION ALL SELECT 'work_payload_owner_conflict', work_id,volume_id,volume_owner,payload_owner FROM wr
+WHERE volume_owner IS NOT NULL AND volume_owner<>'' AND payload_owner IS NOT NULL AND payload_owner<>'' AND volume_owner<>payload_owner
 UNION ALL SELECT 'work_missing_parent', c.work_id,c.parent_id,c.owner,NULL FROM wr c LEFT JOIN wr p ON p.work_id=c.parent_id
 WHERE c.parent_id IS NOT NULL AND c.parent_id<>'' AND p.work_id IS NULL
 UNION ALL SELECT 'work_foreign_parent', c.work_id,c.parent_id,c.owner,p.owner FROM wr c JOIN wr p ON p.work_id=c.parent_id
