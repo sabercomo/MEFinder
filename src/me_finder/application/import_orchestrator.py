@@ -900,14 +900,19 @@ class ImportOrchestrator:
 
     def _target_is_indexed(self, resolved: Path) -> bool:
         resolved_root = self._root.resolve()
-        raw_docx_root = resolved_root / "corpus" / "raw_docx"
+        raw_docx_root = (resolved_root / "corpus" / "raw_docx").resolve()
         for source in self._index_runtime.catalog().get("source_files", []):
             if not isinstance(source, Mapping):
                 continue
             candidate: Optional[Path] = None
-            if source.get("relative_path"):
+            raw_relative = str(source.get("relative_path") or "").strip()
+            if raw_relative:
                 try:
                     candidate = indexed_document_path(resolved_root, source)
+                    if candidate is None:
+                        direct = (resolved_root / Path(raw_relative)).resolve()
+                        if raw_docx_root in direct.parents:
+                            candidate = direct
                 except OSError:
                     candidate = None
             elif source.get("source_type") == "word" and source.get("file_name"):
@@ -984,17 +989,36 @@ class ImportOrchestrator:
                     except OSError:
                         return False
             return True
+        try:
+            initial_stamp = pdf_file_stamp(target.lstat())
+        except OSError:
+            return False
         with self._job_store.atomic():
             if self._job_store.target_is_referenced(
                 resolved, exclude_job_id=exclude_job_id
             ):
                 return False
-            if self._target_is_indexed(resolved):
+        # Serialize non-PDF unlinks with index rebuilds/replacements so a
+        # cancelled or dismissed import cannot delete a corpus/raw_docx file
+        # that an in-flight build_index already scanned before publishing.
+        with self._index_runtime.mutation():
+            if getattr(self._index_runtime, "rebuilding", False) or getattr(
+                self._index_runtime, "closing", False
+            ):
                 return False
-            try:
-                target.unlink(missing_ok=True)
-            except OSError:
-                return False
+            with self._job_store.atomic():
+                if self._job_store.target_is_referenced(
+                    resolved, exclude_job_id=exclude_job_id
+                ):
+                    return False
+                if self._target_is_indexed(resolved):
+                    return False
+                try:
+                    if pdf_file_stamp(target.lstat()) != initial_stamp:
+                        return False
+                    target.unlink(missing_ok=True)
+                except OSError:
+                    return False
         return True
 
     def queue_import_job(

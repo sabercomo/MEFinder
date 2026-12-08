@@ -1030,6 +1030,252 @@ class BatchDirectoryImportTests(unittest.TestCase):
                         handler.close_runtime()
                     os.chdir(previous_cwd)
 
+    def test_cancelling_text_import_during_full_rebuild_does_not_orphan_indexed_record(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "app"
+            source_dir = Path(temp_dir) / "library"
+            (root / "data").mkdir(parents=True)
+            (root / "config").mkdir(parents=True)
+            source_dir.mkdir()
+            paper = source_dir / "healthy.pdf"
+            concurrent_docx = source_dir / "concurrent.docx"
+            write_native_pdf(paper, "CALIBRATE-CONCURRENT")
+            write_test_docx(
+                concurrent_docx,
+                "并发取消与整库重建竞态验证唯一正文片段。",
+            )
+            build_database({"metadata": {}}, root / "data" / "index.sqlite3")
+            (root / "config" / "pdf_imports.json").write_text(
+                '{"documents": []}',
+                encoding="utf-8",
+            )
+            save_preferences(
+                {"scan_directories": [str(source_dir)]},
+                root / "config" / "preferences.json",
+            )
+
+            docx_worker_paused = threading.Event()
+            release_docx_worker = threading.Event()
+            rebuild_scanned_docx = threading.Event()
+            release_rebuild = threading.Event()
+            cleanup_entered = threading.Event()
+            cleanup_finished = threading.Event()
+            pause_rebuild_pdf = False
+            for gate in (release_docx_worker, release_rebuild):
+                self.addCleanup(gate.set)
+
+            def extract_pdf_with_gate(
+                path: Path,
+                runtime_root: Path,
+                config: dict[str, object],
+                parsed_dir: Path | None = None,
+            ) -> dict[str, list[dict[str, object]]]:
+                if pause_rebuild_pdf:
+                    rebuild_scanned_docx.set()
+                    release_rebuild.wait()
+                extracted = fake_native_extraction(
+                    path, runtime_root, config, parsed_dir
+                )
+                segments = (config.get("page_mapping") or {}).get("segments") or []
+                if segments:
+                    start = str(segments[0]["citation_page_start"])
+                    extracted["paragraphs"][0]["citation_page_start"] = start
+                    extracted["paragraphs"][0]["citation_page_end"] = start
+                    extracted["paragraphs"][0]["page_display"] = start
+                return extracted
+
+            from src.me_finder.application.import_orchestrator import (
+                ImportOrchestrator,
+            )
+
+            original_index_text = ImportOrchestrator.index_text_document
+            original_cleanup = ImportOrchestrator.cleanup_unreferenced_import_target
+
+            def paused_index_text(
+                self_orch: ImportOrchestrator,
+                job_id: str,
+                target: Path,
+            ) -> str:
+                docx_worker_paused.set()
+                release_docx_worker.wait()
+                self_orch.ensure_import_not_cancelled(job_id)
+                return original_index_text(self_orch, job_id, target)
+
+            def tracked_cleanup(
+                self_orch: ImportOrchestrator,
+                candidate: Path | None,
+                *,
+                exclude_job_id: str | None = None,
+            ) -> bool:
+                is_target = (
+                    candidate is not None
+                    and Path(candidate).name == concurrent_docx.name
+                )
+                if is_target and rebuild_scanned_docx.is_set():
+                    cleanup_entered.set()
+                try:
+                    return original_cleanup(
+                        self_orch, candidate, exclude_job_id=exclude_job_id
+                    )
+                finally:
+                    if is_target and cleanup_entered.is_set():
+                        cleanup_finished.set()
+
+            previous_cwd = Path.cwd()
+            server = None
+            handler = None
+            with patch(
+                "src.me_finder.import_assembly.detect_imported_pdf",
+                return_value={
+                    "detected_pdf_type": "native_text",
+                    "pdf_page_count": 1,
+                },
+            ), patch(
+                "src.me_finder.import_assembly.extract_pdf_source",
+                side_effect=extract_pdf_with_gate,
+            ), patch(
+                "src.me_finder.pdf.extractors.extract_pdf_source",
+                side_effect=extract_pdf_with_gate,
+            ), patch.object(
+                ImportOrchestrator,
+                "index_text_document",
+                paused_index_text,
+            ), patch.object(
+                ImportOrchestrator,
+                "cleanup_unreferenced_import_target",
+                tracked_cleanup,
+            ):
+                try:
+                    os.chdir(root)
+                    handler = make_handler(root / "data" / "index.sqlite3")
+                    handler.log_message = lambda *_args: None
+                    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+                    threading.Thread(
+                        target=server.serve_forever,
+                        daemon=True,
+                    ).start()
+                    base_url = f"http://127.0.0.1:{server.server_port}"
+
+                    pdf_resp = self._post_json(
+                        base_url + "/api/import-local",
+                        {"paths": [str(paper)]},
+                    )
+                    pdf_status = self._wait_for_jobs(
+                        base_url, [str(pdf_resp["jobs"][0]["job_id"])]
+                    )[0]
+                    self.assertEqual(pdf_status["status"], "completed")
+                    pdf_source_id = str(pdf_status["source_file_id"])
+
+                    docx_resp = self._post_json(
+                        base_url + "/api/import-local",
+                        {"paths": [str(concurrent_docx)]},
+                    )
+                    docx_job_id = str(docx_resp["jobs"][0]["job_id"])
+                    self.assertTrue(docx_worker_paused.wait(timeout=5))
+
+                    # Start a full rebuild via PDF calibration; pause right after
+                    # build_index has already extracted corpus/raw_docx/concurrent.docx.
+                    pause_rebuild_pdf = True
+                    calibration_result: list[dict[str, object]] = []
+                    calibration_errors: list[BaseException] = []
+
+                    def run_calibration() -> None:
+                        try:
+                            calibration_result.append(
+                                self._post_json(
+                                    base_url + "/api/calibration",
+                                    {
+                                        "source_id": pdf_source_id,
+                                        "segments": [
+                                            {
+                                                "pdf_page_start": 0,
+                                                "pdf_page_end": 0,
+                                                "citation_page_start": "42",
+                                                "number_style": "arabic",
+                                            }
+                                        ],
+                                    },
+                                )
+                            )
+                        except BaseException as exc:  # pragma: no cover - test capture
+                            calibration_errors.append(exc)
+
+                    cal_thread = threading.Thread(target=run_calibration, daemon=True)
+                    cal_thread.start()
+                    self.assertTrue(rebuild_scanned_docx.wait(timeout=5))
+
+                    # Cancel the DOCX import while rebuild is still holding mutation().
+                    dismiss_resp = self._post_json(
+                        base_url + "/api/import-resume-dismiss",
+                        {"job_id": docx_job_id},
+                    )
+                    self.assertEqual(dismiss_resp["state"], "cancelling")
+                    release_docx_worker.set()
+                    self.assertTrue(cleanup_entered.wait(timeout=5))
+                    # Cleanup must wait until rebuild finishes publishing.
+                    self.assertFalse(cleanup_finished.wait(timeout=0.1))
+
+                    release_rebuild.set()
+                    cal_thread.join(timeout=5)
+                    self.assertFalse(cal_thread.is_alive())
+                    self.assertEqual(calibration_errors, [])
+                    self.assertEqual(
+                        calibration_result, [{"ok": True, "rebuilt": True}]
+                    )
+                    self.assertTrue(cleanup_finished.wait(timeout=5))
+
+                    stored_copy = root / "corpus" / "raw_docx" / concurrent_docx.name
+                    self.assertTrue(stored_copy.is_file())
+                    with closing(
+                        sqlite3.connect(root / "data" / "index.sqlite3")
+                    ) as connection:
+                        row = connection.execute(
+                            "SELECT source_file_id FROM source_files "
+                            "WHERE source_type = 'word' AND file_name = ?",
+                            (concurrent_docx.name,),
+                        ).fetchone()
+                    self.assertIsNotNone(row)
+                    docx_source_id = str(row[0])
+
+                    # Opening the original indexed file must succeed (not 404).
+                    with urlopen(
+                        f"{base_url}/source/{docx_source_id}", timeout=5
+                    ) as source_resp:
+                        self.assertEqual(source_resp.status, 200)
+                        self.assertEqual(
+                            source_resp.read(), concurrent_docx.read_bytes()
+                        )
+
+                    # A subsequent full rebuild must also succeed without
+                    # word_source_set_incomplete.
+                    pause_rebuild_pdf = False
+                    second_cal = self._post_json(
+                        base_url + "/api/calibration",
+                        {
+                            "source_id": pdf_source_id,
+                            "segments": [
+                                {
+                                    "pdf_page_start": 0,
+                                    "pdf_page_end": 0,
+                                    "citation_page_start": "77",
+                                    "number_style": "arabic",
+                                }
+                            ],
+                        },
+                    )
+                    self.assertEqual(second_cal, {"ok": True, "rebuilt": True})
+                finally:
+                    release_docx_worker.set()
+                    release_rebuild.set()
+                    if server is not None:
+                        server.shutdown()
+                        server.server_close()
+                    if handler is not None:
+                        handler.close_runtime()
+                    os.chdir(previous_cwd)
+
     def test_same_pdf_reimport_is_idempotent_across_different_names(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir) / "app"

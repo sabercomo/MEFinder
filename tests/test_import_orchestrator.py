@@ -1804,6 +1804,185 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.assertEqual(orchestrator.dismiss_import_job(stale_id), "dismissed")
         self.assertTrue(shared_docx.is_file())
 
+    def test_text_cancel_cleanup_waits_for_concurrent_rebuild_before_unlinking(
+        self,
+    ) -> None:
+        class _LockingIndexRuntime(_FakeIndexRuntime):
+            def __init__(self) -> None:
+                super().__init__()
+                self.lock = threading.RLock()
+                self.rebuilding = False
+                self.closing = False
+
+            @contextmanager
+            def mutation(self) -> Iterator[None]:
+                with self.lock:
+                    self.mutation_entries += 1
+                    yield
+
+        self.runtime = _LockingIndexRuntime()
+        raw_docx = self.root / "corpus" / "raw_docx"
+        raw_docx.mkdir(parents=True, exist_ok=True)
+        keep_docx = raw_docx / "keep.docx"
+        keep_docx.write_bytes(b"keep-sibling")
+        race_docx = raw_docx / "race.docx"
+        race_docx.write_bytes(b"valid-docx-bytes")
+        orchestrator = self._orchestrator()
+
+        job_id = orchestrator.start_import_job(
+            race_docx, {"detected_pdf_type": "docx"}, "docx-race", False
+        )
+        self.assertEqual(orchestrator.dismiss_import_job(job_id), "cancelling")
+
+        rebuild_entered = threading.Event()
+        allow_publish = threading.Event()
+        self.addCleanup(allow_publish.set)
+        cleanup_entered = threading.Event()
+        cleanup_done = threading.Event()
+        original_cleanup = orchestrator.cleanup_unreferenced_import_target
+
+        def tracked_cleanup(candidate: Path | None, *, exclude_job_id: str | None = None) -> bool:
+            cleanup_entered.set()
+            try:
+                return original_cleanup(candidate, exclude_job_id=exclude_job_id)
+            finally:
+                cleanup_done.set()
+
+        def run_rebuild() -> None:
+            with self.runtime.mutation():
+                self.runtime.rebuilding = True
+                rebuild_entered.set()
+                allow_publish.wait()
+                self.runtime.sources = [
+                    {
+                        "source_file_id": "docx-published-race",
+                        "source_type": "word",
+                        "file_name": race_docx.name,
+                        "relative_path": f"corpus/raw_docx/{race_docx.name}",
+                    }
+                ]
+                self.runtime.rebuilding = False
+
+        rebuild_thread = threading.Thread(target=run_rebuild, daemon=True)
+        rebuild_thread.start()
+        self.assertTrue(rebuild_entered.wait(timeout=5))
+
+        # Active referenced upload and already-missing target must not block on mutation().
+        active_docx = raw_docx / "active-upload.docx"
+        active_docx.write_bytes(b"active")
+        orchestrator.start_import_job(
+            active_docx, {"detected_pdf_type": "docx"}, "docx-active-upload", False
+        )
+        self.assertFalse(orchestrator.cleanup_unreferenced_import_target(active_docx))
+        self.assertFalse(
+            orchestrator.cleanup_unreferenced_import_target(raw_docx / "absent.docx")
+        )
+
+        with mock.patch.object(
+            orchestrator,
+            "cleanup_unreferenced_import_target",
+            side_effect=tracked_cleanup,
+        ):
+            cancel_thread = threading.Thread(
+                target=orchestrator.finish_cancelled_import_job,
+                args=(job_id,),
+                daemon=True,
+            )
+            cancel_thread.start()
+            self.assertTrue(cleanup_entered.wait(timeout=5))
+            # While rebuild holds mutation(), cleanup must not unlink race.docx.
+            self.assertFalse(cleanup_done.wait(timeout=0.1))
+            self.assertTrue(race_docx.is_file())
+
+            allow_publish.set()
+            rebuild_thread.join(timeout=5)
+            cancel_thread.join(timeout=5)
+
+        self.assertFalse(rebuild_thread.is_alive())
+        self.assertFalse(cancel_thread.is_alive())
+        self.assertTrue(race_docx.is_file())
+        self.assertTrue(keep_docx.is_file())
+
+        # When a concurrent rebuild fails and does NOT publish the file, cleanup
+        # still removes the cancelled copy once mutation() is released.
+        unindexed_docx = raw_docx / "unindexed-after-failed-rebuild.docx"
+        unindexed_docx.write_bytes(b"cancel-me")
+        failed_job_id = orchestrator.start_import_job(
+            unindexed_docx, {"detected_pdf_type": "docx"}, "docx-unindexed", False
+        )
+        self.assertEqual(orchestrator.dismiss_import_job(failed_job_id), "cancelling")
+        fail_entered = threading.Event()
+        release_fail = threading.Event()
+        self.addCleanup(release_fail.set)
+
+        def run_failed_rebuild() -> None:
+            with self.runtime.mutation():
+                self.runtime.rebuilding = True
+                fail_entered.set()
+                release_fail.wait()
+                self.runtime.rebuilding = False
+
+        fail_thread = threading.Thread(target=run_failed_rebuild, daemon=True)
+        fail_thread.start()
+        self.assertTrue(fail_entered.wait(timeout=5))
+        cancel_fail_thread = threading.Thread(
+            target=orchestrator.finish_cancelled_import_job,
+            args=(failed_job_id,),
+            daemon=True,
+        )
+        cancel_fail_thread.start()
+        release_fail.set()
+        fail_thread.join(timeout=5)
+        cancel_fail_thread.join(timeout=5)
+        self.assertFalse(unindexed_docx.exists())
+        self.assertTrue(keep_docx.is_file())
+
+        # Refuse to delete when index state is uncertain (rebuilding or closing).
+        guarded_docx = raw_docx / "guarded.docx"
+        guarded_docx.write_bytes(b"guarded")
+        self.runtime.rebuilding = True
+        self.assertFalse(orchestrator.cleanup_unreferenced_import_target(guarded_docx))
+        self.assertTrue(guarded_docx.is_file())
+        self.runtime.rebuilding = False
+        self.runtime.closing = True
+        self.assertFalse(orchestrator.cleanup_unreferenced_import_target(guarded_docx))
+        self.assertTrue(guarded_docx.is_file())
+        self.runtime.closing = False
+
+        # Refuse to delete if the file at that path was replaced while waiting.
+        replaced_docx = raw_docx / "replaced.docx"
+        replaced_docx.write_bytes(b"old-version")
+        hold_lock = threading.Event()
+        release_lock = threading.Event()
+        self.addCleanup(release_lock.set)
+
+        def swap_during_mutation() -> None:
+            with self.runtime.mutation():
+                hold_lock.set()
+                release_lock.wait()
+                replaced_docx.write_bytes(b"brand-new-upload-bytes")
+
+        swap_thread = threading.Thread(target=swap_during_mutation, daemon=True)
+        swap_thread.start()
+        self.assertTrue(hold_lock.wait(timeout=5))
+        cleanup_result: list[bool] = []
+        swap_cleanup = threading.Thread(
+            target=lambda: cleanup_result.append(
+                orchestrator.cleanup_unreferenced_import_target(replaced_docx)
+            ),
+            daemon=True,
+        )
+        swap_cleanup.start()
+        self.assertTrue(
+            # Give swap_cleanup a brief window to snapshot old-version before swapping.
+            not swap_cleanup.join(timeout=0.1) and swap_cleanup.is_alive()
+        )
+        release_lock.set()
+        swap_thread.join(timeout=5)
+        swap_cleanup.join(timeout=5)
+        self.assertEqual(cleanup_result, [False])
+        self.assertEqual(replaced_docx.read_bytes(), b"brand-new-upload-bytes")
+
 
 if __name__ == "__main__":
     unittest.main()
