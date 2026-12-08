@@ -148,6 +148,7 @@ def assemble_import(context: AppContext) -> ImportAssembly:
     document_imports = DocumentImportCoordinator(
         context.paths,
         import_orchestrator,
+        target_transition=index_runtime.mutation,
         detect_pdf=lambda path: detect_imported_pdf(path),
         copy_local=lambda runtime_root, path: copy_local_document(
             runtime_root,

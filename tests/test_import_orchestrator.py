@@ -27,6 +27,7 @@ from src.me_finder.application.import_orchestrator import (
     ImportJobCancelled as OrchestratorImportJobCancelled,
     ImportOrchestrator,
 )
+from src.me_finder.document_deletion import DocumentDeletionService
 from src.me_finder.import_job_journal import ImportJobJournal
 from src.me_finder.import_queue import ImportQueueFullError
 from src.me_finder.import_resume import sha256_file
@@ -44,14 +45,16 @@ class _FakeIndexRuntime:
         self.missing_source_ids: set[str] = set()
         self.replace_failure: Exception | None = None
         self.sources: List[Dict[str, object]] = []
+        self._mutation_lock = threading.RLock()
 
     def catalog(self) -> Dict[str, List[Dict[str, object]]]:
         return {"source_files": list(self.sources)}
 
     @contextmanager
     def mutation(self) -> Iterator[None]:
-        self.mutation_entries += 1
-        yield
+        with self._mutation_lock:
+            self.mutation_entries += 1
+            yield
 
     def rebuild(
         self,
@@ -1982,6 +1985,181 @@ class ImportOrchestratorTests(unittest.TestCase):
         swap_cleanup.join(timeout=5)
         self.assertEqual(cleanup_result, [False])
         self.assertEqual(replaced_docx.read_bytes(), b"brand-new-upload-bytes")
+
+
+    def test_stale_text_cleanup_waits_for_same_name_ingress_registration(self) -> None:
+        for route in ("local", "stream", "chunked"):
+            with self.subTest(route=route):
+                original = self._target(f"reused-{route}.docx")
+                original_bytes = original.read_bytes()
+                target = self.root / "corpus" / "raw_docx" / original.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"old corrupt file")
+                orchestrator = self._orchestrator()
+                old_id = orchestrator.start_import_job(
+                    target, {"detected_pdf_type": "docx"}, f"old-{route}", False
+                )
+                self.queue.run_next()
+                self.assertFalse(target.exists())
+
+                copied = threading.Event()
+                register = threading.Event()
+                cleanup_attempt = threading.Event()
+                cleanup_done = threading.Event()
+                errors: list[BaseException] = []
+                result: dict[str, object] = {}
+                original_mutation = self.runtime.mutation
+
+                @contextmanager
+                def observed_mutation() -> Iterator[None]:
+                    if threading.current_thread().name == "old-cleanup":
+                        cleanup_attempt.set()
+                    with original_mutation():
+                        yield
+
+                def pause_registration() -> None:
+                    self.assertEqual(target.read_bytes(), original_bytes)
+                    copied.set()
+                    if not register.wait(5):
+                        raise AssertionError("registration barrier timed out")
+
+                def capture(task: Callable[[], object]) -> None:
+                    try:
+                        task()
+                    except BaseException as exc:
+                        errors.append(exc)
+
+                def run_cleanup() -> None:
+                    try:
+                        self.assertEqual(orchestrator.dismiss_import_job(old_id), "dismissed")
+                    finally:
+                        cleanup_done.set()
+
+                with mock.patch.object(self.runtime, "mutation", observed_mutation):
+                    coordinator = DocumentImportCoordinator(
+                        self.paths, orchestrator, target_transition=self.runtime.mutation
+                    )
+                    original_start = coordinator._start_stored_import
+                    original_batch = orchestrator.start_native_import_batch
+
+                    def paused_start(*args, **kwargs):
+                        pause_registration()
+                        return original_start(*args, **kwargs)
+
+                    def paused_batch(items):
+                        if items:
+                            pause_registration()
+                        return original_batch(items)
+
+                    def run_import() -> None:
+                        if route == "local":
+                            result.update(
+                                coordinator.import_local([str(original)], [original.parent])
+                            )
+                        elif route == "stream":
+                            result.update(
+                                coordinator.import_stream(
+                                    original.name, len(original_bytes), io.BytesIO(original_bytes)
+                                )
+                            )
+                        else:
+                            session = coordinator.start_chunked(original.name, len(original_bytes))
+                            upload_id = str(session["upload_id"])
+                            coordinator.append_chunk(
+                                upload_id, 0, len(original_bytes), io.BytesIO(original_bytes)
+                            )
+                            result.update(coordinator.finish_chunked(upload_id))
+
+                    with mock.patch.object(
+                        coordinator, "_start_stored_import", side_effect=paused_start
+                    ), mock.patch.object(
+                        orchestrator, "start_native_import_batch", side_effect=paused_batch
+                    ):
+                        importer = threading.Thread(
+                            target=lambda: capture(run_import), daemon=True
+                        )
+                        cleaner = threading.Thread(
+                            target=lambda: capture(run_cleanup), name="old-cleanup", daemon=True
+                        )
+                        importer.start()
+                        try:
+                            self.assertTrue(copied.wait(5))
+                            cleaner.start()
+                            self.assertTrue(cleanup_attempt.wait(5))
+                            self.assertFalse(cleanup_done.is_set())
+                            self.assertEqual(target.read_bytes(), original_bytes)
+                        finally:
+                            register.set()
+                            importer.join(5)
+                            if cleaner.ident is not None:
+                                cleaner.join(5)
+                        self.assertFalse(importer.is_alive())
+                        self.assertFalse(cleaner.is_alive())
+
+                self.assertEqual(errors, [])
+                self.assertTrue(result.get("ok"))
+                if route == "local":
+                    self.assertEqual(result.get("errors"), [])
+                    self.assertEqual(len(result["jobs"]), 1)
+                    job_id = str(result["jobs"][0]["job_id"])
+                else:
+                    job_id = str(result["job_id"])
+                self.assertEqual(target.read_bytes(), original_bytes)
+                self.assertEqual(original.read_bytes(), original_bytes)
+                self.queue.run_next()
+                self.assertEqual(orchestrator.job_status(job_id)["status"], "completed")
+                self.assertTrue(target.is_file())
+
+    def test_same_name_text_import_waits_for_document_delete_rollback(self) -> None:
+        original = self._target("rollback.docx")
+        target = self.root / "corpus" / "raw_docx" / original.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"previous indexed copy")
+        orchestrator = self._orchestrator()
+        entered = threading.Event()
+        done = threading.Event()
+        errors: list[BaseException] = []
+        result: dict[str, object] = {}
+        original_mutation = self.runtime.mutation
+
+        @contextmanager
+        def observed_mutation() -> Iterator[None]:
+            entered.set()
+            with original_mutation():
+                yield
+
+        coordinator = DocumentImportCoordinator(
+            self.paths, orchestrator, target_transition=observed_mutation
+        )
+
+        def run_import() -> None:
+            try:
+                result.update(coordinator.import_local([str(original)], [original.parent]))
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                done.set()
+
+        importer = threading.Thread(target=run_import, daemon=True)
+        staged: list[tuple[Path, Path]] = []
+        with self.runtime.mutation():
+            DocumentDeletionService._stage(target, staged)
+            try:
+                importer.start()
+                self.assertTrue(entered.wait(5))
+                self.assertFalse(done.is_set())
+                self.assertFalse(target.exists())
+            finally:
+                self.assertEqual(DocumentDeletionService._restore_staged(staged), [])
+        importer.join(5)
+        self.assertFalse(importer.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(result.get("errors"), [])
+        self.assertEqual(len(result["jobs"]), 1)
+        self.assertEqual(target.read_bytes(), b"previous indexed copy")
+        copies = [path for path in target.parent.glob("*.docx") if path != target]
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].read_bytes(), original.read_bytes())
 
 
 if __name__ == "__main__":
