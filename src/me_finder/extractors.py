@@ -22,6 +22,7 @@ from typing import (
 from urllib.parse import unquote, urlsplit
 
 from .bibliographic.collection_metadata import infer_collection_metadata
+from .errors import UserFacingError
 from .import_resume import sha256_file
 from .normalization import (
     cn_volume_number,
@@ -741,6 +742,48 @@ def _epub_ncx_pages(
     return pages
 
 
+def _read_epub_package(archive: zipfile.ZipFile) -> Tuple[str, ET.Element]:
+    if sum(info.file_size for info in archive.infolist()) > EPUB_MAX_UNCOMPRESSED_BYTES:
+        raise ValueError("EPUB 解压后的内容超过 512 MB 限制。")
+    try:
+        container = ET.fromstring(archive.read("META-INF/container.xml"))
+    except KeyError as exc:
+        raise ValueError("EPUB 缺少 META-INF/container.xml。") from exc
+    rootfile = next(
+        (
+            element.get("full-path")
+            for element in container.iter()
+            if _xml_local_name(element.tag).lower() == "rootfile"
+            and element.get("full-path")
+        ),
+        None,
+    )
+    if not rootfile:
+        raise ValueError("EPUB container.xml 缺少 OPF 路径。")
+    opf_member, _fragment = _epub_href("", rootfile)
+    try:
+        opf = ET.fromstring(archive.read(opf_member))
+    except KeyError as exc:
+        raise ValueError("EPUB 的 OPF 文件不存在。") from exc
+    return opf_member, opf
+
+
+def validate_epub_package(path: Path) -> None:
+    """Reject unreadable EPUB containers or package metadata before queuing."""
+
+    try:
+        with zipfile.ZipFile(path) as archive:
+            _read_epub_package(archive)
+    except (zipfile.BadZipFile, ET.ParseError, ValueError) as exc:
+        if isinstance(exc, zipfile.BadZipFile):
+            detail = "EPUB 文件不是有效的 ZIP 容器"
+        elif isinstance(exc, ET.ParseError):
+            detail = "EPUB 的容器或书目信息不是有效的 XML"
+        else:
+            detail = str(exc).rstrip("。")
+        raise UserFacingError(f"{detail}，请换用有效的 EPUB 后重新导入。") from exc
+
+
 def extract_epub(path: Path, root: Path) -> Dict[str, object]:
     """Extract EPUB reading-order text and publisher-defined print pages."""
 
@@ -760,29 +803,7 @@ def extract_epub(path: Path, root: Path) -> Dict[str, object]:
     except zipfile.BadZipFile as exc:
         raise ValueError("EPUB 文件不是有效的 ZIP 容器。") from exc
     with archive:
-        if sum(info.file_size for info in archive.infolist()) > EPUB_MAX_UNCOMPRESSED_BYTES:
-            raise ValueError("EPUB 解压后的内容超过 512 MB 限制。")
-        try:
-            container = ET.fromstring(archive.read("META-INF/container.xml"))
-        except KeyError as exc:
-            raise ValueError("EPUB 缺少 META-INF/container.xml。") from exc
-        rootfile = next(
-            (
-                element.get("full-path")
-                for element in container.iter()
-                if _xml_local_name(element.tag).lower() == "rootfile"
-                and element.get("full-path")
-            ),
-            None,
-        )
-        if not rootfile:
-            raise ValueError("EPUB container.xml 缺少 OPF 路径。")
-        opf_member, _fragment = _epub_href("", rootfile)
-        try:
-            opf = ET.fromstring(archive.read(opf_member))
-        except KeyError as exc:
-            raise ValueError("EPUB 的 OPF 文件不存在。") from exc
-
+        opf_member, opf = _read_epub_package(archive)
         metadata = _epub_metadata(opf)
         manifest: Dict[str, Dict[str, str]] = {}
         for element in opf.iter():

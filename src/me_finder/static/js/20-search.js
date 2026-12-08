@@ -393,9 +393,32 @@
   global.addEventListener('mefinder-materials-change', refreshResultTags);
   global.addEventListener('focus', refreshResultTags);
 
+  let lastSearchRequest;
+  let searchPending = false;
+
   async function runSearch() {
     const query = document.getElementById('query').value.trim();
     if (!query) return;
+    lastSearchRequest = {
+      query, mode: searchStore.currentMode, limit: searchStore.limit, source_type: searchStore.sourceType,
+      ...(searchStore.groupId
+        ? {document_group_id: searchStore.groupId}
+        : {source_file_id: searchStore.documentId || null})
+    };
+    return renderSearch(lastSearchRequest);
+  }
+
+  function refreshSearchForSource(sourceId) {
+    if (!lastSearchRequest ||
+        (lastSearchRequest.source_file_id && lastSearchRequest.source_file_id !== sourceId)) return;
+    if (searchPending || searchStore.results.some(item => item.source_file_id === sourceId)) {
+      // 使用已提交的检索条件：输入框里可能有未提交的文字。
+      return renderSearch(lastSearchRequest, selectedResult());
+    }
+  }
+
+  async function renderSearch(request, selection) {
+    searchPending = true;
     const seq = ++searchStore.sequence;  // 只有最后一次发起的检索能写回结果，避免慢响应覆盖新结果
     const statusEl = document.getElementById('results-status');
     const listEl = document.getElementById('results-list');
@@ -412,12 +435,7 @@
       const resp = await MEFinderApi.fetch('/api/search', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(Object.assign(
-          {query, mode: searchStore.currentMode, limit: searchStore.limit, source_type: searchStore.sourceType},
-          searchStore.groupId
-            ? {document_group_id: searchStore.groupId}
-            : {source_file_id: searchStore.documentId || null}
-        ))
+        body: JSON.stringify(request)
       });
       const data = await resp.json();
       if (seq !== searchStore.sequence) return;  // 已有更新的检索发起，丢弃这次过期响应
@@ -439,11 +457,19 @@
       }
 
       listEl.replaceChildren(...searchStore.results.map((item, i) => resultRowNode(item, i)));
-      selectResult(0, false);
+      const index = selection ? searchStore.results.findIndex(item =>
+        item.source_file_id === selection.source_file_id &&
+        item.paragraph_id === selection.paragraph_id &&
+        item.match_start === selection.match_start && item.match_end === selection.match_end
+      ) : -1;
+      if (index < 0) selectResult(0, false);
+      else selectResult(index, false);
       refreshResultTags();
     } catch (err) {
       if (seq !== searchStore.sequence) return;
       statusEl.textContent = '检索失败：' + err.message;
+    } finally {
+      if (seq === searchStore.sequence) searchPending = false;
     }
   }
 
@@ -1221,6 +1247,8 @@
   global.renderSearchDocumentOptions = renderSearchDocumentOptions;
   global.updateSearchDocumentLabel = updateSearchDocumentLabel;
   global.runSearch = runSearch;
+  global.MEFinder = global.MEFinder || {};
+  global.MEFinder.refreshSearchForSource = refreshSearchForSource;
   global.showDetail = showDetail;
   global.selectedResult = selectedResult;
   global.setCitationStyle = setCitationStyle;

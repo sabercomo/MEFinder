@@ -33,6 +33,7 @@ from ..document_file_store import (
     document_storage_target,
     release_document_storage_target,
 )
+from ..extractors import validate_epub_package
 from ..import_config_store import (
     load_import_config,
     locked_import_config,
@@ -857,6 +858,8 @@ class DocumentImportCoordinator:
                 reserved_source_id = source_file_id
             else:
                 source_format = target.suffix.lower().lstrip(".")
+                if source_format == "epub":
+                    validate_epub_package(target)
                 profile = {"detected_pdf_type": source_format}
                 source_file_id = (
                     f"{source_format}-import-{uuid.uuid4().hex[:16]}"
@@ -987,6 +990,8 @@ class DocumentImportCoordinator:
                     item_reserved_source_id = source_file_id
                 else:
                     source_format = target.suffix.lower().lstrip(".")
+                    if source_format == "epub":
+                        validate_epub_package(target)
                     profile = {"detected_pdf_type": source_format}
                     source_file_id = (
                         f"{source_format}-import-{uuid.uuid4().hex[:16]}"

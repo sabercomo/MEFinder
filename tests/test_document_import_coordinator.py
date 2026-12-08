@@ -6,6 +6,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
+import zipfile
 
 from src.me_finder.app_context import AppPaths
 from src.me_finder.application.document_import_coordinator import (
@@ -16,6 +17,9 @@ from src.me_finder.import_resume import sha256_file
 from src.me_finder.errors import UserFacingError
 from src.me_finder.parsers.mineru_api import resolve_mineru_config_path
 from src.me_finder.parsers.mineru_local_settings import save_mineru_local_config
+
+
+from tests.test_epub_import import write_epub
 
 
 class FakeImportJobs:
@@ -202,7 +206,9 @@ class DocumentImportCoordinatorTests(unittest.TestCase):
         self.assertIsNone(self.jobs.import_calls[0]["vision_provider_id"])
 
     def test_epub_stream_is_stored_as_reflowable_text_and_queued_locally(self) -> None:
-        payload = b"PK\x03\x04epub-test"
+        epub = self.root / "fixture.epub"
+        write_epub(epub)
+        payload = epub.read_bytes()
 
         result = self.coordinator.import_stream(
             "folder/book.epub",
@@ -218,6 +224,25 @@ class DocumentImportCoordinatorTests(unittest.TestCase):
         stored = list((self.root / "corpus" / "raw_docx").glob("*.epub"))
         self.assertEqual(len(stored), 1)
         self.assertEqual(stored[0].read_bytes(), payload)
+
+    def test_invalid_epub_stream_is_not_queued_or_kept_in_the_corpus(self) -> None:
+        archive_data = io.BytesIO()
+        with zipfile.ZipFile(archive_data, "w") as archive:
+            archive.writestr("not-a-book.txt", "a ZIP without EPUB metadata")
+        for payload, message in ((b"not a zip", "不是有效的 ZIP"), (archive_data.getvalue(), "缺少 META-INF/container.xml")):
+            with self.subTest(message=message), self.assertRaisesRegex(UserFacingError, message):
+                self.coordinator.import_stream("bad.epub", len(payload), io.BytesIO(payload))
+        self.assertEqual(self.jobs.import_calls, [])
+        self.assertEqual(list((self.root / "corpus" / "raw_docx").iterdir()), [])
+
+    def test_directory_import_refuses_invalid_epub_and_keeps_valid_neighbor(self) -> None:
+        valid, broken = self.root / "valid.epub", self.root / "broken.epub"
+        write_epub(valid)
+        broken.write_bytes(b"invalid zip")
+        result = self.coordinator.import_local([str(broken), str(valid)], [self.root])
+        self.assertIn("不是有效的 ZIP", str(result))
+        self.assertEqual([p.name for p in (self.root / "corpus" / "raw_docx").glob("*.epub")], [valid.name])
+        self.assertEqual(broken.read_bytes(), b"invalid zip")
 
     def test_incomplete_stream_removes_temp_file_and_reservation(self) -> None:
         with self.assertRaisesRegex(UserFacingError, "上传数据不完整"):

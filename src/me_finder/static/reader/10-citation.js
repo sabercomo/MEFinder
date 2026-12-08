@@ -24,27 +24,23 @@
     };
   }
 
+  function citationPageVerified(target) {
+    var payload = target && target.citationPayload;
+    return Boolean(payload && (!payload.page_range || payload.page_range.verified === true));
+  }
+
   function citationCanCopy(target) {
     var payload = target && target.citationPayload;
     var formats = payload && payload.citation_formats;
-    var pageRange = payload && payload.page_range;
-    return Boolean(
-      formats &&
-      formats.can_copy === true &&
-      (!pageRange || pageRange.verified === true)
-    );
+    return Boolean(formats && formats.can_copy === true && citationPageVerified(target));
   }
 
   function citationStyleCanCopy(target, style) {
-    var payload = target && target.citationPayload;
-    var formats = payload && payload.citation_formats;
-    var pageRange = payload && payload.page_range;
-    return Boolean(
-      formats &&
-      formats.can_copy === true &&
-      formats[style + '_status'] === 'complete' &&
-      (!pageRange || pageRange.verified === true)
-    );
+    return citationCanCopy(target) && target.citationPayload.citation_formats[style + '_status'] === 'complete';
+  }
+
+  function citationUnavailableReason(target) {
+    return citationPageVerified(target) ? '书目信息不完整，暂不可复制' : '页码未验证，暂不可复制';
   }
 
   function updateCitationControls() {
@@ -81,7 +77,7 @@
       )
       : '当前页：' + target.startDisplay;
     if (state.citationLoading) context += '（正在生成引文…）';
-    else if (!canCopy) context += '（页码未验证，暂不可复制）';
+    else if (!canCopy) context += '（' + citationUnavailableReason(target) + '）';
     state.elements.citationContext.textContent = context;
   }
 
@@ -322,8 +318,8 @@
       target.citationPayload = payload;
       if (!citationCanCopy(target)) {
         r.setAlert(
-          (payload.page_range && payload.page_range.note) ||
-          '所选页码尚未验证，暂不能复制带页码引文',
+          (!citationPageVerified(target) && payload.page_range && payload.page_range.note) ||
+          citationUnavailableReason(target),
           'warning'
         );
       }
@@ -350,9 +346,9 @@
       var warning = state.citationLoading
         ? '所选页码范围的引文仍在生成，请稍候'
         : (
-          citationCanCopy(target)
+          citationPageVerified(target)
             ? '当前引文缺少该格式所需的书目信息，暂不能复制'
-            : '当前页码尚未验证，暂不能复制带页码引文'
+            : citationUnavailableReason(target)
         );
       r.setAlert(warning, 'warning');
       r.notify(warning);

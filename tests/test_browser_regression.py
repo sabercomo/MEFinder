@@ -29,7 +29,7 @@ from unittest import mock
 import fitz
 
 from src.me_finder.app_context import AppContext
-from src.me_finder.database import replace_source_in_database
+from src.me_finder.database import delete_sources_from_database, replace_source_in_database
 from src.me_finder.structured_reader import get_document_window
 from src.me_finder.alignment.text_alignment import generate_alignment
 from src.me_finder.components.alignment_runtime import ManagedAlignmentRuntime
@@ -865,6 +865,93 @@ class BrowserRegressionTests(unittest.TestCase):
         page.locator("#cal-collapse-summary").get_by_text("页码已校准", exact=True).wait_for()
         self.assertEqual(badge.inner_text(), "页码已校准")
         self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+
+    def _import_calibration_fixture(self) -> None:
+        # Calibration rebuilds the real index. The alignment seeds are
+        # SQLite-only and have no originals to rebuild from.
+        delete_sources_from_database(("pdf-de", "pdf-zh", "epub-en"), self.fixture.db, backup_existing=False)
+        path = self.fixture.db.parent / "CalibrationFixture.pdf"
+        with fitz.open() as pdf:
+            for chapter in ("First", "Second"):
+                leaf = pdf.new_page()
+                leaf.insert_textbox(leaf.rect + (50, 55, -50, -55),
+                    f"{chapter} page. Calibration fixture passage traces the printed page.\n\n"
+                    + ("This synthetic paragraph supplies enough text for the native PDF extractor. "
+                       "The surrounding text is only used to establish a valid searchable page.\n\n") * 8,
+                    fontsize=11)
+            pdf.save(path)
+        self.navigate("文献导入")
+        self.page.locator("#file-input").set_input_files(path)
+        self.page.locator(".import-item-status.done").wait_for()
+
+    def _calibrate_fixture_to_page_42(self) -> None:
+        page = self.page
+        self.navigate("文献库")
+        page.locator("#library-list .library-entry").filter(has_text="CalibrationFixture").click()
+        page.locator("#cal-collapse-toggle").click()
+        page.get_by_role("button", name="手动调整").click()
+        page.get_by_role("button", name="添加分段").click()
+        page.locator('[data-field="pdf_page_end"]').fill("2")
+        page.get_by_placeholder("留空=不映射").fill("42")
+        with page.expect_response(lambda response: response.url.endswith("/api/calibration")
+                                  and response.request.method == "POST") as saved:
+            page.get_by_role("button", name="保存校准配置").click()
+        self.assertTrue(saved.value.ok, saved.value.text())
+        page.locator("#cal-collapse-summary").get_by_text("页码已校准", exact=True).wait_for()
+
+    def test_calibration_refreshes_existing_search_without_submitting_draft(self) -> None:
+        self._import_calibration_fixture()
+        page = self.page
+        self.navigate("文献检索")
+        query = page.locator("#query")
+        query.fill("Calibration fixture passage")
+        query.press("Enter")
+        rows = page.locator("#results-list .result-row")
+        rows.first.get_by_text("页码尚未校准", exact=True).wait_for()
+        row = rows.filter(has_text="Second page")
+        row.click()
+        query.fill("not submitted")
+        self._calibrate_fixture_to_page_42()
+        self.navigate("文献检索")
+        row.get_by_text("第43页", exact=True).wait_for(timeout=3500)
+        self.assertEqual(query.input_value(), "not submitted")
+        detail = page.locator("#detail-panel")
+        self.assertIn("Second page", detail.locator(".detail-hit").inner_text())
+        self.assertIn("第43页", detail.inner_text())
+
+    def test_reader_distinguishes_book_metadata_from_unverified_pages(self) -> None:
+        self._import_calibration_fixture()
+        self._calibrate_fixture_to_page_42()
+        page = self.page
+        self.navigate("文献检索")
+        query = page.locator("#query")
+        query.fill("Calibration fixture passage")
+        query.press("Enter")
+        row = page.locator("#results-list .result-row").filter(has_text="First page")
+        row.get_by_text("第42页", exact=True).wait_for()
+        row.click()
+        page.get_by_role("button", name="查看结构化文本").click()
+        page.get_by_role("button", name="复制引文", exact=True).click()
+        context = page.locator(".mef-reader-citation-context")
+        self.assertIn("书目信息不完整", context.inner_text())
+        self.assertNotIn("页码未验证", context.inner_text())
+        self.assertTrue(page.get_by_role("button", name="复制 GB/T 7714", exact=True).is_disabled())
+
+    def test_bad_epub_import_does_not_offer_to_rebuild_index(self) -> None:
+        page = self.page
+        broken = self.fixture.db.parent / "bad-container.epub"
+        broken.write_bytes(b"not a zip archive")
+        self.navigate("文献导入")
+        page.locator("#file-input").set_input_files(broken)
+        item = page.locator(".import-item").filter(has_text=broken.name)
+        status = item.locator(".import-item-status.error")
+        status.wait_for()
+        self.assertIn("不是有效的 ZIP 容器", status.inner_text())
+        self.assertIn("换用有效的 EPUB", status.inner_text())
+        self.assertNotIn("文件已解析", status.inner_text())
+        self.assertEqual(item.get_by_role("button", name="重新建立索引").count(), 0)
+        self.assertEqual(item.get_by_role("button", name="继续导入").count(), 0)
+        self.assertFalse((self.fixture.db.parent / "corpus" / "raw_docx" / broken.name).exists())
 
     def test_import_progress_recovers_after_local_status_request_disconnects(self) -> None:
         state = {"calls": 0, "completed": False}

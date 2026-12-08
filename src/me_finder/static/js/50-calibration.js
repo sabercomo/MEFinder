@@ -3,6 +3,7 @@
 (function (global) {  // module: 50-calibration.js
   /* ═══ Calibration ═══ */
   async function refreshCalibrationSource(sourceId) {
+    var searchRefresh = global.MEFinder.refreshSearchForSource(sourceId);
     var data;
     try {
       data = await fetchLibraryCatalog(true);
@@ -13,6 +14,7 @@
     await global.MEFinder.library.ensureDetail(sourceId);
     global.MEFinder.library.updateEntry(sourceId);
     if (calSelectedSourceId === sourceId) await loadCalibrationDoc(sourceId);
+    await searchRefresh;
   }
 
   const calPinyinCollator = new Intl.Collator('zh-CN-u-co-pinyin', {sensitivity:'base', numeric:true});
