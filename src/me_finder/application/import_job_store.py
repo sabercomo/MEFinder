@@ -270,6 +270,7 @@ class ImportJobStore:
         with self._lock:
             job, context = self._resumable_job_locked(job_id)
             job.update(deepcopy(dict(updates)))
+            context.pop("text_publication_started", None)
             return deepcopy(job), deepcopy(context)
 
     def ensure_not_cancelled(self, job_id: str) -> None:
@@ -284,6 +285,13 @@ class ImportJobStore:
             job = self._jobs.get(job_id)
             if job is None:
                 return "dismissed"
+            context = self._contexts.get(job_id)
+            if (
+                job.get("status") == "processing"
+                and context is not None
+                and context.get("text_publication_started")
+            ):
+                raise UserFacingError("文献正在写入本地索引，请等待写入完成。")
             if str(job.get("status") or "") in {"processing", "cancelling"}:
                 self._cancelled_job_ids.add(job_id)
                 job.update(

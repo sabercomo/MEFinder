@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from pathlib import Path
 from typing import (
     BinaryIO,
@@ -145,6 +145,7 @@ class DocumentImportCoordinator:
         *,
         chunked_uploads: Optional[ChunkedUploadStore] = None,
         admission: Admission = nullcontext,
+        target_transition: Admission = nullcontext,
         detect_pdf: PDFDetector = detect_imported_pdf,
         copy_local: LocalDocumentCopier = copy_local_document,
         hash_file: FileHasher = sha256_file,
@@ -159,6 +160,7 @@ class DocumentImportCoordinator:
             )
         )
         self._admission = admission
+        self._target_transition = target_transition
         self._detect_pdf = detect_pdf
         self._copy_local = copy_local
         self._hash_file = hash_file
@@ -172,7 +174,7 @@ class DocumentImportCoordinator:
         pdf_parse_mode: object = "auto",
         vision_provider_id: object = "",
     ) -> Dict[str, object]:
-        with self._admission():
+        with self._admission(), ExitStack() as transition:
             suffix = Path(filename).suffix.lower()
             if suffix not in {".pdf", ".docx", ".epub"}:
                 raise UserFacingError("只支持 PDF、DOCX 或 EPUB 文件。")
@@ -190,6 +192,7 @@ class DocumentImportCoordinator:
                 length,
                 suffix == ".pdf",
                 reader,
+                transition=transition,
             )
             logging.info(
                 "legacy import upload completed file=%r size=%d",
@@ -301,7 +304,7 @@ class DocumentImportCoordinator:
             }
 
     def finish_chunked(self, upload_id: str) -> Dict[str, object]:
-        with self._admission():
+        with self._admission(), ExitStack() as transition:
             completed = self._chunked_uploads.finish(upload_id)
             staged_path: Optional[Path] = completed.temp_path
             try:
@@ -333,6 +336,8 @@ class DocumentImportCoordinator:
                     completed.filename,
                     completed.total_size,
                 )
+                if not is_pdf:
+                    transition.enter_context(self._target_transition())
                 target = self._store_completed(
                     completed.filename,
                     completed.total_size,
@@ -649,13 +654,14 @@ class DocumentImportCoordinator:
         vision_provider_id: object = "",
         zotero_pdfs: Optional[Mapping[str, Tuple[str, str]]] = None,
     ) -> Dict[str, object]:
-        with self._admission():
+        with self._admission(), ExitStack() as transition:
             return self._import_local(
                 raw_paths,
                 allowed_bases,
                 pdf_parse_mode=pdf_parse_mode,
                 vision_provider_id=vision_provider_id,
                 zotero_pdfs=zotero_pdfs or {},
+                transition=transition,
             )
 
     def active_session_count(self) -> int:
@@ -736,6 +742,8 @@ class DocumentImportCoordinator:
         length: int,
         is_pdf: bool,
         reader: BinaryIO,
+        *,
+        transition: ExitStack,
     ) -> Path:
         safe_name, directory = self._upload_storage_details(
             filename,
@@ -748,11 +756,8 @@ class DocumentImportCoordinator:
         try:
             directory.mkdir(parents=True, exist_ok=True)
             cleanup_stale_document_storage_files(directory)
-            target = document_storage_target(
-                directory,
-                safe_name,
-                shorten_long_names=is_pdf,
-            )
+            if is_pdf:
+                target = document_storage_target(directory, safe_name)
             temp_path = directory / f".mefinder-upload-{uuid.uuid4().hex}.tmp"
             with temp_path.open("wb") as stream:
                 while remaining > 0:
@@ -761,6 +766,13 @@ class DocumentImportCoordinator:
                         raise UserFacingError("上传数据不完整。")
                     stream.write(chunk)
                     remaining -= len(chunk)
+            if not is_pdf:
+                # Stream into a hidden staging file without holding the index lock.
+                # Reserve the final name only under mutation(), then keep it held
+                # until the durable job is registered (or ingress rolls back).
+                transition.enter_context(self._target_transition())
+                target = document_storage_target(directory, safe_name, shorten_long_names=False)
+            assert target is not None
             temp_path.replace(target)
         except OSError as exc:
             raise document_storage_error(safe_name, exc) from exc
@@ -936,6 +948,7 @@ class DocumentImportCoordinator:
         pdf_parse_mode: object,
         vision_provider_id: object,
         zotero_pdfs: Mapping[str, Tuple[str, str]],
+        transition: ExitStack,
     ) -> Dict[str, object]:
         mode, provider_id = self._validated_parse_options(
             pdf_parse_mode,
@@ -945,6 +958,7 @@ class DocumentImportCoordinator:
         prepared_items: List[Dict[str, object]] = []
         prepared_source_ids: set[str] = set()
         import_errors: List[Dict[str, object]] = []
+        text_transition_entered = False
         for raw in raw_paths:
             item_reserved_source_id = ""
             owned_target: Optional[Path] = None
@@ -963,6 +977,14 @@ class DocumentImportCoordinator:
                         raise UserFacingError("Zotero 原位读取只支持 PDF。")
                     target = source_path
                 else:
+                    if (
+                        source_path.suffix.lower() in {".docx", ".epub"}
+                        and not text_transition_entered
+                    ):
+                        # Prepared batch items are not registered until after the
+                        # loop. Protect their final paths through that handoff.
+                        transition.enter_context(self._target_transition())
+                        text_transition_entered = True
                     target = self._copy_local(self._paths.runtime_root, source_path)
                     owned_target = target
                 is_pdf = target.suffix.lower() == ".pdf"

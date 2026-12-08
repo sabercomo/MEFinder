@@ -151,7 +151,9 @@ class AppContextTests(unittest.TestCase):
                 _on_progress=None,
                 *,
                 database_path: Path | None = None,
+                published_text_only: bool = False,
             ) -> dict[str, object]:
+                self.assertTrue(published_text_only)
                 if database_path is not None:
                     received_paths.append(Path(database_path))
                 return {}

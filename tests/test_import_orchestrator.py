@@ -27,6 +27,7 @@ from src.me_finder.application.import_orchestrator import (
     ImportJobCancelled as OrchestratorImportJobCancelled,
     ImportOrchestrator,
 )
+from src.me_finder.document_deletion import DocumentDeletionService
 from src.me_finder.import_job_journal import ImportJobJournal
 from src.me_finder.import_queue import ImportQueueFullError
 from src.me_finder.import_resume import sha256_file
@@ -44,14 +45,16 @@ class _FakeIndexRuntime:
         self.missing_source_ids: set[str] = set()
         self.replace_failure: Exception | None = None
         self.sources: List[Dict[str, object]] = []
+        self._mutation_lock = threading.RLock()
 
     def catalog(self) -> Dict[str, List[Dict[str, object]]]:
         return {"source_files": list(self.sources)}
 
     @contextmanager
     def mutation(self) -> Iterator[None]:
-        self.mutation_entries += 1
-        yield
+        with self._mutation_lock:
+            self.mutation_entries += 1
+            yield
 
     def rebuild(
         self,
@@ -556,6 +559,7 @@ class ImportOrchestratorTests(unittest.TestCase):
         backup_path.write_bytes(b"backup")
         config_guard = threading.RLock()
         backup_in_restore = threading.Event()
+        register_attempted_mutation = threading.Event()
         register_attempted_config = threading.Event()
         registration_results: list[Tuple[Dict[str, object], str, Path]] = []
 
@@ -570,10 +574,20 @@ class ImportOrchestratorTests(unittest.TestCase):
             finally:
                 config_guard.release()
 
+        original_mutation = self.runtime.mutation
+
+        @contextmanager
+        def observed_mutation() -> Iterator[None]:
+            if threading.current_thread().name == "register-order":
+                register_attempted_mutation.set()
+            with original_mutation():
+                yield
+
         def restore(*_args: object, **_kwargs: object) -> Dict[str, object]:
             backup_in_restore.set()
-            if not register_attempted_config.wait(timeout=1):
-                raise RuntimeError("registration never attempted config lock")
+            if not register_attempted_mutation.wait(timeout=5):
+                raise RuntimeError("registration never attempted the index lock")
+            self.assertFalse(register_attempted_config.is_set())
             return {"count": 1}
 
         def register(*_args: object, **_kwargs: object) -> Dict[str, object]:
@@ -618,20 +632,21 @@ class ImportOrchestratorTests(unittest.TestCase):
         ), mock.patch(
             "src.me_finder.application.import_orchestrator.reuse_registered_pdf_copy",
             return_value=target,
-        ):
+        ), mock.patch.object(self.runtime, "mutation", observed_mutation):
             backup_thread.start()
-            self.assertTrue(backup_in_restore.wait(timeout=1))
+            self.assertTrue(backup_in_restore.wait(timeout=5))
             register_thread = threading.Thread(
                 target=register_target,
                 name="register-order",
                 daemon=True,
             )
             register_thread.start()
-            backup_thread.join(timeout=2)
-            register_thread.join(timeout=2)
+            backup_thread.join(timeout=10)
+            register_thread.join(timeout=10)
 
         self.assertFalse(backup_thread.is_alive())
         self.assertFalse(register_thread.is_alive())
+        self.assertTrue(register_attempted_config.is_set())
         self.assertEqual(registration_results[0][1], "pdf-registered-order")
         self.assertEqual(orchestrator.job_status(job_id)["status"], "completed")
         with self.assertRaisesRegex(UserFacingError, "正在准备导入"):
@@ -1476,7 +1491,7 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.assertEqual(len(self.runtime.replace_calls), 1)
         self.assertEqual(self.runtime.rebuild_calls, [])
 
-    def test_native_batch_finalization_cannot_complete_a_cancelled_job(self) -> None:
+    def test_native_batch_finalization_rejects_cancellation_after_publication(self) -> None:
         orchestrator = self._orchestrator()
         target = self._target("cancel-before-finalize.docx")
         job_id = orchestrator.start_native_import_batch(
@@ -1497,10 +1512,8 @@ class ImportOrchestratorTests(unittest.TestCase):
             source_file_id: str,
             is_pdf: bool,
         ) -> None:
-            self.assertEqual(
-                orchestrator.dismiss_import_job(current_job_id),
-                "cancelling",
-            )
+            with self.assertRaisesRegex(UserFacingError, "正在写入本地索引"):
+                orchestrator.dismiss_import_job(current_job_id)
             original_finalize(current_job_id, source_file_id, is_pdf)
 
         with mock.patch.object(
@@ -1510,7 +1523,7 @@ class ImportOrchestratorTests(unittest.TestCase):
         ):
             self.queue.run_next()
 
-        self.assertIsNone(orchestrator.job_status(job_id))
+        self.assertEqual(orchestrator.job_status(job_id)["status"], "completed")
         self.assertIsNone(self.journal.get_job(job_id))
 
     def test_permanent_mineru_failure_keeps_public_retry_fields(self) -> None:
@@ -1655,6 +1668,73 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.assertIsNone(status["failure_stage"])
         self.assertIn("文件解析失败", status["message"])
         self.assertNotIn("文件已解析", status["message"])
+
+    def test_text_parse_failure_is_not_visible_before_copy_cleanup(self) -> None:
+        raw_docx = self.root / "corpus" / "raw_docx"
+        raw_docx.mkdir(parents=True)
+        target = raw_docx / "bad.docx"
+        target.write_bytes(b"not a zip archive")
+        orchestrator = self._orchestrator()
+        job_id = orchestrator.start_import_job(
+            target, {"detected_pdf_type": "docx"}, "docx-bad", False,
+        )
+        cleanup = orchestrator.cleanup_unreferenced_import_target
+        states = []
+
+        def observe_cleanup(*args, **kwargs):
+            states.append(orchestrator.job_status(job_id)["status"])
+            self.assertTrue(target.is_file())
+            return cleanup(*args, **kwargs)
+
+        with mock.patch.object(
+            orchestrator, "cleanup_unreferenced_import_target",
+            side_effect=observe_cleanup,
+        ):
+            self.queue.run_next()
+
+        self.assertEqual(states, ["processing"])
+        self.assertEqual(orchestrator.job_status(job_id)["status"], "failed")
+        self.assertFalse(target.exists())
+
+    def test_text_index_retry_can_be_cancelled_before_publication(self) -> None:
+        raw_docx = self.root / "corpus" / "raw_docx"
+        raw_docx.mkdir(parents=True)
+        target = self._target("corpus/raw_docx/retry.docx")
+        orchestrator = self._orchestrator()
+        job_id = orchestrator.start_import_job(
+            target, {"detected_pdf_type": "docx"}, "docx-retry", False,
+        )
+        self.runtime.replace_failure = RuntimeError("database is locked")
+        self.queue.run_next()
+        self.assertTrue(orchestrator.job_status(job_id)["can_resume"])
+
+        self.runtime.replace_failure = None
+        orchestrator.resume_import_job(job_id)
+        self.assertEqual(orchestrator.dismiss_import_job(job_id), "cancelling")
+        self.queue.run_next()
+
+        self.assertIsNone(orchestrator.job_status(job_id))
+        self.assertEqual(len(self.runtime.replace_calls), 1)
+        self.assertFalse(target.exists())
+
+    def test_text_import_rejects_cancellation_after_single_source_publish_starts(self) -> None:
+        orchestrator = self._orchestrator()
+        target = self._target()
+        job_id = orchestrator.start_import_job(
+            target, {"detected_pdf_type": "docx"}, "docx-committing", False,
+        )
+        replace = self.runtime.replace_source
+
+        def publish(*args, **kwargs):
+            with self.assertRaisesRegex(UserFacingError, "正在写入本地索引"):
+                orchestrator.dismiss_import_job(job_id)
+            return replace(*args, **kwargs)
+
+        with mock.patch.object(self.runtime, "replace_source", side_effect=publish):
+            self.queue.run_next()
+
+        self.assertEqual(orchestrator.job_status(job_id)["status"], "completed")
+        self.assertEqual(len(self.runtime.replace_calls), 1)
 
     def test_text_parse_failures_clean_up_unindexed_corpus_copies_and_keep_good_sibling(
         self,
@@ -1982,6 +2062,181 @@ class ImportOrchestratorTests(unittest.TestCase):
         swap_cleanup.join(timeout=5)
         self.assertEqual(cleanup_result, [False])
         self.assertEqual(replaced_docx.read_bytes(), b"brand-new-upload-bytes")
+
+
+    def test_stale_text_cleanup_waits_for_same_name_ingress_registration(self) -> None:
+        for route in ("local", "stream", "chunked"):
+            with self.subTest(route=route):
+                original = self._target(f"reused-{route}.docx")
+                original_bytes = original.read_bytes()
+                target = self.root / "corpus" / "raw_docx" / original.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"old corrupt file")
+                orchestrator = self._orchestrator()
+                old_id = orchestrator.start_import_job(
+                    target, {"detected_pdf_type": "docx"}, f"old-{route}", False
+                )
+                self.queue.run_next()
+                self.assertFalse(target.exists())
+
+                copied = threading.Event()
+                register = threading.Event()
+                cleanup_attempt = threading.Event()
+                cleanup_done = threading.Event()
+                errors: list[BaseException] = []
+                result: dict[str, object] = {}
+                original_mutation = self.runtime.mutation
+
+                @contextmanager
+                def observed_mutation() -> Iterator[None]:
+                    if threading.current_thread().name == "old-cleanup":
+                        cleanup_attempt.set()
+                    with original_mutation():
+                        yield
+
+                def pause_registration() -> None:
+                    self.assertEqual(target.read_bytes(), original_bytes)
+                    copied.set()
+                    if not register.wait(5):
+                        raise AssertionError("registration barrier timed out")
+
+                def capture(task: Callable[[], object]) -> None:
+                    try:
+                        task()
+                    except BaseException as exc:
+                        errors.append(exc)
+
+                def run_cleanup() -> None:
+                    try:
+                        self.assertEqual(orchestrator.dismiss_import_job(old_id), "dismissed")
+                    finally:
+                        cleanup_done.set()
+
+                with mock.patch.object(self.runtime, "mutation", observed_mutation):
+                    coordinator = DocumentImportCoordinator(
+                        self.paths, orchestrator, target_transition=self.runtime.mutation
+                    )
+                    original_start = coordinator._start_stored_import
+                    original_batch = orchestrator.start_native_import_batch
+
+                    def paused_start(*args, **kwargs):
+                        pause_registration()
+                        return original_start(*args, **kwargs)
+
+                    def paused_batch(items):
+                        if items:
+                            pause_registration()
+                        return original_batch(items)
+
+                    def run_import() -> None:
+                        if route == "local":
+                            result.update(
+                                coordinator.import_local([str(original)], [original.parent])
+                            )
+                        elif route == "stream":
+                            result.update(
+                                coordinator.import_stream(
+                                    original.name, len(original_bytes), io.BytesIO(original_bytes)
+                                )
+                            )
+                        else:
+                            session = coordinator.start_chunked(original.name, len(original_bytes))
+                            upload_id = str(session["upload_id"])
+                            coordinator.append_chunk(
+                                upload_id, 0, len(original_bytes), io.BytesIO(original_bytes)
+                            )
+                            result.update(coordinator.finish_chunked(upload_id))
+
+                    with mock.patch.object(
+                        coordinator, "_start_stored_import", side_effect=paused_start
+                    ), mock.patch.object(
+                        orchestrator, "start_native_import_batch", side_effect=paused_batch
+                    ):
+                        importer = threading.Thread(
+                            target=lambda: capture(run_import), daemon=True
+                        )
+                        cleaner = threading.Thread(
+                            target=lambda: capture(run_cleanup), name="old-cleanup", daemon=True
+                        )
+                        importer.start()
+                        try:
+                            self.assertTrue(copied.wait(5))
+                            cleaner.start()
+                            self.assertTrue(cleanup_attempt.wait(5))
+                            self.assertFalse(cleanup_done.is_set())
+                            self.assertEqual(target.read_bytes(), original_bytes)
+                        finally:
+                            register.set()
+                            importer.join(5)
+                            if cleaner.ident is not None:
+                                cleaner.join(5)
+                        self.assertFalse(importer.is_alive())
+                        self.assertFalse(cleaner.is_alive())
+
+                self.assertEqual(errors, [])
+                self.assertTrue(result.get("ok"))
+                if route == "local":
+                    self.assertEqual(result.get("errors"), [])
+                    self.assertEqual(len(result["jobs"]), 1)
+                    job_id = str(result["jobs"][0]["job_id"])
+                else:
+                    job_id = str(result["job_id"])
+                self.assertEqual(target.read_bytes(), original_bytes)
+                self.assertEqual(original.read_bytes(), original_bytes)
+                self.queue.run_next()
+                self.assertEqual(orchestrator.job_status(job_id)["status"], "completed")
+                self.assertTrue(target.is_file())
+
+    def test_same_name_text_import_waits_for_document_delete_rollback(self) -> None:
+        original = self._target("rollback.docx")
+        target = self.root / "corpus" / "raw_docx" / original.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"previous indexed copy")
+        orchestrator = self._orchestrator()
+        entered = threading.Event()
+        done = threading.Event()
+        errors: list[BaseException] = []
+        result: dict[str, object] = {}
+        original_mutation = self.runtime.mutation
+
+        @contextmanager
+        def observed_mutation() -> Iterator[None]:
+            entered.set()
+            with original_mutation():
+                yield
+
+        coordinator = DocumentImportCoordinator(
+            self.paths, orchestrator, target_transition=observed_mutation
+        )
+
+        def run_import() -> None:
+            try:
+                result.update(coordinator.import_local([str(original)], [original.parent]))
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                done.set()
+
+        importer = threading.Thread(target=run_import, daemon=True)
+        staged: list[tuple[Path, Path]] = []
+        with self.runtime.mutation():
+            DocumentDeletionService._stage(target, staged)
+            try:
+                importer.start()
+                self.assertTrue(entered.wait(5))
+                self.assertFalse(done.is_set())
+                self.assertFalse(target.exists())
+            finally:
+                self.assertEqual(DocumentDeletionService._restore_staged(staged), [])
+        importer.join(5)
+        self.assertFalse(importer.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(result.get("errors"), [])
+        self.assertEqual(len(result["jobs"]), 1)
+        self.assertEqual(target.read_bytes(), b"previous indexed copy")
+        copies = [path for path in target.parent.glob("*.docx") if path != target]
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].read_bytes(), original.read_bytes())
 
 
 if __name__ == "__main__":

@@ -45,7 +45,9 @@ def rebuild_local_index(
     on_progress: Optional[ProgressCallback] = None,
     *,
     database_path: Optional[Path] = None,
+    published_text_only: bool = False,
 ) -> Dict[str, object]:
+    """Rebuild the configured index, optionally excluding uncommitted text copies."""
     root = Path(root)
     resolved_database_path = (
         Path(database_path)
@@ -82,4 +84,5 @@ def rebuild_local_index(
         parsed_pdf_dir=root / "corpus" / "parsed" / "pdf",
         backup_existing=True,
         root=root,
+        published_text_only=published_text_only,
     )

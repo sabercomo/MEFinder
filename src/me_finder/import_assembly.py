@@ -89,7 +89,7 @@ def assemble_import(context: AppContext) -> ImportAssembly:
             rebuild_local_index(
                 runtime_root,
                 on_progress,
-                database_path=database_path,
+                database_path=database_path, published_text_only=True,
             )
         ),
         replace_source=lambda extracted, path, *, backup_existing: (
@@ -148,6 +148,7 @@ def assemble_import(context: AppContext) -> ImportAssembly:
     document_imports = DocumentImportCoordinator(
         context.paths,
         import_orchestrator,
+        target_transition=index_runtime.mutation,
         detect_pdf=lambda path: detect_imported_pdf(path),
         copy_local=lambda runtime_root, path: copy_local_document(
             runtime_root,
@@ -266,9 +267,7 @@ def assemble_import(context: AppContext) -> ImportAssembly:
     page_mapping_controller = PageMappingController(
         page_mapping_coordinator
     )
-    document_lifecycle_controller = DocumentLifecycleController(
-        deletion_coordinator
-    )
+    document_lifecycle_controller = DocumentLifecycleController(deletion_coordinator)
     return ImportAssembly(
         index_runtime=index_runtime,
         import_task_queue=import_task_queue,

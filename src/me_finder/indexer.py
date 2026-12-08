@@ -8,7 +8,7 @@ import shutil
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, TypedDict
 
 from .persistence.connection import connect_index
 from . import __version__
@@ -30,7 +30,16 @@ DEFAULT_PARSED_PDF_DIR = Path("corpus/parsed/pdf")
 DEFAULT_INDEX_PATH = Path("data/index.json")
 
 _FATAL_PDF_AUDIT_TYPES = frozenset({"pdf_missing", "pdf_import_failed"})
-SourceInventory = Dict[str, Dict[str, Dict[str, int]]]
+
+
+class _SourceInventoryItem(TypedDict):
+    searchable_paragraph_count: int
+    pdf_page_count: int
+    file_name: str
+    relative_path: str
+
+
+SourceInventory = Dict[str, Dict[str, _SourceInventoryItem]]
 
 
 class IncompleteIndexBuildError(RuntimeError):
@@ -105,6 +114,8 @@ def _existing_source_inventory(
                 SELECT
                     source.source_file_id,
                     source.source_type,
+                    source.file_name,
+                    source.relative_path,
                     COALESCE(searchable.item_count, 0),
                     COALESCE(pages.item_count, 0)
                 FROM source_files AS source
@@ -124,13 +135,15 @@ def _existing_source_inventory(
             "message": f"活动索引无法读取，拒绝覆盖：{exc}",
         }
     inventory: SourceInventory = {"word": {}, "pdf": {}}
-    for source_file_id, source_type, searchable_count, pdf_page_count in rows:
+    for source_file_id, source_type, name, relative, searchable_count, page_count in rows:
         source_id = str(source_file_id or "")
         source_kind = str(source_type or "")
         if source_id and source_kind in inventory:
             inventory[source_kind][source_id] = {
                 "searchable_paragraph_count": int(searchable_count or 0),
-                "pdf_page_count": int(pdf_page_count or 0),
+                "pdf_page_count": int(page_count or 0),
+                "file_name": str(name or ""),
+                "relative_path": str(relative or ""),
             }
     return inventory, None
 
@@ -202,7 +215,7 @@ def _pdf_publication_issues(
     configured: List[Dict[str, object]],
     extracted: Dict[str, List[Dict[str, object]]],
     existing_source_ids: set[str],
-    existing_inventory: Dict[str, Dict[str, int]],
+    existing_inventory: Dict[str, _SourceInventoryItem],
     pdf_limit: int | None,
     config_issue: Dict[str, object] | None,
 ) -> List[Dict[str, object]]:
@@ -330,7 +343,7 @@ def _pdf_publication_issues(
     # content with an empty result.  Compare only identities present in both
     # inventories so the existing source-set error remains the primary signal.
     for source_id in sorted(existing_source_ids.intersection(extracted_ids)):
-        previous = existing_inventory.get(source_id, {})
+        previous = existing_inventory[source_id]
         previous_searchable = int(
             previous.get("searchable_paragraph_count", 0)
         )
@@ -386,6 +399,7 @@ def build_index(
     backup_existing: bool = False,
     export_json: bool = False,
     root: Path | None = None,
+    published_text_only: bool = False,
 ) -> Dict[str, object]:
     # Packaged builds keep their data outside the working directory, so callers
     # that know the data root pass it in; the CLI keeps using the current one.
@@ -401,6 +415,13 @@ def build_index(
         raise IncompleteIndexBuildError([existing_database_issue])
     existing_word_source_ids = set(existing_inventory["word"])
     existing_pdf_source_ids = set(existing_inventory["pdf"])
+    published_paths = None
+    if published_text_only:
+        published_paths = {
+            (root / item["relative_path"] if item["relative_path"]
+             else corpus_dir / item["file_name"]).resolve()
+            for item in existing_inventory["word"].values()
+        }
     if existing_pdf_source_ids and not include_pdf:
         raise IncompleteIndexBuildError(
             [
@@ -419,6 +440,7 @@ def build_index(
             p
             for p in corpus_dir.iterdir()
             if p.is_file() and p.suffix.lower() in {".docx", ".doc", ".epub"}
+            and (published_paths is None or p.resolve() in published_paths)
         ],
         key=word_source_sort_key,
     )
