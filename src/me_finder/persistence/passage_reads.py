@@ -132,17 +132,17 @@ def read_exact_candidate_rows(
     candidate_budget: Optional[int],
     prefilter_ready: bool,
 ) -> sqlite3.Cursor:
-    """Stream exact/raw-normalized candidates in rowid order, with one sentinel."""
+    """Stream exact candidates with one sentinel; CROSS JOIN keeps FTS outermost."""
     source_clause, source_args = source_filter_clause(source_type, source_file_id, scope, "p")
     if fts_query:
         sql = (
             f"SELECT {PARAGRAPH_SELECT_COLUMNS} "
-            "FROM paragraphs_fts JOIN paragraphs p "
+            "FROM paragraphs_fts CROSS JOIN paragraphs p "
             "ON p.rowid = paragraphs_fts.rowid "
             "WHERE paragraphs_fts MATCH ? AND p.eligible_for_search = 1"
             + source_clause
             + " AND (instr(p.text_raw, ?) > 0 OR instr(p.normalized_text, ?) > 0) "
-            "ORDER BY p.rowid"
+            "ORDER BY paragraphs_fts.rowid"
         )
         args: List[object] = [fts_query, *source_args, query, q_norm]
     else:
@@ -175,11 +175,11 @@ def read_substring_candidate_rows(
     if fts_query:
         sql = (
             f"SELECT {PARAGRAPH_SELECT_COLUMNS} "
-            "FROM paragraphs_fts JOIN paragraphs p "
+            "FROM paragraphs_fts CROSS JOIN paragraphs p "
             "ON p.rowid = paragraphs_fts.rowid "
             "WHERE paragraphs_fts MATCH ? AND p.eligible_for_search = 1"
             + source_clause
-            + f" AND instr(p.{column}, ?) > 0 ORDER BY p.rowid"
+            + f" AND instr(p.{column}, ?) > 0 ORDER BY paragraphs_fts.rowid"
         )
         args: List[object] = [fts_query, *source_args, query]
     else:
