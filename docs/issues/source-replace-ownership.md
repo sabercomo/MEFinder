@@ -6,7 +6,7 @@
 
 **写入契约。** `database.replace_source_in_database` 要求唯一的 `source_files` 记录，以该记录的 ID 为发布目标。PDF 及 Zotero 原位 PDF 走相同的解析发布入口；DOCX、EPUB 和文档包分别组装单本文献的索引记录后发布。MinerU 页文本刷新从同一来源回读保留记录，用库中 typed 列覆盖旧 JSON，再与新提取的正文一起写回。`source_files` 与 `paragraphs` 的 typed ID 由目标 ID 写入；段落 JSON 仍保留输入 ID。卷及 PDF 附表直接存输入的归属，作品经 `volume_id` 关联，目录和段落保留 `volume_id`/`work_id`，页码锚点以 `start_paragraph_id` 写入旧 schema 的 typed `paragraph_id`，其起止和归属保留在 JSON。
 
-**修复范围。** 在打开写连接、清除旧行之前，拒绝五类直接拥有 typed 归属的附属记录，以及段落、页码锚点上显式且不匹配的 `source_file_id`。缺失、`null` 和 `""` 仍走旧写入逻辑；不改全库构建、作品主键冲突保护、工作组或删除语义。这不是对 `volume_id`、`work_id` 等间接引用的新一轮完整性约束，也不是对存量库的修复。目前没有真实用户库受损的证据。
+**修复范围。** 在打开写连接、清除旧行之前，拒绝五类直接拥有 typed 归属的附属记录，以及段落、页码锚点上显式且不匹配的 `source_file_id`。缺失、`null` 和 `""` 仍走旧写入逻辑；不改全库构建、作品主键冲突保护、工作组或删除语义。此提交之后的补充修复见下文；不是对存量库的自动修复。目前没有真实用户库受损的证据。
 
 **存量库排查（如有怀疑）。** 在一致的库副本上用 `sqlite3 -readonly` 执行下面的查询，列出缺卷或段落与卷明确异源的候选。旧库空归属不会单独标为异源；查询不能排除所有异常，也不能仅凭候选自动决定归属。
 
@@ -21,3 +21,19 @@ GROUP BY p.source_file_id, p.volume_id, v.source_file_id;
 ```
 
 如果查到可疑条目，先依据原件、文档包或已知完好的备份确认归属；有可靠资料后再在副本中修复或恢复相应文献，核对段落和页码锚点。不要直接在真实库里删卷、重建全库或按猜测批改归属。
+
+## 补充：间接归属与只读诊断（#28）
+
+在单源替换中，增加 works、toc_entries 的显式 JSON 归属检查，并在 BEGIN IMMEDIATE 后、purge 前，拒绝明确指向其他文献的卷、作品（含父作品）、段落及页码锚点起止/旧版别名引用。新输入中合法的同源记录可以互相引用；与存量主键冲突仍由普通 INSERT 回滚。查询按 500 个 ID 分批，避免旧 SQLite 参数数量上限。
+
+缺失、null 和空字符串不代表明确异源；未解析引用保持原行为。此校验不保证所有业务引用均存在，也不能修复已损坏的关联。历史空归属卷可能在重复替换或删除时残留，应另行研究，不在本补丁中猜测或重写归属。
+
+扩展诊断脚本：[source-replace-ownership-readonly.sql](source-replace-ownership-readonly.sql)。仅在具有核心索引表且支持 SQLite JSON 函数的一致离线副本上运行：
+
+```sh
+sqlite3 -readonly /path/to/consistent-copy.sqlite3 < docs/issues/source-replace-ownership-readonly.sql
+```
+
+脚本只查询，区分明确冲突、悬空、旧格式未知。输出是候选异常，不是自动修复指令。即使没有输出，也无法证明原件归属正确（例如 typed 与 JSON 同时指向同一个错误但确实存在的文献）。以原件或可靠备份确认后再在副本验证修复方案。
+
+复审证据见 [#28 补充评论](https://github.com/sabercomo/MEFinder/issues/28#issuecomment-7494972505)。精简 SQLite 模型中 11 个间接异源场景被当前逻辑接受、被候选校验拦截，7 类直接异源拒绝保持，8 个诊断场景通过；这些不是完整仓库实测结果。新增仓库回归测试及全量门禁需在合并前运行。

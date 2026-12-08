@@ -134,3 +134,57 @@ class SourceReplaceOwnershipTests(unittest.TestCase):
                     self.assertEqual(json.loads(payload).get("source_file_id"), owner)
                     anchor = connection.execute("SELECT payload_json FROM page_anchors WHERE paragraph_id=?", (f"{sid}-P",)).fetchone()
                     self.assertEqual(json.loads(anchor[0]).get("source_file_id"), owner)
+
+    def test_confirmed_foreign_reference_is_rejected_atomically(self) -> None:
+        cases = (
+            ("works", "volume_id", "B-V"),
+            ("works", "parent_work_id", "B-W"),
+            ("paragraphs", "volume_id", "B-V"),
+            ("paragraphs", "work_id", "B-W"),
+            ("toc_entries", "volume_id", "B-V"),
+            ("toc_entries", "work_id", "B-W"),
+            ("page_anchors", "start_paragraph_id", "B-P"),
+            ("page_anchors", "end_paragraph_id", "B-P"),
+            ("page_anchors", "paragraph_id", "B-P"),
+            ("works", "source_file_id", "B"),
+            ("toc_entries", "source_file_id", "B"),
+        )
+        before = self.snapshot(self.db)
+        for table, field, value in cases:
+            with self.subTest(table=table, field=field):
+                replacement = source_rows("A", "must never be published")
+                replacement[table][0][field] = value
+                if table == "page_anchors" and field == "paragraph_id":
+                    # The historical typed-column spelling is a supported fallback.
+                    del replacement[table][0]["start_paragraph_id"]
+                with self.assertRaisesRegex(ValueError, rf"{table}.*{field}"):
+                    self.replace(replacement)
+                self.assertEqual(self.snapshot(self.db), before)
+
+        delete_source_from_database("B", self.db, backup_existing=False)
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT work_id, volume_id FROM works"
+            ).fetchall(), [("A-W", "A-V")])
+            self.assertEqual(connection.execute(
+                "SELECT paragraph_id, volume_id, work_id FROM paragraphs"
+            ).fetchall(), [("A-P", "A-V", "A-W")])
+            self.assertEqual(connection.execute(
+                "SELECT paragraph_id FROM page_anchors"
+            ).fetchall(), [("A-P",)])
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+
+    def test_legacy_explicit_null_owner_is_accepted(self) -> None:
+        data = source_rows("legacy-null")
+        for table in (*DIRECT_TABLES, "paragraphs", "page_anchors", "works", "toc_entries"):
+            data[table][0]["source_file_id"] = None
+        self.replace(data)
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT source_file_id FROM volumes WHERE volume_id='legacy-null-V'"
+            ).fetchone(), (None,))
+            typed, payload = connection.execute(
+                "SELECT source_file_id,payload_json FROM paragraphs WHERE paragraph_id='legacy-null-P'"
+            ).fetchone()
+            self.assertEqual(typed, "legacy-null")
+            self.assertIsNone(json.loads(payload)["source_file_id"])

@@ -16,6 +16,7 @@ from .index_build import (
     insert_source_files,
 )
 from .index_schema import ANCHOR_SPEC_VERSION
+from .source_ownership import validate_explicit_owners, validate_foreign_references
 
 
 def delete_page_anchors_for_source(
@@ -181,17 +182,12 @@ def replace_source_rows(
 ) -> Dict[str, object]:
     """Reject conflicting ownership and replace one source atomically."""
 
-    # Do not rewrite explicit IDs; legacy rows may omit them or leave them blank.
-    for table in ("volumes", "paragraphs", "page_anchors", "pdf_pages",
-                  "pdf_page_mappings", "pdf_import_runs", "audit_issues"):
-        for item in dict_rows(extracted, table):
-            owner = item.get("source_file_id")
-            if owner not in (None, "") and str(owner) != source_id:
-                raise ValueError(f"{table}: source_file_id {owner!r} does not match {source_id!r}")
+    validate_explicit_owners(extracted, source_id)
 
     connection = connect_index(db_path, write=True, row_factory=None)
     try:
         connection.execute("BEGIN IMMEDIATE")
+        validate_foreign_references(connection, extracted, source_id)
         _purge_source_rows(connection, source_id)
         insert_source_files(connection, [source], source_id_override=source_id)
         paragraphs = dict_rows(extracted, "paragraphs")
