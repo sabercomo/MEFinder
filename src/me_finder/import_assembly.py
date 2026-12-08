@@ -267,9 +267,7 @@ def assemble_import(context: AppContext) -> ImportAssembly:
     page_mapping_controller = PageMappingController(
         page_mapping_coordinator
     )
-    document_lifecycle_controller = DocumentLifecycleController(
-        deletion_coordinator
-    )
+    document_lifecycle_controller = DocumentLifecycleController(deletion_coordinator)
     return ImportAssembly(
         index_runtime=index_runtime,
         import_task_queue=import_task_queue,
