@@ -4,10 +4,18 @@ Set MEFINDER_REVIEW_SQL to a candidate SQL path to test the proposed repair.
 Only temporary synthetic databases are used; the Python guard is unchanged.
 """
 
+from contextlib import closing
 import json
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
 import unittest
 
 from tests import source_ownership_diagnostic_fixtures as harness
+
+SQLITE_CLI = shutil.which("sqlite3")
+
 
 class JsonIdentifierContract(unittest.TestCase):
     def test_legacy_missing_null_empty_stay_unknown(self) -> None:
@@ -46,6 +54,7 @@ class JsonIdentifierContract(unittest.TestCase):
         for raw in (
             '{"source_file_id":"A","source_file_id":"B"}',
             '{"source_file_id":"B","source_file_id":"A"}',
+            '{"source_file_id":"A","source_file_id":"A"}',
             '{"source_file_id":"A","source_\\u0066ile_id":"B"}',
         ):
             with self.subTest(raw=raw):
@@ -70,6 +79,53 @@ class JsonIdentifierContract(unittest.TestCase):
         self.assertIn("paragraph_foreign_work", names)
         self.assertNotIn("work_missing_source", names)
         self.assertTrue(any("9223372036854775808" in row for row in r["findings"]))
+
+    @unittest.skipUnless(SQLITE_CLI, "requires the system sqlite3 CLI")
+    def test_system_sqlite_resolves_integer_at_an_escaped_key(self) -> None:
+        row = harness.work_payload_scenario(
+            "escaped_key", r'{"volume_i\u0064":9223372036854775808}',
+            extra_volume=("9223372036854775808", "B"), sqlite_cli=SQLITE_CLI,
+        )
+        self.assertFalse(row["python"]["accepted"])
+        expected = ["paragraph_foreign_work", "A-P", "A", "W", "B", None]
+        self.assertIn(expected, row["findings"])
+        self.assertIn(expected, row["cli_findings"])
+        self.assertNotIn("work_missing_volume", {item[0] for item in row["cli_findings"]})
+
+    @unittest.skipUnless(SQLITE_CLI, "requires the system sqlite3 CLI")
+    def test_system_sqlite_preserves_nul_id_and_literal_escape(self) -> None:
+        for owner in ("A\0B", "\0", "A\0B\0C", r"A\u0000B", "A\\\0B"):
+            with self.subTest(owner=owner):
+                row = harness.work_payload_scenario(
+                    "nul_owner", json.dumps({"source_file_id": owner}),
+                    extra_source=owner, sqlite_cli=SQLITE_CLI,
+                )
+                self.assertFalse(row["python"]["accepted"])
+                expected = ["paragraph_foreign_work", "A-P", "A", "W", owner, None]
+                self.assertIn(expected, row["findings"])
+                self.assertNotIn("work_missing_source", {item[0] for item in row["cli_findings"]})
+                # Older CLI output itself truncates at NUL. The kind proves
+                # the engine did not ignore the ID or confuse it with "A".
+                self.assertIn("paragraph_foreign_work", {item[0] for item in row["cli_findings"]})
+
+    def test_identical_payload_keeps_evidence_for_a_missing_typed_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "diagnostic.sqlite3"
+            with closing(sqlite3.connect(db)) as connection, connection:
+                connection.executescript(harness.SCHEMA)
+                harness.volume(connection, "V", "missing")
+            self.assertIn(
+                ["missing_source", "volumes", "V", "missing", "missing", None],
+                harness.run_sql(db),
+            )
+
+    def test_invalid_typed_blob_does_not_hide_valid_payload_reference(self) -> None:
+        row = harness.work_payload_scenario(
+            "typed_blob", '{"volume_id":"B-V"}',
+            typed_volume=b"B-V", extra_volume=("B-V", "B"),
+        )
+        self.assertFalse(row["python"]["accepted"])
+        self.assertIn(["paragraph_foreign_work", "A-P", "A", "W", "B", None], row["findings"])
 
     def test_full_script_reports_typed_payload_reference_conflicts(self) -> None:
         for table, field in (("works","volume_id"), ("paragraphs","volume_id"), ("paragraphs","work_id"), ("toc_entries","volume_id"), ("toc_entries","work_id")):

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import tempfile
 from typing import Iterator
 
@@ -47,6 +48,16 @@ def run_sql(db: Path) -> list[list]:
     return result
 
 
+def run_sqlite_cli(db: Path, executable: str) -> list[list]:
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
+    output = subprocess.run(
+        [executable, "-batch", "-bail", "-json", "-readonly", str(db)],
+        input=SQL, capture_output=True, text=True, encoding="utf-8", check=True,
+    ).stdout
+    assert before == hashlib.sha256(db.read_bytes()).hexdigest(), "Database bytes changed"
+    return [list(row.values()) for row in json.loads(output)] if output.strip() else []
+
+
 def source(connection: sqlite3.Connection, sid: str, payload: str | None = None) -> None:
     connection.execute(
         "INSERT INTO source_files(source_file_id,source_type,payload_json) VALUES(?, 'pdf', ?)",
@@ -79,7 +90,8 @@ def python_result(connection: sqlite3.Connection, extracted: dict, source_id: st
         return {"accepted": False, "type": type(exc).__name__, "message": str(exc)}
 
 
-def work_payload_scenario(name: str, payload: str, *, typed_volume: str | None = None, extra_source: str | None = None, extra_volume: tuple[str, str] | None = None) -> dict:
+def work_payload_scenario(name: str, payload: str, *, typed_volume: str | bytes | None = None, extra_source: str | None = None, extra_volume: tuple[str, str] | None = None,
+                          sqlite_cli: str | None = None) -> dict:
     with tempfile.TemporaryDirectory(prefix="mefinder-json-review-") as tmp:
         db = Path(tmp) / "test.sqlite3"
         with closing(sqlite3.connect(db)) as connection, connection:
@@ -95,7 +107,9 @@ def work_payload_scenario(name: str, payload: str, *, typed_volume: str | None =
             paragraph(connection)
             py = python_result(connection, {"paragraphs": [{"paragraph_id": "NEW-P", "work_id": "W"}]})
         findings = run_sql(db)
-    return {"name": name, "work_payload": payload, "typed_volume": typed_volume, "python": py, "findings": findings}
+        cli_findings = run_sqlite_cli(db, sqlite_cli) if sqlite_cli else []
+    return {"name": name, "work_payload": payload, "typed_volume": typed_volume,
+            "python": py, "findings": findings, "cli_findings": cli_findings}
 
 
 def mismatched_reference_scenario(name: str, table: str, field: str, typed: str, payload_value: str) -> dict:

@@ -6,7 +6,7 @@ PRAGMA query_only=ON;
 BEGIN;
 
 WITH RECURSIVE
-raw_records(tab, id, typed_owner, typed_volume, typed_work, typed_paragraph, raw) AS (
+raw_records(tab, id, typed_owner, typed_volume, typed_work, typed_paragraph, raw) AS NOT MATERIALIZED (
   SELECT 'source_files', source_file_id, source_file_id, NULL, NULL, NULL, payload_json FROM source_files
   UNION ALL SELECT 'volumes', volume_id, source_file_id, volume_id, NULL, NULL, payload_json FROM volumes
   UNION ALL SELECT 'works', work_id, NULL, volume_id, work_id, NULL, payload_json FROM works
@@ -17,58 +17,79 @@ raw_records(tab, id, typed_owner, typed_volume, typed_work, typed_paragraph, raw
   UNION ALL SELECT 'pdf_page_mappings', CAST(row_id AS TEXT), source_file_id, NULL, NULL, NULL, payload_json FROM pdf_page_mappings
   UNION ALL SELECT 'pdf_import_runs', CAST(row_id AS TEXT), source_file_id, NULL, NULL, NULL, payload_json FROM pdf_import_runs
   UNION ALL SELECT 'audit_issues', CAST(row_id AS TEXT), source_file_id, NULL, NULL, NULL, payload_json FROM audit_issues
-), records AS (
-  SELECT *,
-    CASE WHEN raw IS NOT NULL AND json_valid(raw) THEN json_type(raw) ELSE '' END AS raw_type,
-    CASE WHEN raw IS NOT NULL AND json_valid(raw)
-      THEN CASE WHEN json_type(raw)='object' THEN raw ELSE '{}' END
-      ELSE '{}' END AS j
+), records AS MATERIALIZED (
+  -- Retain only catalog fields and a JSON type marker, not the full payload.
+  SELECT tab,id,typed_owner,typed_volume,typed_work,typed_paragraph,
+    CASE WHEN raw IS NOT NULL AND json_valid(raw) THEN json_type(raw) ELSE '' END AS raw_type
   FROM raw_records
-), json_members AS (
-  SELECT r.tab, r.id, r.j, e.key AS field, e.type AS kind, e.value AS value
-  FROM records r, json_each(r.j) e
+), json_members AS MATERIALIZED (
+  SELECT r.tab, r.id, e.key AS field, COUNT(*) AS n, MAX(e.type) AS kind, MAX(e.value) AS value,
+    CASE e.key WHEN 'source_file_id' THEN r.typed_owner WHEN 'volume_id' THEN r.typed_volume
+      WHEN 'work_id' THEN r.typed_work WHEN 'paragraph_id' THEN r.typed_paragraph END AS typed_value,
+    MAX(CASE
+      -- Overflowing integers are surfaced as REAL by json_each but retain
+      -- their exact token in multi-path extraction. Use the original key path
+      -- (including escapes) for SQLite versions that compare keys verbatim.
+      WHEN (e.type='integer' AND typeof(e.value)='real')
+        OR (e.type='text' AND instr(r.raw, '\u0000')>0)
+      THEN json_extract(r.raw, e.fullkey, e.fullkey)
+    END) AS pair
+  FROM raw_records r CROSS JOIN json_each(
+    CASE WHEN json_valid(r.raw) THEN CASE WHEN json_type(r.raw)='object' THEN r.raw ELSE '{}' END
+      ELSE '{}' END
+  ) e
   WHERE e.key='source_file_id'
     OR (e.key='volume_id' AND r.tab IN ('volumes','works','paragraphs','toc_entries','page_anchors'))
     OR (e.key='work_id' AND r.tab IN ('works','paragraphs','toc_entries','page_anchors'))
     OR (e.key='paragraph_id' AND r.tab IN ('paragraphs','page_anchors'))
     OR (e.key='parent_work_id' AND r.tab='works')
     OR (e.key IN ('start_paragraph_id','end_paragraph_id') AND r.tab='page_anchors')
-), member_counts AS (
-  SELECT tab, id, field, COUNT(*) AS n FROM json_members GROUP BY tab, id, field
-), unique_members AS (
-  SELECT m.* FROM json_members m JOIN member_counts c
-    ON c.tab=m.tab AND c.id=m.id AND c.field=m.field AND c.n=1
-), integer_arrays AS (
-  -- Multiple json_extract paths return JSON text, retaining integer digits
-  -- beyond SQLite's signed 64-bit range. A single path would produce REAL.
-  SELECT tab, id, field, json_extract(j, '$.'||field, '$.'||field) AS pair
-  FROM unique_members WHERE kind='integer'
-), integer_tokens AS (
-  SELECT tab, id, field, substr(pair, 2, (length(pair)-3)/2) AS token
-  FROM integer_arrays
+  GROUP BY r.tab,r.id,e.key
+  -- Typed values already participate downstream. For a single identical
+  -- copy, retain only evidence otherwise needed to explain a finding. Never
+  -- prune anchor aliases, duplicates, invalid values or untrusted decodes.
+  HAVING CASE WHEN n=1 AND pair IS NULL AND kind IN ('text','integer')
+    AND r.tab<>'page_anchors' AND typeof(typed_value) IN ('text','integer')
+    AND CAST(typed_value AS TEXT)=CAST(MAX(e.value) AS TEXT)
+    AND (e.key<>'source_file_id' OR EXISTS(
+      SELECT 1 FROM source_files s WHERE s.source_file_id=r.typed_owner
+    )) THEN 0 ELSE 1 END
+), unique_members AS NOT MATERIALIZED (
+  SELECT * FROM json_members WHERE n=1
+), text_parts(tab,id,field,tail,decoded) AS (
+  -- Older JSON1 truncates decoded text at NUL. Keep the quoted token only
+  -- for rows with a potential NUL. Turn escaped backslashes into \u005c
+  -- before splitting so literal "\\u0000" is not mistaken for a NUL escape.
+  SELECT tab,id,field,replace(substr(pair, 3, (length(pair)-3)/2-2), '\\', '\u005c'), ''
+    FROM unique_members WHERE kind='text' AND pair IS NOT NULL
+  UNION ALL
+  SELECT tab,id,field,substr(tail,instr(tail,'\u0000')+6),
+    decoded || json_extract('"'||substr(tail,1,instr(tail,'\u0000')-1)||'"','$') || char(0)
+  FROM text_parts WHERE instr(tail,'\u0000')>0
+), text_ids AS (
+  SELECT tab,id,field,decoded || json_extract('"'||tail||'"','$') AS value
+  FROM text_parts WHERE instr(tail,'\u0000')=0
 ), payload_ids(tab, id, field, value) AS (
-  SELECT tab, id, field, value FROM unique_members WHERE kind='text' AND value<>''
-  UNION ALL SELECT tab, id, field, CASE WHEN token='-0' THEN '0' ELSE token END
-    FROM integer_tokens
+  SELECT tab,id,field,CAST(value AS TEXT) FROM unique_members
+    WHERE kind IN ('text','integer') AND pair IS NULL AND value<>''
+  UNION ALL SELECT tab,id,field,substr(pair, 2, (length(pair)-3)/2)
+    FROM unique_members WHERE kind='integer' AND pair IS NOT NULL
+  UNION ALL SELECT tab,id,field,value FROM text_ids WHERE value<>''
   -- NULL/empty are unknown. Invalid and duplicate fields are reported below
   -- and never coerced into a seemingly valid owner or reference.
-), typed_values(tab, id, field, value) AS (
-  SELECT tab,id,'source_file_id',typed_owner FROM records
-  UNION ALL SELECT tab,id,'volume_id',typed_volume FROM records
-  UNION ALL SELECT tab,id,'work_id',typed_work FROM records
-  UNION ALL SELECT tab,id,'paragraph_id',typed_paragraph FROM records
-), typed_ids AS (
-  SELECT tab,id,field,CAST(value AS TEXT) AS value FROM typed_values
-  WHERE typeof(value) IN ('text','integer') AND value<>''
-), ids AS (
-  SELECT * FROM typed_ids UNION SELECT * FROM payload_ids
 ), source_owners(tab,id,owner) AS (
-  SELECT tab,id,value FROM ids WHERE field='source_file_id'
+  SELECT tab,id,CAST(typed_owner AS TEXT) FROM records
+    WHERE typeof(typed_owner) IN ('text','integer') AND typed_owner<>''
+  UNION SELECT tab,id,value FROM payload_ids WHERE field='source_file_id'
 ), volume_refs(tab,id,volume_id) AS (
-  SELECT tab,id,value FROM ids WHERE field='volume_id'
+  SELECT tab,id,CAST(typed_volume AS TEXT) FROM records WHERE tab IN ('works','paragraphs','toc_entries')
+    AND typeof(typed_volume) IN ('text','integer') AND typed_volume<>''
+  UNION SELECT tab,id,value FROM payload_ids WHERE field='volume_id'
     AND tab IN ('works','paragraphs','toc_entries','page_anchors')
 ), work_refs(tab,id,work_id) AS (
-  SELECT tab,id,value FROM ids WHERE field='work_id'
+  SELECT tab,id,CAST(typed_work AS TEXT) FROM records WHERE tab IN ('paragraphs','toc_entries')
+    AND typeof(typed_work) IN ('text','integer') AND typed_work<>''
+  UNION SELECT tab,id,value FROM payload_ids WHERE field='work_id'
     AND tab IN ('paragraphs','toc_entries','page_anchors')
 ), volume_owners(volume_id,owner) AS (
   SELECT id,owner FROM source_owners WHERE tab='volumes'
@@ -84,12 +105,6 @@ raw_records(tab, id, typed_owner, typed_volume, typed_work, typed_paragraph, raw
   -- Propagate distinct owners to children. UNION bounds the state to
   -- (work_id,owner) pairs, terminates cycles and needs no depth/string guard.
   SELECT p.work_id,o.owner FROM work_parents p JOIN work_owners o ON o.work_id=p.parent_id
-), paragraph_owners(paragraph_id,owner) AS (
-  SELECT id,owner FROM source_owners WHERE tab='paragraphs'
-  UNION SELECT r.id,v.owner FROM volume_refs r JOIN volume_owners v ON v.volume_id=r.volume_id
-    WHERE r.tab='paragraphs'
-  UNION SELECT r.id,w.owner FROM work_refs r JOIN work_owners w ON w.work_id=r.work_id
-    WHERE r.tab='paragraphs'
 ), anchor_values AS (
   SELECT r.id,r.typed_paragraph,
     MAX(CASE WHEN p.field='start_paragraph_id' THEN p.value END) AS start_id,
@@ -103,8 +118,21 @@ raw_records(tab, id, typed_owner, typed_volume, typed_work, typed_paragraph, raw
   SELECT *,COALESCE(start_id,alias_id,NULLIF(typed_paragraph,'')) AS effective_start
   FROM anchor_values
 ), anchor_refs(anchor_id,field,paragraph_id) AS (
-  SELECT id,field,value FROM ids WHERE tab='page_anchors'
+  SELECT id,'paragraph_id',CAST(typed_paragraph AS TEXT) FROM records WHERE tab='page_anchors'
+    AND typeof(typed_paragraph) IN ('text','integer') AND typed_paragraph<>''
+  UNION SELECT id,field,value FROM payload_ids WHERE tab='page_anchors'
     AND field IN ('paragraph_id','start_paragraph_id','end_paragraph_id')
+), anchored_paragraphs AS (
+  SELECT DISTINCT paragraph_id FROM anchor_refs
+), paragraph_owners(paragraph_id,owner) AS (
+  -- Only anchor endpoints need propagated paragraph owners; the usual
+  -- paragraph findings already use direct evidence and check their links.
+  SELECT s.id,s.owner FROM source_owners s JOIN anchored_paragraphs a ON a.paragraph_id=s.id
+    WHERE s.tab='paragraphs'
+  UNION SELECT r.id,v.owner FROM volume_refs r JOIN anchored_paragraphs a ON a.paragraph_id=r.id
+    JOIN volume_owners v ON v.volume_id=r.volume_id WHERE r.tab='paragraphs'
+  UNION SELECT r.id,w.owner FROM work_refs r JOIN anchored_paragraphs a ON a.paragraph_id=r.id
+    JOIN work_owners w ON w.work_id=r.work_id WHERE r.tab='paragraphs'
 ), endpoint_owners(anchor_id,field,paragraph_id,owner) AS (
   SELECT r.anchor_id,r.field,r.paragraph_id,p.owner FROM anchor_refs r
     JOIN paragraph_owners p ON p.paragraph_id=r.paragraph_id
@@ -116,6 +144,15 @@ raw_records(tab, id, typed_owner, typed_volume, typed_work, typed_paragraph, raw
   SELECT r.*,p.value AS payload_owner FROM records r LEFT JOIN payload_ids p
     ON p.tab=r.tab AND p.id=r.id AND p.field='source_file_id'
   WHERE r.tab IN ('source_files','volumes','paragraphs','pdf_pages','pdf_page_mappings','pdf_import_runs','audit_issues')
+), typed_payload_refs AS (
+  SELECT p.tab,p.id,p.field,p.value AS payload_value,
+    CASE p.field WHEN 'volume_id' THEN r.typed_volume WHEN 'work_id' THEN r.typed_work
+                 WHEN 'paragraph_id' THEN r.typed_paragraph END AS typed_value
+  FROM payload_ids p JOIN records r ON r.tab=p.tab AND r.id=p.id
+  WHERE (p.tab='volumes' AND p.field='volume_id')
+     OR (p.tab='works' AND p.field IN ('work_id','volume_id'))
+     OR (p.tab='paragraphs' AND p.field IN ('paragraph_id','volume_id','work_id'))
+     OR (p.tab='toc_entries' AND p.field IN ('volume_id','work_id'))
 ), findings(finding,item,ref,owner,related_owner,detail) AS (
   SELECT 'unknown_direct_owner',tab,id,typed_owner,payload_owner,NULL FROM direct_records
     WHERE typed_owner IS NULL OR typed_owner=''
@@ -232,18 +269,13 @@ raw_records(tab, id, typed_owner, typed_volume, typed_work, typed_paragraph, raw
     JOIN volume_owners vo ON vo.volume_id=v.volume_id JOIN work_owners wo ON wo.work_id=w.work_id
     WHERE v.tab='page_anchors' AND vo.owner<>wo.owner
 
-  UNION ALL SELECT 'typed_payload_reference_conflict',t.tab,t.id,t.field,t.value,p.value
-    FROM typed_ids t JOIN payload_ids p ON p.tab=t.tab AND p.id=t.id AND p.field=t.field
-    WHERE t.value<>p.value AND (
-      (t.tab='volumes' AND t.field='volume_id') OR
-      (t.tab='works' AND t.field IN ('work_id','volume_id')) OR
-      (t.tab='paragraphs' AND t.field IN ('paragraph_id','volume_id','work_id')) OR
-      (t.tab='toc_entries' AND t.field IN ('volume_id','work_id'))
-    )
+  UNION ALL SELECT 'typed_payload_reference_conflict',tab,id,field,CAST(typed_value AS TEXT),payload_value
+    FROM typed_payload_refs WHERE typeof(typed_value) IN ('text','integer')
+      AND CAST(typed_value AS TEXT)<>'' AND CAST(typed_value AS TEXT)<>payload_value
   UNION ALL SELECT 'invalid_json_identifier',id,field,kind,CAST(value AS TEXT),tab
     FROM unique_members WHERE kind NOT IN ('text','integer','null')
   UNION ALL SELECT 'duplicate_json_identifier',id,field,CAST(n AS TEXT),NULL,tab
-    FROM member_counts WHERE n>1
+    FROM json_members WHERE n>1
 )
 SELECT DISTINCT finding,item,ref,owner,related_owner,detail FROM findings;
 ROLLBACK;
