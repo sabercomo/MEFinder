@@ -66,7 +66,8 @@ def delete_page_anchors_for_source(
     # full JSON scan for every source in ordinary batch removals.
     owned_row_ids: List[int] = []
     for row_id, raw_payload in connection.execute(
-        "SELECT row_id, payload_json FROM page_anchors WHERE paragraph_id IS NULL"
+        "SELECT row_id, payload_json FROM page_anchors "
+        "WHERE paragraph_id IS NULL OR paragraph_id = ''"
     ):
         belongs_to_source = False
         try:
@@ -76,10 +77,12 @@ def delete_page_anchors_for_source(
         if isinstance(payload, dict):
             payload_source_id = str(payload.get("source_file_id") or "")
             start_paragraph_id = str(payload.get("start_paragraph_id") or "")
+            alias_paragraph_id = str(payload.get("paragraph_id") or "")
             end_paragraph_id = str(payload.get("end_paragraph_id") or "")
             belongs_to_source = belongs_to_source or (
                 payload_source_id == source_file_id
                 or start_paragraph_id in paragraph_ids
+                or alias_paragraph_id in paragraph_ids
                 or end_paragraph_id in paragraph_ids
             )
         if belongs_to_source:
@@ -182,7 +185,7 @@ def replace_source_rows(
 ) -> Dict[str, object]:
     """Reject conflicting ownership and replace one source atomically."""
 
-    validate_explicit_owners(extracted, source_id)
+    validate_explicit_owners(extracted, source_id, source=source)
 
     connection = connect_index(db_path, write=True, row_factory=None)
     try:

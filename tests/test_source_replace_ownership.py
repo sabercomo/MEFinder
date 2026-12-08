@@ -16,6 +16,10 @@ from src.me_finder.database import (
     replace_source_in_database,
 )
 from src.me_finder.document_groups import combine_into_group
+from src.me_finder.persistence.source_replace import (
+    delete_page_anchors_for_source,
+    replace_source_rows,
+)
 
 
 DIRECT_TABLES = ("volumes", "pdf_pages", "pdf_page_mappings", "pdf_import_runs", "audit_issues")
@@ -147,6 +151,8 @@ class SourceReplaceOwnershipTests(unittest.TestCase):
             ("page_anchors", "start_paragraph_id", "B-P"),
             ("page_anchors", "end_paragraph_id", "B-P"),
             ("page_anchors", "paragraph_id", "B-P"),
+            ("page_anchors", "volume_id", "B-V"),
+            ("page_anchors", "work_id", "B-W"),
             ("works", "source_file_id", "B"),
             ("toc_entries", "source_file_id", "B"),
         )
@@ -241,7 +247,17 @@ class SourceReplaceOwnershipTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute(
                 "UPDATE page_anchors SET paragraph_id=NULL, payload_json=? WHERE paragraph_id='A-P'",
-                (json.dumps({"source_file_id": "A", "paragraph_id": "A-P", "end_paragraph_id": "A-P"}),),
+                (
+                    json.dumps(
+                        {
+                            "source_file_id": "A",
+                            "volume_id": "A-V",
+                            "work_id": "A-W",
+                            "paragraph_id": "A-P",
+                            "end_paragraph_id": "A-P",
+                        }
+                    ),
+                ),
             )
         self.assertFalse(self.diagnostic_findings())
 
@@ -268,3 +284,343 @@ class SourceReplaceOwnershipTests(unittest.TestCase):
             ("paragraph_foreign_work", "A-P"),
             ("anchor_foreign_end", anchor_id),
         } <= self.diagnostic_findings())
+
+    def test_anchor_legacy_alias_is_rejected_even_when_start_paragraph_is_valid(self) -> None:
+        replacement = source_rows("A", "must never be published")
+        replacement["page_anchors"][0]["paragraph_id"] = "B-P"
+        before = self.snapshot(self.db)
+        with self.assertRaisesRegex(ValueError, r"page_anchors.*paragraph_id.*belongs to"):
+            self.replace(replacement)
+        self.assertEqual(self.snapshot(self.db), before)
+
+    def test_direct_replace_source_rows_rejects_mismatched_source_record(self) -> None:
+        before = self.snapshot(self.db)
+        bad_source = {"source_file_id": "B", "source_type": "pdf"}
+        with self.assertRaisesRegex(ValueError, r"source_files.*source_file_id.*'B'.*'A'"):
+            replace_source_rows(source_rows("A", "new"), self.db, bad_source, "A", None)
+        self.assertEqual(self.snapshot(self.db), before)
+
+        mismatched_payload = source_rows("A", "new")
+        mismatched_payload["source_files"][0]["source_file_id"] = "B"
+        with self.assertRaisesRegex(ValueError, r"source_files.*source_file_id.*'B'.*'A'"):
+            replace_source_rows(
+                mismatched_payload,
+                self.db,
+                {"source_file_id": "A", "source_type": "pdf"},
+                "A",
+                None,
+            )
+        self.assertEqual(self.snapshot(self.db), before)
+
+    def test_bool_and_float_identifiers_cannot_bypass_sqlite_text_affinity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "types.sqlite3"
+            b_num = source_rows("1")
+            b_num["volumes"][0]["volume_id"] = "1"
+            b_num["works"][0]["volume_id"] = "1"
+            b_num["toc_entries"][0]["volume_id"] = "1"
+            b_num["paragraphs"][0]["volume_id"] = "1"
+            b_flt = source_rows("FLT")
+            b_flt["volumes"][0]["volume_id"] = "1.0e+20"
+            b_flt["works"][0]["volume_id"] = "1.0e+20"
+            b_flt["toc_entries"][0]["volume_id"] = "1.0e+20"
+            b_flt["paragraphs"][0]["volume_id"] = "1.0e+20"
+            a_true = source_rows("True")
+            merged = {
+                key: [*a_true[key], *b_num[key], *b_flt[key]]
+                for key in a_true
+            }
+            build_database(merged, db)
+            before = self.snapshot(db)
+
+            for mutator in (
+                lambda r: r["works"][0].__setitem__("volume_id", True),
+                lambda r: r["works"][0].__setitem__("volume_id", False),
+                lambda r: r["works"][0].__setitem__("volume_id", 1e20),
+                lambda r: r["volumes"][0].__setitem__("source_file_id", True),
+                lambda r: r["volumes"][0].__setitem__("volume_id", True),
+                lambda r: r["source_files"][0].__setitem__("source_file_id", True),
+            ):
+                replacement = source_rows("True", "must never be published")
+                mutator(replacement)
+                with self.assertRaisesRegex(ValueError, "must be a string identifier"):
+                    replace_source_in_database(replacement, db, backup_existing=False)
+                self.assertEqual(self.snapshot(db), before)
+
+            delete_source_from_database("1", db, backup_existing=False)
+            delete_source_from_database("FLT", db, backup_existing=False)
+            with closing(sqlite3.connect(db)) as connection:
+                self.assertEqual(
+                    connection.execute("SELECT volume_id FROM volumes").fetchall(),
+                    [("True-V",)],
+                )
+                self.assertEqual(
+                    connection.execute("SELECT work_id FROM works").fetchall(),
+                    [("True-W",)],
+                )
+
+    def test_falsy_incoming_primary_key_zero_cannot_shadow_foreign_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "zero.sqlite3"
+            a = source_rows("A")
+            b = source_rows("B")
+            b["volumes"][0]["volume_id"] = "0"
+            b["works"][0]["work_id"] = "0"
+            b["works"][0]["volume_id"] = "0"
+            b["toc_entries"][0]["volume_id"] = "0"
+            b["toc_entries"][0]["work_id"] = "0"
+            b["paragraphs"][0]["paragraph_id"] = "0"
+            b["paragraphs"][0]["volume_id"] = "0"
+            b["paragraphs"][0]["work_id"] = "0"
+            b["page_anchors"][0]["start_paragraph_id"] = "0"
+            b["page_anchors"][0]["end_paragraph_id"] = "0"
+            build_database({key: [*a[key], *b[key]] for key in a}, db)
+            before = self.snapshot(db)
+
+            cases = (
+                ("volumes", {"volume_id": 0, "source_file_id": "A"}, "works", "volume_id", "0"),
+                ("works", {"work_id": 0, "volume_id": "A-V"}, "toc_entries", "work_id", "0"),
+                (
+                    "paragraphs",
+                    {"paragraph_id": 0, "source_file_id": "A", "text_raw": "x"},
+                    "page_anchors",
+                    "start_paragraph_id",
+                    "0",
+                ),
+            )
+            for target, shadow_row, table, field, ref in cases:
+                with self.subTest(target=target):
+                    replacement = source_rows("A", "must never be published")
+                    replacement[target].append(shadow_row)
+                    replacement[table][0][field] = ref
+                    with self.assertRaisesRegex(ValueError, rf"{table}.*{field}.*belongs to 'B'"):
+                        replace_source_in_database(replacement, db, backup_existing=False)
+                    self.assertEqual(self.snapshot(db), before)
+
+    def test_legacy_payload_owners_conflicts_and_parent_work_chains_are_rejected(self) -> None:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            # Legacy volume with NULL typed owner but JSON source_file_id='B'.
+            connection.execute(
+                "INSERT INTO volumes(volume_id, source_file_id, source_type, payload_json) "
+                "VALUES ('LV-B', NULL, 'pdf', ?)",
+                (json.dumps({"volume_id": "LV-B", "source_file_id": "B"}),),
+            )
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('LW-BV', 'LV-B', 'pdf', ?)",
+                (json.dumps({"work_id": "LW-BV", "volume_id": "LV-B"}),),
+            )
+            # Legacy work with NULL typed volume_id but JSON volume_id='B-V'.
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('LW-NULLV', NULL, 'pdf', ?)",
+                (json.dumps({"work_id": "LW-NULLV", "volume_id": "B-V"}),),
+            )
+            # Conflicting work: volume belongs to A, work JSON explicitly says B.
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('LW-CONFLICT', 'A-V', 'pdf', ?)",
+                (json.dumps({"work_id": "LW-CONFLICT", "volume_id": "A-V", "source_file_id": "B"}),),
+            )
+            # Unowned volume with work inheriting ownership via parent_work_id -> B-W.
+            connection.execute(
+                "INSERT INTO volumes(volume_id, source_file_id, source_type, payload_json) "
+                "VALUES ('LV-NONE', NULL, 'pdf', '{}')"
+            )
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('LW-CHILD', 'LV-NONE', 'pdf', ?)",
+                (json.dumps({"work_id": "LW-CHILD", "volume_id": "LV-NONE", "parent_work_id": "B-W"}),),
+            )
+            # Cyclic unowned works must not loop indefinitely and stay allowed.
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('LW-CYC1', 'LV-NONE', 'pdf', ?)",
+                (json.dumps({"work_id": "LW-CYC1", "volume_id": "LV-NONE", "parent_work_id": "LW-CYC2"}),),
+            )
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('LW-CYC2', 'LV-NONE', 'pdf', ?)",
+                (json.dumps({"work_id": "LW-CYC2", "volume_id": "LV-NONE", "parent_work_id": "LW-CYC1"}),),
+            )
+            # Legacy paragraph with empty typed owner but JSON source_file_id='B'.
+            connection.execute(
+                "INSERT INTO paragraphs(paragraph_id, volume_id, work_id, source_file_id, "
+                "source_type, paragraph_index, eligible_for_search, text_raw, normalized_text, "
+                "compact_text, plain_text, payload_json) "
+                "VALUES ('LP-B', NULL, NULL, '', 'pdf', 0, 0, 'x', 'x', 'x', 'x', ?)",
+                (json.dumps({"paragraph_id": "LP-B", "source_file_id": "B"}),),
+            )
+            # Legacy paragraph with no direct owner at all, linked to B-V.
+            connection.execute(
+                "INSERT INTO paragraphs(paragraph_id, volume_id, work_id, source_file_id, "
+                "source_type, paragraph_index, eligible_for_search, text_raw, normalized_text, "
+                "compact_text, plain_text, payload_json) "
+                "VALUES ('LP-BV', 'B-V', NULL, '', 'pdf', 1, 0, 'x', 'x', 'x', 'x', '{}')"
+            )
+            # Conflicting paragraph: typed owner 'A', payload owner 'B'.
+            connection.execute(
+                "INSERT INTO paragraphs(paragraph_id, volume_id, work_id, source_file_id, "
+                "source_type, paragraph_index, eligible_for_search, text_raw, normalized_text, "
+                "compact_text, plain_text, payload_json) "
+                "VALUES ('LP-CONFLICT', 'A-V', 'A-W', 'A', 'pdf', 2, 0, 'x', 'x', 'x', 'x', ?)",
+                (json.dumps({"paragraph_id": "LP-CONFLICT", "source_file_id": "B"}),),
+            )
+
+        before = self.snapshot(self.db)
+        cases = (
+            ("works", "volume_id", "LV-B"),
+            ("paragraphs", "work_id", "LW-BV"),
+            ("paragraphs", "work_id", "LW-NULLV"),
+            ("paragraphs", "work_id", "LW-CONFLICT"),
+            ("paragraphs", "work_id", "LW-CHILD"),
+            ("page_anchors", "end_paragraph_id", "LP-B"),
+            ("page_anchors", "start_paragraph_id", "LP-BV"),
+            ("page_anchors", "end_paragraph_id", "LP-CONFLICT"),
+        )
+        for table, field, value in cases:
+            with self.subTest(table=table, field=field, value=value):
+                replacement = source_rows("A", "must never be published")
+                replacement[table][0][field] = value
+                with self.assertRaisesRegex(ValueError, rf"{table}.*{field}.*belongs to 'B'"):
+                    self.replace(replacement)
+                self.assertEqual(self.snapshot(self.db), before)
+
+        allowed = source_rows("A", "cycle with unknown owner stays compatible")
+        allowed["paragraphs"][0]["work_id"] = "LW-CYC1"
+        self.replace(allowed)
+
+    def test_foreign_reference_validation_batches_beyond_500_ids(self) -> None:
+        replacement = source_rows("A", "must never be published")
+        replacement["toc_entries"] = [
+            {"volume_id": f"000-MISSING-{idx:04d}", "title": "x"}
+            for idx in range(510)
+        ]
+        # Sorts after the 510 '000-MISSING-*' entries, landing in the second batch.
+        replacement["toc_entries"].append({"volume_id": "B-V", "title": "foreign"})
+        before = self.snapshot(self.db)
+        with self.assertRaisesRegex(ValueError, r"toc_entries.*volume_id.*'B-V'.*belongs to 'B'"):
+            self.replace(replacement)
+        self.assertEqual(self.snapshot(self.db), before)
+
+    def test_rejected_replace_does_not_create_database_backup(self) -> None:
+        backup_dir = self.db.parent / "backups"
+        for label, mutator in (
+            ("direct", lambda r: r["volumes"][0].__setitem__("source_file_id", "B")),
+            ("indirect", lambda r: r["works"][0].__setitem__("volume_id", "B-V")),
+            ("bad_type", lambda r: r["works"][0].__setitem__("volume_id", True)),
+        ):
+            with self.subTest(case=label):
+                replacement = source_rows("A", "must never back up")
+                mutator(replacement)
+                with self.assertRaises(ValueError):
+                    replace_source_in_database(replacement, self.db, backup_existing=True)
+                backups = list(backup_dir.glob("*")) if backup_dir.exists() else []
+                self.assertEqual(backups, [])
+
+    def test_delete_page_anchors_removes_legacy_null_alias_only_row(self) -> None:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute(
+                "INSERT INTO page_anchors(paragraph_id, payload_json) VALUES (NULL, ?)",
+                (json.dumps({"paragraph_id": "A-P"}),),
+            )
+            connection.execute(
+                "INSERT INTO page_anchors(paragraph_id, payload_json) VALUES ('', ?)",
+                (json.dumps({"paragraph_id": "A-P"}),),
+            )
+            deleted = delete_page_anchors_for_source(connection, "A")
+            remaining = connection.execute(
+                "SELECT paragraph_id FROM page_anchors ORDER BY row_id"
+            ).fetchall()
+        self.assertEqual(deleted, 3)
+        self.assertEqual(remaining, [("B-P",)])
+
+    def test_readonly_diagnostics_cover_anchor_catalog_payload_and_non_object_json(self) -> None:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute(
+                "UPDATE page_anchors SET payload_json=? WHERE paragraph_id='A-P'",
+                (
+                    json.dumps(
+                        {
+                            "source_file_id": "A",
+                            "start_paragraph_id": "A-P",
+                            "end_paragraph_id": "A-P",
+                            "volume_id": "B-V",
+                            "work_id": "B-W",
+                        }
+                    ),
+                ),
+            )
+            anchor_id = str(
+                connection.execute(
+                    "SELECT row_id FROM page_anchors WHERE paragraph_id='A-P'"
+                ).fetchone()[0]
+            )
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('ORPHAN-W', NULL, 'pdf', ?)",
+                (json.dumps({"work_id": "ORPHAN-W", "source_file_id": "GHOST"}),),
+            )
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('B-NULLV-W', NULL, 'pdf', ?)",
+                (json.dumps({"work_id": "B-NULLV-W", "source_file_id": "B"}),),
+            )
+            cursor = connection.execute(
+                "INSERT INTO toc_entries(volume_id, work_id, title, payload_json) "
+                "VALUES (NULL, NULL, 'ghost', ?)",
+                (json.dumps({"source_file_id": "GHOST"}),),
+            )
+            ghost_toc_id = str(cursor.lastrowid)
+            cursor = connection.execute(
+                "INSERT INTO toc_entries(volume_id, work_id, title, payload_json) "
+                "VALUES ('A-V', 'B-NULLV-W', 'cross', '{}')"
+            )
+            cross_toc_id = str(cursor.lastrowid)
+            # Legacy volume with NULL typed owner and JSON source_file_id='B'.
+            connection.execute(
+                "INSERT INTO volumes(volume_id, source_file_id, source_type, payload_json) "
+                "VALUES ('LV-B', NULL, 'pdf', ?)",
+                (json.dumps({"volume_id": "LV-B", "source_file_id": "B"}),),
+            )
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('LW-BV', 'LV-B', 'pdf', '{}')"
+            )
+            connection.execute(
+                "INSERT INTO paragraphs(paragraph_id, volume_id, work_id, source_file_id, "
+                "source_type, paragraph_index, eligible_for_search, text_raw, normalized_text, "
+                "compact_text, plain_text, payload_json) "
+                "VALUES ('A-P2', 'LV-B', 'LW-BV', 'A', 'pdf', 1, 0, 'x', 'x', 'x', 'x', '{}')"
+            )
+            # Valid JSON array (not an object) must still be reported as invalid payload JSON.
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('ARR-W', 'A-V', 'pdf', '[]')"
+            )
+            # Cyclic unowned works must not cause infinite recursion.
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('CYC-1', NULL, 'pdf', ?)",
+                (json.dumps({"parent_work_id": "CYC-2"}),),
+            )
+            connection.execute(
+                "INSERT INTO works(work_id, volume_id, source_type, payload_json) "
+                "VALUES ('CYC-2', NULL, 'pdf', ?)",
+                (json.dumps({"parent_work_id": "CYC-1"}),),
+            )
+
+        findings = self.diagnostic_findings()
+        self.assertTrue(
+            {
+                ("anchor_foreign_volume", anchor_id),
+                ("anchor_foreign_work", anchor_id),
+                ("work_missing_source", "ORPHAN-W"),
+                ("toc_missing_source", ghost_toc_id),
+                ("toc_volume_work_owner_conflict", cross_toc_id),
+                ("paragraph_foreign_volume", "A-P2"),
+                ("paragraph_foreign_work", "A-P2"),
+                ("invalid_work_payload_json", "ARR-W"),
+            }
+            <= findings
+        )

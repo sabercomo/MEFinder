@@ -44,3 +44,16 @@ sqlite3 -readonly /path/to/consistent-copy.sqlite3 < docs/issues/source-replace-
 **已证实。** [PR #29](https://github.com/sabercomo/MEFinder/pull/29) 在完整仓库的 SQLite 夹具上拦截了复审所列的 11 种异源写入。但旧卷归属为空时，PR 只查卷，仍会接受对另一文献作品的引用，即使作品 JSON 明示了归属。见 `test_foreign_work_payload_owner_is_used_if_legacy_volume_owner_is_unknown`。
 
 单源替换仍以卷的 typed 归属为先；卷归属未知时才查作品 JSON。两者都未声明归属时维持旧行为。只读诊断对作品引用采用相同规则；回归在真实索引 schema 上覆盖健康库、旧版锚点别名和异源记录，并校验查询前后库文件的 SHA-256 不变。
+
+## 2026-12-08：二次审计与边界补齐
+
+**已证实。** 在 PR #29 与上述旧版作品 JSON 补丁之上，进一步复现了以下遗漏：
+
+1. 直接调用 `replace_source_rows` 时，未校验入参 `source` 及 `extracted["source_files"]` 的显式 `source_file_id`，可写入 `typed='A'`、`payload='B'` 的矛盾记录。
+2. `validate_explicit_owners` / `validate_foreign_references` 使用 `str(value)`，而 SQLite `TEXT` 列会将 `bool` 绑定为 `'1'`/`'0'`、`float`（如 `1e20`）格式化为 `'1.0e+20'`，可绕过校验并触发跨源误删；此外 `incoming` 集合曾把假值主键 `0` 计入，而 `index_build.insert_remaining_index_rows` 按 `if item.get(key)` 跳过插入（不触发主键冲突），同样可绕过校验。
+3. 存量行归属解析仅补了 `works.payload_json.source_file_id`，漏掉了 `volumes.payload_json.source_file_id`、`paragraphs.payload_json.source_file_id`（及其关联卷/作品）、`works.payload_json.volume_id`、沿 `parent_work_id` 向上继承的归属，以及 typed 列与 payload 归属冲突时被 `COALESCE` 遮蔽的显式异源值。
+4. `replace_source_in_database(..., backup_existing=True)` 先复制并轮转备份再校验归属，非法替换会白白生成并裁剪快照。
+5. `delete_page_anchors_for_source` 扫描旧版 `paragraph_id IS NULL` 锚点时未检查 `payload_json.paragraph_id` 别名（及空串 `paragraph_id = ''`）。
+6. 只读诊断脚本 `source-replace-ownership-readonly.sql` 漏查 `page_anchors` 的 `volume_id`/`work_id`、`works`/`toc_entries` 的 `payload_owner` 缺失 `source_files`、`toc_entries` 中卷与无卷作品的归属冲突、卷/段/父作品链的旧版 JSON 归属，以及合法但非 JSON 对象（如 `[]`）的 `payload_json`。
+
+**本次处理。** `source_ownership.py` 统一校验标识类型（保留 `None`/`""` 未知兼容与 `str`/`int`，拒绝 `bool`/`float` 等非标识类型），将 `incoming` 过滤条件与 `index_build.py` 的 `if item.get(key)` 对齐，纳入 `source` 与 `source_files` 校验，在 Python 侧解析被外部引用行的 `payload_json`（覆盖 typed 与 payload 冲突、旧版卷/段/作品 JSON 字段及带环保护的 `parent_work_id` 链），并新增 `validate_replacement_before_backup` 供 `replace_source_in_database` 在 `backup_existing=True` 时先拦截再备份；同步补齐 `delete_page_anchors_for_source` 的旧版别名与空串处理及 `source-replace-ownership-readonly.sql` 的诊断项（含带环保护的递归 CTE）。回归用例见 `tests/test_source_replace_ownership.py`。

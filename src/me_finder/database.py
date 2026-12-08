@@ -38,6 +38,7 @@ from .persistence.index_build import (
     insert_remaining_index_rows,
     load_database_index as load_database_index,
 )
+from .persistence.source_ownership import validate_replacement_before_backup
 from .persistence.source_replace import (
     delete_source_rows,
     replace_source_rows,
@@ -72,9 +73,6 @@ from .persistence.index_schema import (
 DATABASE_REPLACE_ATTEMPTS = 15
 DATABASE_REPLACE_INITIAL_DELAY_SECONDS = 0.1
 DATABASE_REPLACE_MAX_DELAY_SECONDS = 1.0
-
-
-
 
 
 def ensure_database_search_index(db_path: Path) -> bool:
@@ -413,6 +411,8 @@ def replace_source_in_database(
     source = sources[0]
     source_id = str(source["source_file_id"])
     db_path = Path(db_path)
+    if backup_existing:
+        validate_replacement_before_backup(extracted, db_path, source, source_id)
     backup_path = create_database_backup(db_path) if backup_existing else None
     return replace_source_rows(extracted, db_path, source, source_id, backup_path)
 
