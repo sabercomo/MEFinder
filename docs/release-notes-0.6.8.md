@@ -37,7 +37,8 @@
 - **页码校准任务异常**：校准与自动页码映射的后台任务把意外异常也记为任务失败并保留原始错误信息，不再让任务停留在处理中。
 - **同名重导入保护（PR #31）**：文本副本从最终落盘到导入任务注册受同一写锁保护；旧任务延迟清理不能误删新副本，删除回滚也不会被同名导入抢占。
 - **PDF 检索提速**：精确匹配及忽略空白／标点先走 FTS 倒排索引，避免按格式逐段扫描；简繁合并保持开启，不改结果、排序或页码，不需要重建索引。参见[真实库基准](../reports/performance-fts5-rowid-recall-2026-12-08.md)。
-- **验证基线**：`ruff check src tests scripts` 零告警；本地串行全量 `unittest discover -t . -s tests` 共 **3,073 项**（`225.851s`，跳过 81、零失败）；另过 19 项定向回归（含 3 项真实 Chrome）。
+- **偶发 Load failed 缓解**：统一请求出口对幂等 GET/HEAD 的传输层失败（WKWebView「Load failed」）有界重试（500ms、2s 各一次）；POST 写请求、取消与 HTTP 错误响应不重试。根因推断为 WKWebView 约 61 秒传输超时叠加 rollback-journal 锁排队，主要放大器（慢检索）已由上一条移除；是否消失仍需新包复测。参见[议题记录](issues/wkwebview-load-failed-lock-convoy.md)。
+- **验证基线**：`ruff check src tests scripts` 零告警；新增 `tests/test_api_retry_frontend.py` 7 项（修复前 3 项红）与前端守卫 32 项通过。本地串行全量 `unittest discover -t . -s tests` 共 **3,080 项通过**（`240.460s`，跳过 81、零失败）；此前一次高负载运行中 5 项对齐/OCR 时序敏感用例失败，基线 `74f118a` 干净环境复跑同样失败，判为存量环境问题、非本轮引入。
 
 ## 实测数据（3.31 GB 真库副本 · 65 本书 / 63,994 段）
 
