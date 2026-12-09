@@ -68,7 +68,7 @@ class MinerUEngineImportBridgeTests(unittest.TestCase):
             self.assertFalse(succeeded)
             self.assertIn("HTTP 401", jobs.job["message"])
             self.assertIn("Token 无效或已过期", jobs.job["message"])
-            self.assertIn("设置 → MinerU API", jobs.job["message"])
+            self.assertIn("设置 → 解析接口 → MinerU 云解析", jobs.job["message"])
             self.assertIn("1–2", jobs.job["message"])
             self.assertNotIn("暂时中断", jobs.job["message"])
             self.assertNotIn("复用断点", jobs.job["message"])

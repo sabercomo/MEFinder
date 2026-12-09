@@ -179,11 +179,11 @@ class TextTranslationController:
                 provider_id = self._bound_id(config, providers)
                 if not provider_id:
                     message = "指定默认翻译接口" if providers else "添加并启用翻译接口"
-                    raise UserFacingError(f"请在「设置 → 自定义 API」{message}。")
+                    raise UserFacingError(f"请在「设置 → 解析接口」{message}。")
             try:
                 return bound_provider(self._vision_path, provider_id, translation=True)
             except VisionAPIError as exc:
-                raise UserFacingError("默认翻译接口不可用，请在「设置 → 自定义 API」重新启用或指定其他接口。") from exc
+                raise UserFacingError("默认翻译接口不可用，请在「设置 → 解析接口」重新启用或指定其他接口。") from exc
         if require_model and not config["model"]:
             raise UserFacingError("请先填写翻译模型。")
         if config["mode"] == "reuse":

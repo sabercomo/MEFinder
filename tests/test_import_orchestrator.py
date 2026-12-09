@@ -1545,7 +1545,7 @@ class ImportOrchestratorTests(unittest.TestCase):
         self.assertTrue(status["mineru_failed"])
         self.assertFalse(status["can_retry_with_provider"])
         self.assertTrue(status["needs_provider_config"])
-        self.assertIn("可在设置中配置自定义 API", status["message"])
+        self.assertIn("可在「设置 → 解析接口」配置自定义 API", status["message"])
 
     def test_text_parse_failures_are_not_retryable_or_marked_parsed(self) -> None:
         broken_epub = self.root / "missing-spine.epub"

@@ -423,14 +423,13 @@ class ThemeMarkupTests(unittest.TestCase):
         )
         self.assertNotRegex(
             HTML,
-            r"#mineru-api-settings\.active[^{}]*\{[^}]*"
+            r"#api-settings\.active[^{}]*\{[^}]*"
             r"max-width:\s*\d",
         )
         self.assertRegex(
             HTML,
             r"#appearance-card\.active\s*\{[^}]*max-width:\s*none",
         )
-        self.assertNotRegex(HTML, r"#vision-api-settings\.active[^{}]*\{[^}]*max-width:\s*\d")
         self.assertRegex(HTML, r"\.theme-options\s*\{[^}]*gap:\s*16px")
         self.assertRegex(HTML, r"\.theme-option\s*\{[^}]*padding:\s*12px")
         # 样张按固定比例（而非写死高度）自适应卡片宽度。
@@ -665,10 +664,9 @@ class ThemeMarkupTests(unittest.TestCase):
             "pdf-reader-settings": "pdf-reader-body",
             "text-alignment-settings": "embedding-model-body",
             "zotero-settings": "zotero-settings-body",
-            "mineru-api-settings": "mineru-api-body",
+            "api-settings": "api-settings-body",
             "local-ocr-settings": "local-ocr-body",
             "statistics-settings": "statistics-settings-body",
-            "vision-api-settings": "vision-api-body",
             "citation-format-settings": "citation-format-body",
             "bib-completion-settings": "bib-completion-body",
             "appearance-card": "appearance-body",

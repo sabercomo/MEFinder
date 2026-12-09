@@ -626,7 +626,8 @@
 
   function openVisionSettings() {
     navigateTo('settings');
-    showSettingsCategory('vision-api-settings');
+    showSettingsCategory('api-settings');
+    if (global.MEFinder.textTranslation) global.MEFinder.textTranslation.load();
     var card = document.getElementById('vision-api-settings');
     if (card) requestAnimationFrame(function() {
       card.scrollIntoView({behavior: 'smooth', block: 'start'});

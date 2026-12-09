@@ -73,8 +73,7 @@
   MEFinderActions.registerInline('templateClick071', function(event, target) { showSettingsCategory('pdf-reader-settings'); });
   MEFinderActions.registerInline('templateClick072', function(event, target) { showSettingsCategory('text-alignment-settings'); });
   MEFinderActions.registerInline('templateClick073', function(event, target) { showSettingsCategory('zotero-settings');MEFinder.zotero.open(); });
-  MEFinderActions.registerInline('templateClick074', function(event, target) { showSettingsCategory('mineru-api-settings'); });
-  MEFinderActions.registerInline('templateClick075', function(event, target) { showSettingsCategory('vision-api-settings'); MEFinder.visionProviders.load(); MEFinder.textTranslation.load(); });
+  MEFinderActions.registerInline('templateClick074', function(event, target) { showSettingsCategory('api-settings'); MEFinder.visionProviders.load(); MEFinder.textTranslation.load(); });
   MEFinderActions.registerInline('templateClick076', function(event, target) { showSettingsCategory('local-ocr-settings');loadLocalOCRConfig(); });
   MEFinderActions.registerInline('templateClick077', function(event, target) { showSettingsCategory('statistics-settings'); });
   MEFinderActions.registerInline('templateClick078', function(event, target) { showSettingsCategory('citation-format-settings'); });

@@ -451,8 +451,8 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("扫描只列出文件、不直接导入", HTML)
 
     def test_optional_vision_api_and_mineru_fallback_are_wired(self) -> None:
-        mineru_section = HTML.index('<span class="settings-section-title">MinerU API</span>')
-        vision_section = HTML.index('<span class="settings-section-title">自定义 API</span>')
+        mineru_section = HTML.index('<span class="settings-section-title" id="mineru-block-title">MinerU 云解析</span>')
+        vision_section = HTML.index('<span class="settings-section-title" id="custom-api-block-title">自定义 OpenAI 兼容接口</span>')
         self.assertLess(mineru_section, vision_section)
         self.assertIn('id="import-vision-provider"', HTML)
         self.assertIn('id="import-vision-provider-options"', HTML)
@@ -508,18 +508,16 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn('id="parser-stat-books"', HTML)
         self.assertIn('data-target="statistics-settings"', HTML)
         self.assertIn("showSettingsCategory('statistics-settings')", HTML)
-        mineru_nav = HTML.index('data-target="mineru-api-settings"')
-        vision_nav = HTML.index('data-target="vision-api-settings"')
+        api_nav = HTML.index('data-target="api-settings"')
         statistics_nav = HTML.index('data-target="statistics-settings"')
         citation_nav = HTML.index('data-target="citation-format-settings"')
-        self.assertLess(mineru_nav, vision_nav)
-        self.assertLess(statistics_nav, vision_nav)
-        self.assertLess(vision_nav, citation_nav)
-        mineru_start = HTML.index('id="mineru-api-settings"')
-        statistics_start = HTML.index('id="statistics-settings"', mineru_start)
-        vision_start = HTML.index('id="vision-api-settings"', statistics_start)
-        self.assertNotIn('id="parser-provider-list"', HTML[mineru_start:statistics_start])
-        self.assertIn('id="parser-provider-list"', HTML[statistics_start:vision_start])
+        self.assertLess(api_nav, statistics_nav)
+        self.assertLess(statistics_nav, citation_nav)
+        api_start = HTML.index('id="api-settings" role="tabpanel"')
+        statistics_start = HTML.index('id="statistics-settings"', api_start)
+        citation_start = HTML.index('id="citation-format-settings"', statistics_start)
+        self.assertNotIn('id="parser-provider-list"', HTML[api_start:statistics_start])
+        self.assertIn('id="parser-provider-list"', HTML[statistics_start:citation_start])
         self.assertNotIn('id="mineru-access-key-id"', HTML)
         self.assertNotIn('id="mineru-secret-access-key"', HTML)
         self.assertIn("fetch('/api/mineru-accounts'", HTML)
@@ -569,7 +567,7 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         )
         # 三处编辑卡操作条：MinerU 账号卡 + 通用本地模型卡 + 其他解析 API 卡（同一范式）。
         parser_settings = HTML[
-            HTML.index('id="mineru-api-settings" role="tabpanel"'):
+            HTML.index('id="api-settings" role="tabpanel"'):
             HTML.index('id="citation-format-settings" role="tabpanel"')
         ]
         self.assertEqual(parser_settings.count('class="settings-editor-actions"'), 3)
@@ -595,14 +593,17 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertNotIn("secret_access_key: document.getElementById", HTML)
 
     def test_api_settings_collapse_and_fallback_uses_one_auto_saving_switch(self) -> None:
+        self.assertIn('id="api-settings" role="tabpanel"', HTML)
+        self.assertIn('data-target="api-settings"', HTML)
+        self.assertIn("showSettingsCategory('api-settings')", HTML)
+        # MinerU 与自定义接口仍保留各自的内部 id（查找、脏标记和滚动定位依赖它们），
+        # 但已不是独立的一级设置页。
         self.assertIn('id="mineru-api-settings"', HTML)
-        self.assertIn('data-target="mineru-api-settings"', HTML)
-        self.assertIn("showSettingsCategory('mineru-api-settings')", HTML)
         self.assertIn('id="vision-api-settings"', HTML)
-        self.assertIn('data-target="vision-api-settings"', HTML)
-        self.assertIn("showSettingsCategory('vision-api-settings')", HTML)
+        self.assertNotIn('data-target="mineru-api-settings"', HTML)
+        self.assertNotIn('data-target="vision-api-settings"', HTML)
         self.assertIn("function showSettingsCategory(sectionId)", HTML)
-        self.assertIn('class="vision-fallback-toggle"', HTML)
+        self.assertIn('class="vision-fallback-toggle settings-merge-policy"', HTML)
         self.assertIn('id="vision-fallback-summary"', HTML)
         self.assertIn('data-action-change="templateChange148"', HTML)
         self.assertIn("function setVisionAutoFallback(enabled)", HTML)
@@ -711,10 +712,9 @@ class SearchControlsAndViewsTests(unittest.TestCase):
             "zotero-settings",
             "software-update-settings",
             "data-location-settings",
-            "mineru-api-settings",
+            "api-settings",
             "local-ocr-settings",
             "statistics-settings",
-            "vision-api-settings",
             "citation-format-settings",
             "bib-completion-settings",
             "backup-settings",
@@ -781,10 +781,10 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         )
 
     def test_citation_format_preferences_filter_the_result_dropdown(self) -> None:
-        vision_at = HTML.index('data-target="vision-api-settings"')
+        api_at = HTML.index('data-target="api-settings"')
         citation_at = HTML.index('data-target="citation-format-settings"')
         appearance_at = HTML.index('data-target="appearance-card"')
-        self.assertLess(vision_at, citation_at)
+        self.assertLess(api_at, citation_at)
         self.assertLess(citation_at, appearance_at)
         self.assertIn("const DEFAULT_CITATION_STYLES = ['chinese', 'gb'];", HTML)
         self.assertIn("meFinderEnabledCitationStylesV1", HTML)

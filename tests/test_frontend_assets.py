@@ -738,10 +738,11 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 07-api.js：取消边界、Request 语义及阅读器单层重试预算。
     # 文献库区分完整与部分自动页码校准。
     # 翻译设置只读复用接口绑定，自定义 API 通栏并上移设置分组。
+    # 设置页合并 MinerU 与自定义接口为「解析接口」一页。
     BASELINE_SHA256 = (
-        "8485d299cdde9f902341ec24b8b5e23b1d1ff451c30ac1b8ec8ecd0940e17ea6"
+        "ba54f012c5341fd15d93517d19351c4ee652dfee1ed10575bced032e8c5b39ed"
     )
-    BASELINE_BYTES = 2020733
+    BASELINE_BYTES = 2025929
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

@@ -792,7 +792,7 @@
 
   function startAddVisionProvider() {
     if (writePending) return;
-    setSettingsSection('vision-api-settings', true);
+    setSettingsSection('api-settings', true);
     populateProviderForm(null);
     placeVisionEditor(byId('vision-add-provider'));
     byId('vision-api-base').focus();

@@ -242,7 +242,7 @@ def load_mineru_config(path: Path = DEFAULT_MINERU_CONFIG_PATH) -> MinerUConfig:
     token = _configured_token(data)
     if not token:
         raise MinerUError(
-            "尚未配置有效的 MinerU Token。请在“设置 → MinerU API”中粘贴 "
+            "尚未配置有效的 MinerU Token。请在“设置 → 解析接口 → MinerU 云解析”中粘贴 "
             "API 管理页面创建的 Token；Access Key ID / Secret Access Key 不能替代该 Token。",
             allow_parser_fallback=True,
         )
@@ -362,7 +362,7 @@ class MinerUClient(_BaseMinerUHTTPClient):
                 suffix = f"，错误码 {msg_code}" if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", msg_code) else ""
                 msg = (
                     f"MinerU 鉴权失败（HTTP 401{suffix}）：Token 无效或已过期。"
-                    "请在“设置 → MinerU API”中粘贴 API 管理页面创建的 Token；"
+                    "请在“设置 → 解析接口 → MinerU 云解析”中粘贴 API 管理页面创建的 Token；"
                     "Access Key ID / Secret Access Key 不能替代 Token。"
                 )
             elif exc.code == 403:

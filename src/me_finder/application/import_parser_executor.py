@@ -416,7 +416,7 @@ class ImportParserExecutor:
                     "也可在设置中开启失败后自动切换。"
                 )
             else:
-                message += "。可在设置中配置自定义 API 后自行切换。"
+                message += "。可在「设置 → 解析接口」配置自定义 API 后自行切换。"
             jobs.update_import_job(
                 job_id,
                 status="failed",

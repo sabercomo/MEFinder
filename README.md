@@ -183,7 +183,7 @@ brew install --cask mefinder
 
 扫描版、乱码文本层或复杂排版 PDF 会交给 MinerU 在线解析。先到 [MinerU 申请 API Token](https://mineru.net/apiManage/token)（先登录，再申请）拿到 Token，再到软件里填：
 
-1. 打开 **设置 → MinerU API**，进去就是填写表单，其他保持默认就行；
+1. 打开 **设置 → 解析接口 → MinerU 云解析**，进去就是填写表单，其他保持默认就行；
 2. 把申请到的 **API Token** 粘贴进输入框；
 3. **到期日期**选填，拿不准就留空。建议填上：免费 Key 一般只有三个月有效期，填了以后账号列表里会显示剩余天数，过期了也看得出来；
 4. 点 **保存配置**；
@@ -191,14 +191,14 @@ brew install --cask mefinder
 
 导入扫描 PDF 时选 **强制 MinerU**，或者保留默认的 **自动选择**——文字层不可靠时程序会自动改用 MinerU。
 
-不想用 MinerU 的话，也能在 **设置 → 接口 → 自定义 API** 里添加 OpenAI 兼容的视觉模型或中转接口，导入时选 **自定义 API**。
+不想用 MinerU 的话，也能在 **设置 → 解析接口 → 自定义 OpenAI 兼容接口** 里添加视觉模型或中转接口，导入时选 **自定义 API**。
 
-在「自定义 API」中添加接口，选 Magpie 或 CC Switch 预设只会填写地址。按需勾选「用于 PDF 视觉解析」「用于文本翻译」，分别选择模型。文本翻译和通用本地模型引用同一份配置；MinerU 失败后只可切到已启用的视觉接口。
+在「解析接口」页的「自定义 OpenAI 兼容接口」中添加接口，选 Magpie 或 CC Switch 预设只会填写地址。按需勾选「用于 PDF 视觉解析」「用于文本翻译」，分别选择模型。文本翻译和通用本地模型引用同一份配置；MinerU 失败后只可切到已启用的视觉接口。
 
-想让 MEFinder 出现在 Magpie 的 Agents 中，可安装[本地适配文件](integrations/magpie/mefinder.agent.js)：运行 `magpie plugin add /绝对路径/mefinder.agent.js`，再在 Agents 中接入 MEFinder（或运行 `magpie mefinder provider magpie`）。接入后回到「自定义 API」，展开 Magpie 一行，为两种用途分别选模型。[连接与数据说明](docs/contracts/v0.6.7-api-notes.txt)。
+想让 MEFinder 出现在 Magpie 的 Agents 中，可安装[本地适配文件](integrations/magpie/mefinder.agent.js)：运行 `magpie plugin add /绝对路径/mefinder.agent.js`，再在 Agents 中接入 MEFinder（或运行 `magpie mefinder provider magpie`）。接入后回到「设置 → 解析接口」，展开 Magpie 一行，为两种用途分别选模型。[连接与数据说明](docs/contracts/v0.6.7-api-notes.txt)。
 
 
-自己部署的 MinerU 也能用：在 **设置 → MinerU API** 把“服务地址”改成你的部署地址即可，MEFinder 会自动检测接口版本，也可以在设置中手动锁定协议。服务端启用了 API key 时在这里配置。
+自己部署的 MinerU 也能用：在 **设置 → 解析接口 → MinerU 云解析** 把“服务地址”改成你的部署地址即可，MEFinder 会自动检测接口版本，也可以在设置中手动锁定协议。服务端启用了 API key 时在这里配置。
 
 ### 译本对照
 

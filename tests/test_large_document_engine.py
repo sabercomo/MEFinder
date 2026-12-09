@@ -431,7 +431,7 @@ class LargeDocumentCoreTests(unittest.TestCase):
             page_counter=lambda path: 4,
         )
         job = engine.prepare(source_path=source, source_file_id="pdf-1", document_id="doc")
-        auth_error = "MinerU 鉴权失败（HTTP 401）：Token 无效或已过期。请在设置 → MinerU API 更新 Token。"
+        auth_error = "MinerU 鉴权失败（HTTP 401）：Token 无效或已过期。请在设置 → 解析接口 → MinerU 云解析 更新 Token。"
         with mock.patch.object(
             provider,
             "submit",

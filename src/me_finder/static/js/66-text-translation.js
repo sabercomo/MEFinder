@@ -206,6 +206,8 @@
     saveDraft();
   });
   byId('goto-parser').addEventListener('click', openVisionSettings);
+  var mergeTranslationLink = document.getElementById('merge-translation-link');
+  if (mergeTranslationLink) mergeTranslationLink.addEventListener('click', openSettings);
   byId('switch-custom').addEventListener('click', () => {
     openVisionSettings();
     startAddVisionProvider();

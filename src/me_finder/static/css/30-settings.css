@@ -224,7 +224,7 @@ html[data-data-location-available="true"] .settings-nav-item.cap-data-location {
   html[data-data-location-available="true"] .settings-nav-item.cap-data-location { display: inline-flex; }
   .settings-content { padding: 22px 18px 40px; }
   .settings-section, .settings-section.active,
-  #mineru-api-settings.active, #vision-api-settings.active { max-width: none; }
+  #api-settings.active { max-width: none; }
 }
 #appearance-body { margin-top: 18px; }
 .settings-current-theme {
@@ -2473,4 +2473,113 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
 @media (max-width: 460px) {
   #page-settings > .page-header .page-header-row { flex-direction: column; gap: 8px; }
   .settings-search { flex-basis: auto; width: 100%; align-self: stretch; }
+}
+
+/* ── 解析接口：MinerU 云解析与自定义接口合并为同一设置页 ──
+   页面内按实际导入链路分段：先给解析顺序，再是 MinerU 账号，随后是
+   「MinerU 失败后自动切换」策略，最后是 OpenAI 兼容接口。
+   只重排设置页的结构与分隔，不改两类配置的存储、校验和调用路径。 */
+.settings-parse-flow {
+  margin-bottom: 28px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--surface-primary);
+  box-shadow: var(--shadow-card);
+}
+.settings-parse-flow-title {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .04em;
+  color: var(--text-tertiary);
+}
+.settings-parse-flow-steps {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.settings-parse-flow-step {
+  flex: 1 1 132px;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  row-gap: 1px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-secondary);
+}
+.settings-parse-flow-num {
+  grid-row: 1 / span 2;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+.settings-parse-flow-step strong { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.settings-parse-flow-step small { font-size: 11.5px; color: var(--text-tertiary); }
+.settings-parse-flow-step.is-optional { background: transparent; border-style: dashed; }
+.settings-parse-flow-arrow { align-self: center; color: var(--text-tertiary); font-size: 14px; }
+.settings-parse-flow-note {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.settings-merge-block { margin-top: 28px; }
+.settings-merge-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.settings-merge-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.settings-merge-copy .settings-section-title { font-size: 15px; }
+.settings-merge-copy .settings-hint { margin-left: 0; }
+.settings-merge-head .action-btn { flex: 0 0 auto; }
+.settings-merge-head .settings-status { flex: 0 0 auto; }
+.settings-merge-policy {
+  margin: 18px 0 0;
+  padding: 14px 18px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--surface-secondary);
+}
+.settings-merge-note {
+  margin-top: 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.settings-merge-link {
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12.5px;
+  color: var(--accent-text);
+}
+@media (max-width: 720px) {
+  .settings-merge-head { align-items: flex-start; flex-wrap: wrap; }
+  .settings-merge-head .action-btn { margin-left: auto; }
+  .settings-parse-flow-arrow { display: none; }
+  .settings-parse-flow-step { flex-basis: 100%; }
 }

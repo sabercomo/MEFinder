@@ -314,7 +314,7 @@ class BrowserRegressionTests(unittest.TestCase):
             self.assertEqual(reply.status, 200, reply.text())
 
         self.navigate("设置")
-        self.page.get_by_role("tab", name="MinerU API").click()
+        self.page.get_by_role("tab", name="解析接口").click()
         spare = self.page.get_by_role("button", name="删除备用账号")
         work = self.page.get_by_role("button", name="删除工作账号")
         editor = self.page.locator("#mineru-editor-card")
@@ -380,7 +380,7 @@ class BrowserRegressionTests(unittest.TestCase):
             self.assertEqual(reply.status, 200, reply.text())
         self.page.route("**/api/vision-providers/models", lambda route: route.fulfill(json={"models": []}))
         self.navigate("设置")
-        self.page.get_by_role("tab", name="自定义 API").click()
+        self.page.get_by_role("tab", name="解析接口").click()
         self.page.get_by_role("button", name="删除备用接口").wait_for()
         panel = self.page.locator("#vision-api-settings")
         editor = panel.locator("#vision-editor-card")
@@ -1310,8 +1310,10 @@ class BrowserRegressionTests(unittest.TestCase):
         page.locator('#citation-style-control [data-value="apa"]').wait_for()
 
     def test_reading_settings_link_directly_to_translation_and_alignment(self) -> None:
-        self.assertEqual(self.page.locator(".settings-nav-group").all_text_contents()[:4],
-                         ["解析", "接口", "阅读", "来源"])
+        groups = self.page.locator(".settings-nav-group").all_text_contents()
+        self.assertEqual(groups[:4], ["解析", "阅读", "来源", "引用"])
+        # MinerU 与自定义接口合并后，不再保留只有一项的「接口」分组。
+        self.assertNotIn("接口", groups)
         page = self.page
         self.navigate("设置")
         nav = page.get_by_role("tablist", name="设置分类")
@@ -1375,7 +1377,7 @@ class BrowserRegressionTests(unittest.TestCase):
     def test_custom_api_settings_fill_available_width(self) -> None:
         page = self.page
         self.navigate("设置")
-        page.get_by_role("tab", name="自定义 API", exact=True).click()
+        page.get_by_role("tab", name="解析接口", exact=True).click()
         panel = page.locator("#vision-api-settings")
         for width in (1660, 390):
             page.set_viewport_size({"width": width, "height": 900})
@@ -1429,7 +1431,7 @@ class BrowserRegressionTests(unittest.TestCase):
 
         page.route("**/api/vision-providers/models", models)
         self.navigate("设置")
-        page.get_by_role("tab", name="自定义 API", exact=True).click()
+        page.get_by_role("tab", name="解析接口", exact=True).click()
         page.get_by_role("button", name="编辑通义千问").click()
         page.get_by_role("button", name="API 地址预设").click()
         page.get_by_role("option", name="Magpie（本机）").click()
@@ -1471,7 +1473,7 @@ class BrowserRegressionTests(unittest.TestCase):
         catalog = [{"id": "img/alpha", "supports_images": True}, {"id": "txt/beta", "supports_images": False}]
         p.route("**/api/vision-providers/models", lambda r: r.fulfill(json={"models": catalog}))
         self.navigate("设置")
-        p.get_by_role("tab", name="自定义 API", exact=True).click()
+        p.get_by_role("tab", name="解析接口", exact=True).click()
         p.locator("#vision-add-provider").click()
         p.locator("#vision-api-base").fill("http://localhost/v1")
         p.locator("#use-translation").check()
@@ -1525,7 +1527,7 @@ class BrowserRegressionTests(unittest.TestCase):
         p.route("**/api/text-translation", delay_translation)
         p.reload(wait_until="domcontentloaded")
         self.navigate("设置")
-        api = p.get_by_role("tab", name="自定义 API", exact=True)
+        api = p.get_by_role("tab", name="解析接口", exact=True)
         tr = p.get_by_role("tab", name="文本翻译", exact=True)
         api.click()
         p.locator('.vision-ledger-row[data-provider-id=a]').wait_for()
@@ -1620,7 +1622,7 @@ class BrowserRegressionTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ME_FINDER_MAGPIE_CONNECTION": str(bridge)}):
             bridge.write_text(json.dumps(config))
             self.navigate("设置")
-            api = p.get_by_role("tab", name="自定义 API", exact=True)
+            api = p.get_by_role("tab", name="解析接口", exact=True)
             api.click()
             row = p.locator('.vision-ledger-row[data-provider-id="magpie-agent"]')
             row.get_by_text("待配置",exact=True).wait_for()
@@ -1645,7 +1647,7 @@ class BrowserRegressionTests(unittest.TestCase):
         self.addCleanup(p.close)
         p.goto(self.base_url + "/", wait_until="networkidle")
         p.locator('[data-page="settings"]').click()
-        p.get_by_role("tab", name="自定义 API", exact=True).click()
+        p.get_by_role("tab", name="解析接口", exact=True).click()
         p.locator("#vision-add-provider").click()
         p.locator("#use-translation").check()
         sizes = p.locator("#vision-model-refresh,#vision-fetch-text").evaluate_all(
@@ -1691,7 +1693,7 @@ class BrowserRegressionTests(unittest.TestCase):
             clear.click()
             manage.click()
             page.locator("#vision-api-settings").wait_for()
-            self.assertEqual(page.get_by_role("tab", name="自定义 API", exact=True).get_attribute("aria-selected"), "true")
+            self.assertEqual(page.get_by_role("tab", name="解析接口", exact=True).get_attribute("aria-selected"), "true")
 
     def test_general_model_disables_after_its_source_was_deleted(self) -> None:
         page = self.page
@@ -1726,7 +1728,7 @@ class BrowserRegressionTests(unittest.TestCase):
             }}).ok)
             bridge.unlink()
             self.navigate("设置")
-            page.get_by_role("tab", name="自定义 API", exact=True).click()
+            page.get_by_role("tab", name="解析接口", exact=True).click()
             row = page.locator('.vision-ledger-row[data-provider-id="magpie-agent"]')
             row.get_by_role("button", name="编辑Magpie").click()
             page.locator("#vision-provider-name").fill("离线网关")
@@ -1741,7 +1743,7 @@ class BrowserRegressionTests(unittest.TestCase):
     def test_a2_gateway_roles_and_empty_translation_state(self) -> None:
         self.navigate("设置")
         page = self.page
-        page.get_by_role("tab", name="自定义 API", exact=True).click()
+        page.get_by_role("tab", name="解析接口", exact=True).click()
         page.locator("#vision-add-provider").click()
         editor = page.locator("#vision-editor-card")
         page.locator("#vision-model").fill("chosen-vision")
@@ -1764,7 +1766,7 @@ class BrowserRegressionTests(unittest.TestCase):
         page.get_by_text("启用翻译", exact=True).click()
         page.locator("#tr-provider-current").get_by_text("测试网关", exact=True).wait_for()
         self.assertEqual(page.locator("#tr-provider-trigger").count(), 0)
-        page.get_by_role("tab", name="自定义 API", exact=True).click()
+        page.get_by_role("tab", name="解析接口", exact=True).click()
         row.locator(".ui-switch-track").click()
         row.get_by_text("已停用", exact=True).wait_for()
         page.get_by_role("tab", name="文本翻译", exact=True).click()
