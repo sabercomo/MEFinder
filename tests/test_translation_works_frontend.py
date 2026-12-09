@@ -402,6 +402,7 @@ const ensureSearchDocuments=async()=>{searchStore.sourceFiles=(await fetchLibrar
 let labelUpdates=0,optionsUpdates=0;
 const importStepsFor=()=>[],renderImportQueue=()=>{},updateSearchDocumentLabel=()=>{labelUpdates++;};
 const renderSearchDocumentOptions=()=>{optionsUpdates++;};
+const loadMeta=async()=>{};
 const showToast=message=>{throw new Error(message);};
 const renderSidebarEntry=()=>{},syncLibraryAssignButton=()=>{},render=()=>{};
 const visibleGroups=()=>[],groupById=()=>({document_group_id:'G'}),entryVisible=()=>true;

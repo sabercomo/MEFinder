@@ -1145,6 +1145,7 @@ class BrowserRegressionTests(unittest.TestCase):
         catalog = self.context.request.get(self.base_url + "/api/library?view=summary").json()
         source = next(item for item in catalog["items"] if item["source_file_id"] == "pdf-zh")
         status = {"phase": "idle", "rows": [], "documents": {"linked": 0}}
+        meta = {"eligible_paragraph_count": 179857}
         requests = []
 
         def summary(route: Route) -> None:
@@ -1153,6 +1154,10 @@ class BrowserRegressionTests(unittest.TestCase):
 
         self.page.route("**/api/library?view=summary", summary)
         self.page.route("**/api/zotero/status", lambda route: route.fulfill(json=status))
+        self.page.route("**/api/index-meta", lambda route: route.fulfill(json=meta))
+        self.page.reload(wait_until="networkidle")
+        badge = self.page.locator("#index-count")
+        self.assertEqual(badge.inner_text(), "索引 179,857 条")
         self.page.evaluate("searchStore.documentId = 'pdf-zh'")
         for count, label in enumerate(("文献检索", "译本对照", "文献库", "文献导入"), 1):
             with self.subTest(view=label):
@@ -1161,10 +1166,13 @@ class BrowserRegressionTests(unittest.TestCase):
                 title = f"同步后的中文译本 {count}"
                 source["title"] = title
                 status["documents"]["linked"] = count
+                meta["eligible_paragraph_count"] = 180183 + count
                 before = len(requests)
                 self.page.evaluate("() => MEFinder.zotero.start()")
                 self.assertEqual(len(requests) - before, 1, "all views share one catalog request")
+                self.assertEqual(badge.text_content(), f"索引 {meta['eligible_paragraph_count']:,} 条")
                 self.navigate("文献检索")
+                self.assertEqual(badge.inner_text(), f"索引 {meta['eligible_paragraph_count']:,} 条")
                 self.assertEqual(self.page.locator("#document-select-label").inner_text(), title)
                 self.page.locator("#document-select-trigger").click()
                 self.assertIn(title, self.page.locator("#document-options").inner_text())

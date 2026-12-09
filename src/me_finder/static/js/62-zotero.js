@@ -348,7 +348,7 @@
         : stamp !== state.catalogStamp;
       state.catalogStamp = stamp;
       if (changed) {
-        await global.MEFinder.library.refreshAfterChange();
+        await Promise.all([global.MEFinder.library.refreshAfterChange(), loadMeta()]);
       }
     } catch (e) {
       if (!statusRequest.isCurrent(token)) return;

@@ -46,7 +46,8 @@ async function tick() {
   await flush();
 }
 let status = {phase: 'idle', rows: [], documents: {linked: 0, pending: 0}};
-let overviewCalls = 0, libraryCalls = 0, catalogCalls = 0, statusCalls = 0;
+let overviewCalls = 0, libraryCalls = 0, catalogCalls = 0, statusCalls = 0, metaCalls = 0;
+global.loadMeta = async () => { metaCalls++; };
 let failStatus = false, holdStatus = false, releaseStatus;
 const toasts = [];
 global.showToast = message => toasts.push(message);
@@ -69,7 +70,7 @@ global.MEFinderApi = {
       catalogCalls++;
       return {ok: true, json: async () => ({items: [{id: 'new'}]})};
     }
-    if (url === '/api/index-meta') return {json: async () => ({})};
+    if (url === '/api/index-meta') { metaCalls++; return {ok: true, json: async () => ({})}; }
     throw Error(url);
   }
 };
@@ -102,7 +103,7 @@ function cacheOldCatalog() {
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_background_completion_refreshes_visible_library_and_stops_reloading_when_unchanged(self):
+    def test_background_completion_refreshes_library_and_index_count_only_on_change(self):
         self.run_sync_script(r"""
 (async () => {
   status.documents.pending = 2;
@@ -112,13 +113,16 @@ function cacheOldCatalog() {
   await tick();
   assert.equal(libraryCalls, 1);
   assert.equal(catalogCalls, 1);
+  assert.equal(metaCalls, 1, 'a newly linked attachment must refresh the search badge');
   assert.equal(searchStore.libraryCatalog.items[0].id, 'new');
   assert.equal(overviewCalls, 0, 'hidden settings must not fetch the collection tree');
   await tick();
   assert.equal(libraryCalls, 1, 'unchanged status must preserve the catalog cache');
+  assert.equal(metaCalls, 1, 'unchanged status must not request another count');
   status.documents = {linked: 2, pending: 0};
   await tick();
   assert.equal(libraryCalls, 2);
+  assert.equal(metaCalls, 2);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """)
 
@@ -191,6 +195,7 @@ function cacheOldCatalog() {
   status.last_success_at = '2026-10-03T01:00:00Z';
   await tick();
   assert.equal(libraryStore.loaded, false, 'same-count replacements/metadata changes also invalidate');
+  assert.equal(metaCalls, 3, 'replacements can change the paragraph count with no change in linked count');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """)
 
@@ -249,6 +254,7 @@ function cacheOldCatalog() {
   await flush();
   assert.equal(statusCalls, 1);
   assert.equal(catalogCalls, 1, 'old sync history must not refetch the initial catalog');
+  assert.equal(metaCalls, 1, 'old sync history must not refetch the initial count');
   assert.ok([...timers.values()].some(timer => timer.ms === 10000));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """)

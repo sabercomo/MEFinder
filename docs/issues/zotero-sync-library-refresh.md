@@ -25,3 +25,9 @@
 
 - 推断：旧会话中接口已含新增文献而界面仍旧的现象，与已复现的缓存遗漏一致。本轮验证了代码因果，未重跑真实 Zotero 导入操作。
 - 后台刷新最长需一个 10 秒观察间隔再加本机接口及渲染耗时；暂停/失败的解析任务仍按既有导入流程处理。
+
+## 2026-12-09：文献可检索，但索引条数未更新
+
+- **实测**：在已安装的 `v0.6.8 (d34d861)` 上，真实库同步后，新文献已能精确检索；同一实例的 `/api/index-meta` 返回 `eligible_paragraph_count: 180184`，检索页仍显示 `179,857`，切页再回来也不变。
+- **原因与修复**：Zotero 状态变化原本只刷新文献库摘要，没刷新索引计数。现在复用直接导入的 `loadMeta()` 读取可检索段落数；仍只在同步完成时间或已关联数量变化时刷新，不改索引，也不额外轮询计数。
+- **回归**：`test_background_completion_refreshes_library_and_index_count_only_on_change` 检查后台补交与无变化轮询；`test_zotero_refreshes_search_library_and_versions_across_page_changes` 用隔离库和模拟 Zotero 状态，在 Chrome 中复现计数从 `179,857` 到 `180,184` 且切页不回退。两个用例在修正前均失败；安装包原生复测另计。

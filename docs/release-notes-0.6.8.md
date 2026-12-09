@@ -18,7 +18,7 @@
 - **EPUB 导入**：无效 ZIP 容器或损坏的文档包描述在进入导入队列前即拒绝；提示换用有效的 EPUB，不再建议重建索引。
 - **引文格式**：修复已有检索结果时，勾选 APA 等引文格式会中断保存的问题；返回检索页可直接使用新启用的格式。
 - **自定义 API**：点击「检测」先确认，确认后才向已绑定的模型发送固定测试样本；取消不会发出请求。
-- **导入计数**：导入成功后自动刷新检索页的索引条数，不必重启；批量导入时旧响应不会盖过新计数。
+- **导入计数**：直接导入和 Zotero 同步入库后自动刷新检索页的索引条数，不必切页或重启；批量导入时旧响应不会盖过新计数。Zotero 轮询发现入库状态未变化时不重复读取计数。
 - **文档包页码**：新版导出的文档包会随单一印刷页码保存原库的验证状态，重新导入后仍可用于引文。旧包未保存验证状态，只保留页码候选；可从原库重导出或在目标库重新校准，不需要升级数据库结构。
 - **FTS5 BM25 索引结构升级（DB `v13 → v14`）**：`persistence/fts_index.py` 将 `paragraphs_fts` 从 `detail='none', columnsize=0` 升级为 `detail='full', columnsize=1`，避免 SQLite `bm25()` 对每条命中段落回主表读取并重分词 `plain_text`；在 `persistence/migrations.py` 注册幂等迁移 `upgrade_fts5_search_index`（跳过重复重建短 gram 索引）。
 - **精确 top-K 探针与窄列读取**：新增 `persistence/bm25_topk.py`，无过滤全库查询先在 FTS5 内取 `limit + max(64, limit // 2)` 条，仅在穷尽命中或第 `limit` 条严格优于边界分值时返回，遇平分边界自动回退完整 `JOIN`（数学等价）；`search/recall.py` `_sql_fuzzy_pass` 先读 `RANK_COLUMNS`，截断 64 条后再按 `rowid` 批量取完整行，避免排序阶段拖入 `payload_json`。

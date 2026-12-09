@@ -737,9 +737,9 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 07-api.js：幂等 GET/HEAD 传输层失败有界重试（Load failed 缓解）。
     # 07-api.js：取消边界、Request 语义及阅读器单层重试预算。
     BASELINE_SHA256 = (
-        "e1a3972f602776c5a0474b91517d22b654b4054bb4b7d042da26296a3f9c4481"
+        "8d098f9df1fa51025f1f48203abb3f53b3a351f2f6ebd4c63c3f6e56e79931a6"
     )
-    BASELINE_BYTES = 2019710
+    BASELINE_BYTES = 2019737
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")
