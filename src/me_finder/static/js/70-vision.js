@@ -325,8 +325,11 @@
   async function loadMineruConfig() {
     var status = document.getElementById('mineru-config-status');
     if (!status) return;
-    status.className = 'settings-status';
+    parserStore.mineruConfigLoaded = false;
+    parserStore.mineruConfigError = false;
+    status.className = 'settings-subhead-meta';
     status.textContent = '读取中…';
+    global.MEFinder.updateApiSettingsStatus?.();
     // 这份配置也带托管运行时快照，与托管轮询、操作共用同一份代次。
     var token = managedMineruRequests.begin();
     try {
@@ -339,9 +342,14 @@
       renderMineruLocalSettings(data.local_deployment || {}, managedMineruRequests.isCurrent(token));
       renderMineruAccounts(data, status);
       parserStore.mineruConfigLoaded = true;
+      parserStore.mineruConfigError = false;
+      global.MEFinder.updateApiSettingsStatus?.();
     } catch (e) {
-      status.className = 'settings-status warning';
+      parserStore.mineruConfigLoaded = false;
+      parserStore.mineruConfigError = true;
+      status.className = 'settings-subhead-meta is-warning';
       status.textContent = '读取失败';
+      global.MEFinder.updateApiSettingsStatus?.();
       showToast('读取 MinerU 配置失败：' + e.message);
       // 本次读取已作废了在途的托管轮询；运行时仍在忙时要把轮询接上，否则卡片停在旧进度。
       if (managedMineruRequests.isCurrent(token) && parserStore.managedMineruWasBusy) loadManagedMineruStatus();
@@ -579,13 +587,12 @@
     if (addButton) addButton.hidden = !parserStore.mineruAccounts.length;
     if (!parserStore.mineruAccounts.length) startAddMineruAccount(false);
     var enabledCount = parserStore.mineruAccounts.filter(function(item) { return item.enabled && item.configured; }).length;
-    if (enabledCount) {
-      status.className = 'settings-status ready';
-      status.textContent = '已配置 ' + enabledCount + ' 个可用账号';
-    } else {
-      status.className = 'settings-status warning';
-      status.textContent = parserStore.mineruAccounts.length ? '账号均未启用' : '尚未添加账号';
+    if (status) {
+      status.className = 'settings-subhead-meta' + (enabledCount ? ' is-ready' : ' is-warning');
+      status.textContent = enabledCount ? enabledCount + ' 个账号可用'
+        : parserStore.mineruAccounts.length ? '账号均未启用' : '尚未添加账号';
     }
+    global.MEFinder.updateApiSettingsStatus?.();
   }
 
   function renderMineruAccountList() {
@@ -593,8 +600,6 @@
     // 到期），第二行是该账号的动作。解析量进「解析统计」，不挤在行里。
     var list = document.getElementById('mineru-account-list');
     if (!list) return;
-    var count = document.getElementById('mineru-account-count');
-    if (count) count.textContent = parserStore.mineruAccounts.length.toLocaleString() + ' 个账号';
     list.replaceChildren();
     parserStore.mineruAccounts.forEach(function(item) {
       var healthy = item.health_status === 'healthy' || !item.health_status;
@@ -720,7 +725,6 @@
     document.getElementById('mineru-account-name').value = firstAccount ? 'MinerU 账号' : 'MinerU 账号 ' + (parserStore.mineruAccounts.length + 1);
     document.getElementById('mineru-token').value = '';
     document.getElementById('mineru-expires-at').value = '';
-    document.getElementById('mineru-account-enabled').checked = true;
     document.getElementById('mineru-editor-title').textContent = '添加账号';
     document.getElementById('mineru-token-help').textContent = '新账号必填，只存本机';
     document.getElementById('mineru-account-save').textContent = firstAccount ? '保存配置' : '保存账号';
@@ -738,7 +742,6 @@
     document.getElementById('mineru-account-name').value = item.display_name || '';
     document.getElementById('mineru-token').value = '';
     document.getElementById('mineru-expires-at').value = item.expires_at || '';
-    document.getElementById('mineru-account-enabled').checked = !!item.enabled;
     document.getElementById('mineru-editor-title').textContent = '编辑 ' + item.display_name;
     document.getElementById('mineru-token-help').textContent = '留空即保留原 Token';
     document.getElementById('mineru-account-save').textContent = '保存更改';
@@ -776,13 +779,14 @@
     if (event) event.preventDefault();
     var accountId = document.getElementById('mineru-account-id').value.trim();
     var saveButton = document.getElementById('mineru-account-save');
+    var existing = parserStore.mineruAccounts.find(function(account) { return account.account_id === accountId; });
     var payload = {
       account_id: accountId || null,
       display_name: document.getElementById('mineru-account-name').value.trim(),
       token: document.getElementById('mineru-token').value.trim(),
       api_base: document.getElementById('mineru-api-base').value.trim(),
       expires_at: document.getElementById('mineru-expires-at').value,
-      enabled: document.getElementById('mineru-account-enabled').checked
+      enabled: existing ? !!existing.enabled : true
     };
     if (!payload.display_name) { mineruDialogError('请填写账号名称'); return; }
     if (!accountId && !payload.token) { mineruDialogError('新账号必须填写 API Token'); return; }
@@ -831,7 +835,7 @@
       if (address) address.textContent = data.api_base || apiBase;
       cancelEditMineruService();
       renderMineruAccountList();
-      if (status) { status.className = 'settings-status'; status.textContent = '地址已保存，需重新检测'; }
+      if (status) { status.className = 'settings-subhead-meta'; status.textContent = '地址已保存，需重新检测'; }
     } catch (e) {
       showToast('MinerU 服务地址未保存：' + e.message, 'danger');
     } finally {
@@ -916,7 +920,7 @@
     if (!accountId) return;
     var status = document.getElementById('mineru-config-status');
     if (button) { button.disabled = true; }
-    if (status) { status.className = 'settings-status'; status.textContent = '测试连接中…'; }
+    if (status) { status.className = 'settings-subhead-meta'; status.textContent = '测试连接中…'; }
     try {
       var resp = await MEFinderApi.fetch('/api/mineru-accounts/test', {
         method: 'POST',
@@ -925,11 +929,11 @@
       });
       var data = await resp.json();
       if (!resp.ok || data.error) throw new Error(data.error || '测试失败');
-      if (status) { status.className = 'settings-status ready'; status.textContent = '连接正常 · ' + data.latency_ms + ' ms'; }
+      if (status) { status.className = 'settings-subhead-meta is-ready'; status.textContent = '连接正常 · ' + data.latency_ms + ' ms'; }
       parserStore.mineruProbeResults[accountId] = 'ok';
       renderMineruAccountList();
     } catch (e) {
-      if (status) { status.className = 'settings-status warning'; status.textContent = '连接失败'; }
+      if (status) { status.className = 'settings-subhead-meta is-warning'; status.textContent = '连接失败'; }
       parserStore.mineruProbeResults[accountId] = 'failed';
       renderMineruAccountList();
       showToast('MinerU 连接失败：' + e.message, 'danger');

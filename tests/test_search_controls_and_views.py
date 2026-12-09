@@ -452,7 +452,7 @@ class SearchControlsAndViewsTests(unittest.TestCase):
 
     def test_optional_vision_api_and_mineru_fallback_are_wired(self) -> None:
         mineru_section = HTML.index('<span class="settings-section-title" id="mineru-block-title">MinerU 云解析</span>')
-        vision_section = HTML.index('<span class="settings-section-title" id="custom-api-block-title">自定义 OpenAI 兼容接口</span>')
+        vision_section = HTML.index('<span class="settings-section-title" id="custom-api-block-title">自定义接口</span>')
         self.assertLess(mineru_section, vision_section)
         self.assertIn('id="import-vision-provider"', HTML)
         self.assertIn('id="import-vision-provider-options"', HTML)
@@ -603,7 +603,7 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertNotIn('data-target="mineru-api-settings"', HTML)
         self.assertNotIn('data-target="vision-api-settings"', HTML)
         self.assertIn("function showSettingsCategory(sectionId)", HTML)
-        self.assertIn('class="vision-fallback-toggle settings-merge-policy"', HTML)
+        self.assertIn('class="setting-switch-row settings-fallback-row"', HTML)
         self.assertIn('id="vision-fallback-summary"', HTML)
         self.assertIn('data-action-change="templateChange148"', HTML)
         self.assertIn("function setVisionAutoFallback(enabled)", HTML)
@@ -624,6 +624,13 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn('id="vision-model-refresh"', HTML)
         self.assertIn('data-model-role="vision"', HTML)
         self.assertIn('data-model-role="translation"', HTML)
+        self.assertIn('class="settings-role-row" data-model-role="vision"', HTML)
+        self.assertIn('class="settings-role-row" data-model-role="translation"', HTML)
+        self.assertIn('填入模型即启用该用途；留空表示不使用', HTML)
+        self.assertNotIn('id="use-vision"', HTML)
+        self.assertNotIn('id="use-translation"', HTML)
+        self.assertNotIn('id="vision-provider-enabled"', HTML)
+        self.assertNotIn('id="mineru-account-enabled"', HTML)
         self.assertIn("fetch('/api/vision-providers/models'", HTML)
         self.assertIn('"/api/vision-providers/models"', WEB_SOURCE)
         self.assertIn(

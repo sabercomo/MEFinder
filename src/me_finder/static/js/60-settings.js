@@ -634,6 +634,25 @@
     });
   }
 
+  // 「解析接口」页只有读取与逐项保存，没有页面级保存按钮；
+  // 顶部状态只陈述两段配置是否都已读到，失败时如实显示读取失败。
+  function updateApiSettingsStatus() {
+    var status = document.getElementById('api-settings-status');
+    if (!status) return;
+    var failed = parserStore.mineruConfigError === true || parserStore.visionConfigError === true;
+    var loaded = parserStore.mineruConfigLoaded === true && parserStore.visionConfigLoaded === true;
+    if (failed) {
+      status.className = 'settings-status warning';
+      status.textContent = '读取失败';
+    } else if (loaded) {
+      status.className = 'settings-status';
+      status.textContent = '配置已保存';
+    } else {
+      status.className = 'settings-status';
+      status.textContent = '读取中…';
+    }
+  }
+
 
   function normalizeCitationStyles(styles) {
     var requested = Array.isArray(styles) ? styles : DEFAULT_CITATION_STYLES;
@@ -1308,6 +1327,7 @@
   });
 
   // 浏览器公共面：仅这些符号可被其它 static/js 文件与内联 onclick 访问。
+  (global.MEFinder = global.MEFinder || {}).updateApiSettingsStatus = updateApiSettingsStatus;
   global.setAppearanceMode = setAppearanceMode;
   global.setAppearanceEdit = setAppearanceEdit;
   global.toggleAppearanceCustom = toggleAppearanceCustom;

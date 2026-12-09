@@ -823,16 +823,6 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
   cursor: pointer;
 }
 .settings-check input { accent-color: var(--accent); }
-.vision-add-btn {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 13px;
-  font-size: 12px;
-}
-.vision-add-btn svg { width: 13px; height: 13px; }
 .vision-provider-list { display: grid; border-top: 1px solid var(--border-default); }
 .vision-provider-list:empty { display: none; }
 .vision-provider-empty {
@@ -1746,20 +1736,7 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
 .vision-model-hint.is-loading { color: var(--accent); }
 .vision-model-hint.is-ready { color: var(--success); }
 .vision-model-hint.is-error { color: var(--warning); }
-.vision-fallback-toggle {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  margin-top: 18px;
-  padding: 18px 2px 0;
-  border-top: 1px solid var(--border-subtle);
-}
-.vision-policy-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
-.vision-policy-copy strong { color: var(--text-primary); font-size: 13px; }
-.vision-policy-copy small { color: var(--text-tertiary); font-size: 11px; line-height: 1.45; }
-.vision-auto-check { flex: 0 0 auto; white-space: nowrap; }
 @media (max-width: 960px) {
-  .vision-fallback-toggle { align-items: flex-start; flex-direction: column; }
   .vision-model-row { align-items: stretch; flex-wrap: wrap; }
   .vision-model-combo { flex-basis: 100%; }
 }
@@ -2030,16 +2007,13 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
   #bib-completion-settings .auto-match-hint { font-size: 15px; }
   #bib-completion-settings .seg-btn { padding: 10px 20px; font-size: 15px; }
 
-  .vision-add-btn { height: 40px; font-size: 14px; }
   .vision-provider-card { padding: 14px 16px; }
   .vision-provider-card-name,
   .vision-editor-titles strong,
-  .vision-provider-empty strong,
-  .vision-policy-copy strong { font-size: 15px; }
+  .vision-provider-empty strong { font-size: 15px; }
   .vision-provider-card-model,
   .vision-editor-titles small,
   .vision-provider-empty,
-  .vision-policy-copy small,
   .vision-model-group { font-size: 13px; }
   .vision-model-item { font-size: 15px; }
   .icon-btn { width: 36px; height: 36px; }
@@ -2335,130 +2309,6 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
   .settings-nav-item { padding: 11px 13px; }
 }
 
-/* Hallmark · component: vision API settings · genre: utilitarian · theme: MEFinder
- * pre-emit critique: P5 H5 E5 S5 R5 V4 · contrast / chrome / tokens / responsive */
-#vision-api-settings .settings-section-head {
-  align-items: flex-start;
-  margin-bottom: 20px;
-  gap: 10px;
-}
-#vision-api-settings .settings-section-note { max-width: 60ch; }
-#vision-api-settings .vision-add-btn { height: 36px; }
-.vision-ledger-head {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 0;
-  padding: 0 0 8px;
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--text-primary);
-}
-.vision-ledger-head small { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
-.vision-ledger-row { border-bottom: 1px solid var(--border-subtle); padding: 13px 0; }
-.vision-ledger-line { display: flex; align-items: center; gap: 12px; }
-.vision-ledger-copy { flex: 1 1 auto; min-width: 0; display: grid; gap: 3px; }
-.vision-ledger-name {
-  color: var(--text-primary);
-  font-size: 15px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.vision-ledger-meta {
-  color: var(--text-secondary);
-  line-height: 1.45;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.vision-ledger-host {
-  font-family: var(--font-mono);
-  color: var(--text-secondary);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.vision-ledger-state { color: var(--text-secondary); }
-.vision-ledger-state.is-ready { color: var(--success); }
-.vision-ledger-state.is-warning { color: var(--warning); }
-.vision-ledger-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-.vision-ledger-toggle { min-width: 64px; margin-inline-end: 5px; min-height: 34px; white-space: nowrap; }
-.vision-ledger-toggle .vision-toggle-label { font-size: 12px; }
-.vision-quiet-action.action-btn {
-  background: transparent;
-  border-color: transparent;
-  color: var(--text-secondary);
-  min-height: 34px;
-  padding-inline: 10px;
-}
-.vision-quiet-action.action-btn[aria-expanded="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-@media (hover: hover) {
-  .vision-quiet-action.action-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
-}
-#vision-api-settings .vision-editor-card {
-  box-sizing: border-box;
-  min-width: 0;
-  overflow: visible;
-  max-width: none;
-  margin-top: 12px;
-  background: var(--surface-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-}
-#vision-api-settings .settings-editor-head { padding: 12px 16px; }
-#vision-api-settings .vision-editor-form { padding: 12px 16px 0; gap: 12px; }
-#vision-api-settings .vision-editor-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 12px 16px;
-}
-.vision-editor-form .settings-field { display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
-.vision-editor-form .settings-field > label { padding-top: 0; }
-.vision-editor-form .settings-field > small,
-.vision-editor-form .settings-field > :not(label):not(small) { margin-top: 0; }
-.vision-editor-form .settings-field > .settings-input { flex: 0 0 auto; max-width: none; }
-.vision-editor-form .settings-editor-actions { flex-wrap: wrap; }
-.vision-editor-form .settings-hint { min-width: 0; }
-#vision-api-settings .vision-editor-fields .settings-field > label { font-size: 13px; font-weight: 600; }
-#vision-api-settings .vision-editor-form .settings-input,
-#vision-api-settings .vision-editor-form .settings-model-fetch { height: 36px; }
-#vision-api-settings .vision-editor-form .settings-model-row { align-items: center; flex-wrap: nowrap; }
-#vision-api-settings .vision-editor-form .settings-model-row .vision-model-combo { flex: 1 1 0; min-width: 0; }
-#vision-api-settings .settings-model-fetch { white-space: nowrap; flex: 0 0 auto; font-size: 12px; padding-inline: 10px; }
-#vision-api-settings .vision-model-hint { margin: 0; font-size: 12px; color: var(--text-secondary); }
-#vision-api-settings .vision-model-hint:empty { display: none; }
-#vision-api-settings .vision-model-hint.is-error { color: var(--danger); }
-#vision-api-settings .settings-editor-actions {
-  margin: 0 -16px;
-  padding: 10px 16px;
-  gap: 7px;
-}
-#vision-api-settings .settings-editor-actions > .settings-hint:empty { margin: 0 auto 0 0; }
-#vision-api-settings .vision-fallback-toggle { margin: 0; padding: 14px 0 0; border: 0; }
-#vision-api-settings .vision-policy-copy strong { font-size: 14px; }
-#vision-api-settings .vision-policy-copy small { color: var(--text-secondary); font-size: 12px; }
-@container (max-width: 535px) {
-  .vision-ledger-line { align-items: flex-start; flex-wrap: wrap; gap: 5px 8px; }
-  .vision-ledger-copy { flex-basis: 100%; }
-  .vision-ledger-actions { margin-inline-start: auto; }
-  #vision-api-settings .vision-editor-fields { grid-template-columns: minmax(0, 1fr); }
-}
-@container (max-width: 340px) {
-  #vision-api-settings .settings-editor-actions > .settings-hint:not(:empty) {
-    flex: 1 0 100%;
-    order: -1;
-  }
-}
-@media (pointer: coarse) {
-  #vision-api-settings .vision-ledger-toggle,
-  #vision-api-settings .vision-ledger-actions button,
-  #vision-api-settings .settings-editor-actions button,
-  #vision-api-settings .settings-model-fetch,
-  #vision-api-settings .vision-add-btn { min-height: 44px; }
-}
-
 /* Settings search reuses the editable rows in place. */
 .settings-search { position: relative; flex: 0 1 240px; min-width: 0; align-self: center; }
 .settings-search > svg { position: absolute; inset-inline-start: 10px; top: 10px; width: 16px; height: 16px; color: var(--text-tertiary); pointer-events: none; }
@@ -2473,113 +2323,4 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
 @media (max-width: 460px) {
   #page-settings > .page-header .page-header-row { flex-direction: column; gap: 8px; }
   .settings-search { flex-basis: auto; width: 100%; align-self: stretch; }
-}
-
-/* ── 解析接口：MinerU 云解析与自定义接口合并为同一设置页 ──
-   页面内按实际导入链路分段：先给解析顺序，再是 MinerU 账号，随后是
-   「MinerU 失败后自动切换」策略，最后是 OpenAI 兼容接口。
-   只重排设置页的结构与分隔，不改两类配置的存储、校验和调用路径。 */
-.settings-parse-flow {
-  margin-bottom: 28px;
-  padding: 16px 18px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--surface-primary);
-  box-shadow: var(--shadow-card);
-}
-.settings-parse-flow-title {
-  display: block;
-  margin-bottom: 10px;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: .04em;
-  color: var(--text-tertiary);
-}
-.settings-parse-flow-steps {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.settings-parse-flow-step {
-  flex: 1 1 132px;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-template-rows: auto auto;
-  column-gap: 8px;
-  row-gap: 1px;
-  padding: 9px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-secondary);
-}
-.settings-parse-flow-num {
-  grid-row: 1 / span 2;
-  align-self: center;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-size: 11px;
-  font-weight: 700;
-}
-.settings-parse-flow-step strong { font-size: 13px; font-weight: 600; color: var(--text-primary); }
-.settings-parse-flow-step small { font-size: 11.5px; color: var(--text-tertiary); }
-.settings-parse-flow-step.is-optional { background: transparent; border-style: dashed; }
-.settings-parse-flow-arrow { align-self: center; color: var(--text-tertiary); font-size: 14px; }
-.settings-parse-flow-note {
-  margin-top: 10px;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--text-secondary);
-}
-.settings-merge-block { margin-top: 28px; }
-.settings-merge-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-.settings-merge-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.settings-merge-copy .settings-section-title { font-size: 15px; }
-.settings-merge-copy .settings-hint { margin-left: 0; }
-.settings-merge-head .action-btn { flex: 0 0 auto; }
-.settings-merge-head .settings-status { flex: 0 0 auto; }
-.settings-merge-policy {
-  margin: 18px 0 0;
-  padding: 14px 18px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--surface-secondary);
-}
-.settings-merge-note {
-  margin-top: 14px;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--text-secondary);
-}
-.settings-merge-link {
-  margin-left: 4px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: 12.5px;
-  color: var(--accent-text);
-}
-@media (max-width: 720px) {
-  .settings-merge-head { align-items: flex-start; flex-wrap: wrap; }
-  .settings-merge-head .action-btn { margin-left: auto; }
-  .settings-parse-flow-arrow { display: none; }
-  .settings-parse-flow-step { flex-basis: 100%; }
 }

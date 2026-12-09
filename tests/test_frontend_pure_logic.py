@@ -1845,10 +1845,8 @@ class MineruLocalDisplayTests(unittest.TestCase):
           'vision-provider-name':{value:''},
           'vision-api-base':{value:'https://dashscope.aliyuncs.com/compatible-mode/v1'},
           'vision-model':{value:'qwen-vl-ocr'},
-          'use-vision':{checked:true}, 'use-translation':{checked:false},
           'vision-text-model':{value:''},
           'vision-api-key':{value:'secret'},
-          'vision-provider-enabled':{checked:true},
           'vision-save-hint':{textContent:''},
           'vision-editor-card':{inert:false, hidden:false, contains:function() { return false; }}
         };

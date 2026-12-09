@@ -39,7 +39,7 @@ document.addEventListener('input', function(event) {
   } else if (t.closest('#mineru-api-settings')) {
     var mineruStatus = document.getElementById('mineru-config-status');
     if (mineruStatus) {
-      mineruStatus.className = 'settings-status warning';
+      mineruStatus.className = 'settings-subhead-meta is-warning';
       mineruStatus.textContent = '有未保存的修改';
     }
   } else if (t.closest('#vision-editor-card')) markSettingsSectionDirty('vision-save-hint');

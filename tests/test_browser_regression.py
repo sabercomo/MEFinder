@@ -395,14 +395,14 @@ class BrowserRegressionTests(unittest.TestCase):
 
         edit = panel.get_by_role("button", name="编辑工作接口")
         edit.click()
-        edit_row = panel.locator('.vision-ledger-row[data-provider-id="work"]')
+        edit_row = panel.locator('.settings-provider-row[data-provider-id="work"]')
         self.assertTrue(edit_row.locator("#vision-editor-card").is_visible())
         self.assertEqual(edit.get_attribute("aria-expanded"), "true")
         self.assertEqual(editor.locator("#vision-api-key").input_value(), "")
         fields = editor.locator(".settings-input:visible, #vision-model-refresh")
         self.assertEqual(fields.evaluate_all(
             "nodes => nodes.map(node => node.getBoundingClientRect().height)"
-        ), [36] * 5)
+        ), [36] * 6)
         empty_models = editor.get_by_text("接口未返回模型，请手动填写模型名")
         editor.locator("#vision-model-refresh").click()
         empty_models.wait_for()
@@ -1476,7 +1476,6 @@ class BrowserRegressionTests(unittest.TestCase):
         p.get_by_role("tab", name="解析接口", exact=True).click()
         p.locator("#vision-add-provider").click()
         p.locator("#vision-api-base").fill("http://localhost/v1")
-        p.locator("#use-translation").check()
         buttons = p.locator("#vision-model-refresh,#vision-fetch-text")
         self.assertEqual(*buttons.evaluate_all("bs=>bs.map(b=>[b.offsetWidth,b.offsetHeight])"))
         for field_id, menu_id, btn_id, query in (
@@ -1498,12 +1497,11 @@ class BrowserRegressionTests(unittest.TestCase):
             field.locator("..").get_by_role("button").click()
             options.first.click()
             self.assertTrue(field.evaluate("e=>e===document.activeElement"))
-        p.locator("#use-vision").uncheck()
-        self.assertTrue(p.locator("#vision-model-hint").is_hidden())
+        p.locator("#vision-model").fill("")
         p.route("**/api/vision-providers/models", lambda r: r.fulfill(status=400,json={"error":"目录不可用"}))
         p.locator("#vision-fetch-text").click()
-        p.locator("#text-role-fields").get_by_text("目录不可用", exact=False).wait_for()
-        self.assertTrue(p.locator("#vision-model-hint").is_hidden())
+        p.locator("#vision-text-hint").get_by_text("目录不可用", exact=False).wait_for()
+        self.assertNotIn("目录不可用", p.locator("#vision-model-hint").inner_text())
 
     def test_translation_badge_follows_binding_and_deletion_warns_for_saved_consumers(self) -> None:
         p = self.page
@@ -1530,22 +1528,23 @@ class BrowserRegressionTests(unittest.TestCase):
         api = p.get_by_role("tab", name="解析接口", exact=True)
         tr = p.get_by_role("tab", name="文本翻译", exact=True)
         api.click()
-        p.locator('.vision-ledger-row[data-provider-id=a]').wait_for()
-        self.assertEqual(p.locator(".a2-chip.is-current").count(), 0)
+        p.locator('.settings-provider-row[data-provider-id=a]').wait_for()
+        self.assertEqual(p.locator(".settings-provider-use.is-current").count(), 0)
         self.wait_until(lambda: bool(pending), "translation settings should be loading")
         hold = False
         for route in pending:
             route.fulfill(json=snapshot)
-        p.locator('.vision-ledger-row[data-provider-id=a] .a2-chip.is-current').wait_for()
+        p.locator('.settings-provider-row[data-provider-id=a] .settings-provider-use.is-current').wait_for()
+        p.locator("#api-translation-current").get_by_text("当前：a · text", exact=True).wait_for()
         tr.click()
         p.locator("#tr-provider-current").get_by_text("a", exact=True).wait_for()
         self.assertEqual(p.locator("#tr-provider-trigger").count(), 0)
         api.click()
-        row = p.locator('.vision-ledger-row[data-provider-id=b]')
+        row = p.locator('.settings-provider-row[data-provider-id=b]')
         with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
             row.get_by_role("button", name="设为默认翻译", exact=True).click()
-        row.locator(".a2-chip.is-current").wait_for(timeout=3000)
-        self.assertEqual(p.locator(".a2-chip.is-current").count(), 1)
+        row.locator(".settings-provider-use.is-current").wait_for(timeout=3000)
+        self.assertEqual(p.locator(".settings-provider-use.is-current").count(), 1)
         row.get_by_role("button", name="删除b").click()
         body = p.locator("#app-dialog")
         body.wait_for()
@@ -1556,7 +1555,8 @@ class BrowserRegressionTests(unittest.TestCase):
         with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
             p.get_by_text("启用翻译", exact=True).click()
         api.click()
-        p.locator(".a2-chip.is-current").wait_for(state="detached", timeout=3000)
+        p.locator(".settings-provider-use.is-current").wait_for(state="detached", timeout=3000)
+        self.assertEqual(p.locator("#api-translation-current").inner_text(), "")
 
     def test_general_empty_action_and_text_probe_survives_toggle(self) -> None:
         p=self.page
@@ -1568,11 +1568,9 @@ class BrowserRegressionTests(unittest.TestCase):
         p.locator("#vision-editor-card").wait_for()
         p.locator("#vision-api-base").fill("http://localhost/v1")
         p.locator("#vision-provider-name").fill("纯文本")
-        p.locator("#use-vision").uncheck()
-        p.locator("#use-translation").check()
         p.locator("#vision-text-model").fill("t")
         p.locator("#vision-save-provider").click()
-        row=p.locator(".vision-ledger-row",has_text="纯文本")
+        row=p.locator(".settings-provider-row",has_text="纯文本")
         probes = []
 
         def test_provider(route: Route) -> None:
@@ -1624,7 +1622,7 @@ class BrowserRegressionTests(unittest.TestCase):
             self.navigate("设置")
             api = p.get_by_role("tab", name="解析接口", exact=True)
             api.click()
-            row = p.locator('.vision-ledger-row[data-provider-id="magpie-agent"]')
+            row = p.locator('.settings-provider-row[data-provider-id="magpie-agent"]')
             row.get_by_text("待配置",exact=True).wait_for()
             for overrides in ({"model":"t"}, {"text_model":"missing"}):
                 payload = {"action":"save_provider", "provider":{"id":"magpie-agent","name":"Magpie",**overrides}}
@@ -1649,7 +1647,6 @@ class BrowserRegressionTests(unittest.TestCase):
         p.locator('[data-page="settings"]').click()
         p.get_by_role("tab", name="解析接口", exact=True).click()
         p.locator("#vision-add-provider").click()
-        p.locator("#use-translation").check()
         sizes = p.locator("#vision-model-refresh,#vision-fetch-text").evaluate_all(
             "buttons => buttons.map(b => [b.offsetWidth,b.offsetHeight])")
         self.assertEqual(sizes[0], sizes[1])
@@ -1729,7 +1726,7 @@ class BrowserRegressionTests(unittest.TestCase):
             bridge.unlink()
             self.navigate("设置")
             page.get_by_role("tab", name="解析接口", exact=True).click()
-            row = page.locator('.vision-ledger-row[data-provider-id="magpie-agent"]')
+            row = page.locator('.settings-provider-row[data-provider-id="magpie-agent"]')
             row.get_by_role("button", name="编辑Magpie").click()
             page.locator("#vision-provider-name").fill("离线网关")
             page.locator("#vision-save-provider").click()
@@ -1753,12 +1750,11 @@ class BrowserRegressionTests(unittest.TestCase):
             editor.get_by_role("option", name=name).click()
             self.assertEqual(page.locator("#vision-api-base").input_value(), address)
             self.assertEqual(page.locator("#vision-model").input_value(), "chosen-vision")
-        page.locator("#use-translation").check()
+        page.locator("#vision-model").fill("")
         page.locator("#vision-text-model").fill("chosen-text")
-        page.locator("#use-vision").uncheck()
         page.locator("#vision-provider-name").fill("测试网关")
         page.locator("#vision-save-provider").click()
-        row = page.locator(".vision-ledger-row", has_text="测试网关")
+        row = page.locator(".settings-provider-row", has_text="测试网关")
         row.wait_for()
         self.assertFalse(page.locator("#vision-auto-fallback").is_enabled())
         self.assertNotIn("chosen-vision", row.inner_text())
