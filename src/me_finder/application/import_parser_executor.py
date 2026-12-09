@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Dict, Mapping, Optional, Protocol
 
+from ..errors import UserFacingError
 from ..parsers.mineru_api import MinerUError
 from ..parsers.paddleocr_local import PADDLE_PROVIDER_ID, PADDLE_PROVIDER_NAME
 from ..parsers.local_ocr_settings import (
@@ -106,6 +107,11 @@ class ImportParserExecutor:
                 and self._parse_with_local_ocr is not None
                 and self._local_ocr_is_available(self._root)
             )
+            local_only = bool(
+                is_pdf and not vision_provider_id and not force_mineru and profile.get("native_text_needs_local_ocr")
+            )
+            if local_only and not use_local_ocr:
+                raise UserFacingError("清理后 PDF 正文仍有乱码，请启用本地 OCR 后重试。")
             use_mineru = is_pdf and not use_vision and (
                 force_mineru
                 or str(profile.get("detected_pdf_type")) != "native_text"
@@ -143,6 +149,7 @@ class ImportParserExecutor:
                     job_id,
                     target,
                     source_file_id,
+                    allow_mineru_fallback=not local_only,
                     jobs=jobs,
                 )
                 if not succeeded:
@@ -200,6 +207,7 @@ class ImportParserExecutor:
         target: Path,
         source_file_id: str,
         *,
+        allow_mineru_fallback: bool = True,
         jobs: ImportParserJobPort,
     ) -> bool:
         jobs.update_import_job(
@@ -228,6 +236,12 @@ class ImportParserExecutor:
             raise ImportJobCancelled(str(exc)) from exc
         except LocalOCRError as exc:
             local_error = str(exc)
+        if not allow_mineru_fallback:
+            jobs.update_import_job(
+                job_id, status="failed", phase="failed", message=f"本地 OCR 失败：{local_error}",
+                local_ocr_failed=True, local_ocr_error=local_error,
+            )
+            return False
         succeeded = self._execute_mineru(
             job_id,
             target,

@@ -149,6 +149,23 @@ class ImportParserExecutorTests(unittest.TestCase):
         self.assertEqual(jobs.job["local_ocr_error"], "invalid JSON")
         self.assertEqual(jobs.job["parse_route"], "mineru")
 
+    def test_corrupt_native_body_uses_local_ocr_without_cloud_fallback(self) -> None:
+        profile = {"detected_pdf_type": "broken_text", "native_text_needs_local_ocr": True}
+        for local_available, error in ((True, None), (True, LocalOCRError("invalid JSON")), (False, None)):
+            with self.subTest(local_available=local_available, error=error):
+                mineru, provider = mock.Mock(), mock.Mock()
+                local = mock.Mock(side_effect=error)
+                jobs = _FakeJobs()
+                executor = self._executor(mineru=mineru, provider=provider, local_ocr=local, local_available=local_available)
+                succeeded = executor.execute("import-one", self.target, "pdf-one", profile, True, jobs=jobs)
+                self.assertEqual(succeeded, local_available and error is None)
+                self.assertEqual(local.call_count, int(local_available))
+                if not succeeded:
+                    self.assertEqual(jobs.job["status"], "failed")
+                    self.assertIn("本地 OCR", jobs.job["message"])
+                mineru.assert_not_called()
+                provider.assert_not_called()
+
     def test_local_ocr_cancellation_uses_import_cancellation_contract(self) -> None:
         jobs = _FakeJobs()
         executor = self._executor(

@@ -771,8 +771,8 @@ class ImportOrchestrator:
                 if force_mineru
                 else "local_ocr"
                 if (
-                    str(profile.get("detected_pdf_type")) != "native_text"
-                    and local_ocr_available(self._root)
+                    profile.get("native_text_needs_local_ocr")
+                    or (str(profile.get("detected_pdf_type")) != "native_text" and local_ocr_available(self._root))
                 )
                 else "mineru"
                 if str(profile.get("detected_pdf_type")) != "native_text"

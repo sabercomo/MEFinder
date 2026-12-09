@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .extraction_types import PDFExtractionError, PDFTextPage
-from .pymupdf_text import extract_pages_with_pymupdf
+from .pymupdf_text import extract_pages_with_pymupdf, probe_pymupdf_page
 
 
 SIMPLE_PDF_MAX_BYTES = 128 * 1024 * 1024
@@ -64,8 +64,11 @@ def detect_pdf_type(path: Path, sample_pages: int = 12) -> Dict[str, object]:
     pymupdf = load_pymupdf()
     parser_name = "pymupdf" if pymupdf else "simple_pdf_text"
     parser_version = getattr(pymupdf, "VersionBind", None) if pymupdf else "builtin"
+    native_text_needs_local_ocr = False
     if pymupdf:
-        page_count, sample_texts, image_count, has_labels = pymupdf_probe(path, pymupdf, sample_pages)
+        page_count, sample_texts, image_count, has_labels, native_text_needs_local_ocr = pymupdf_probe(
+            path, pymupdf, sample_pages
+        )
         to_unicode_count = low_level_count(path, b"/ToUnicode")
     else:
         simple = SimplePDF(path)
@@ -83,6 +86,8 @@ def detect_pdf_type(path: Path, sample_pages: int = 12) -> Dict[str, object]:
     image_density = image_count / max(page_count, 1)
     if page_count == 0:
         detected = "complex_layout"
+    elif native_text_needs_local_ocr:
+        detected = "broken_text"
     elif avg_chars >= 180 and garbled < 0.22:
         detected = "native_text"
     elif image_density >= 0.7 and (avg_chars < 120 or to_unicode_count == 0):
@@ -104,6 +109,7 @@ def detect_pdf_type(path: Path, sample_pages: int = 12) -> Dict[str, object]:
         "text_extractable_page_ratio": round(extracted_pages / max(len(char_counts), 1), 4),
         "avg_text_chars_per_page": avg_chars,
         "garbled_text_ratio": round(garbled, 4),
+        **({"native_text_needs_local_ocr": True} if native_text_needs_local_ocr else {}),
         "layout_complexity_hint": "unknown_without_layout_engine" if not pymupdf else "pymupdf_blocks_available",
         "notes": [] if pymupdf else ["PyMuPDF 未安装；使用内置简易原生文本解析器。"],
     }
@@ -125,19 +131,22 @@ def load_pymupdf():
         return None
 
 
-def pymupdf_probe(path: Path, fitz, sample_pages: int) -> Tuple[int, List[str], int, bool]:
+def pymupdf_probe(path: Path, fitz, sample_pages: int) -> Tuple[int, List[str], int, bool, bool]:
     doc = fitz.open(str(path))
     texts = []
     image_count = 0
     has_labels = False
+    corrupted = False
     try:
         for index in range(min(len(doc), sample_pages)):
             page = doc.load_page(index)
-            texts.append(page.get_text("text") or "")
+            text, body_corrupted = probe_pymupdf_page(page, fitz)
+            texts.append(text)
+            corrupted |= body_corrupted
             image_count += len(page.get_images(full=True))
             if getattr(page, "get_label", None) and page.get_label():
                 has_labels = True
-        return len(doc), texts, image_count, has_labels
+        return len(doc), texts, image_count, has_labels, corrupted
     finally:
         doc.close()
 
