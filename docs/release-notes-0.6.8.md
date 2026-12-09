@@ -1,4 +1,4 @@
-2026-12-09: **0.6.8 有 macOS arm64 本地试用包，未正式发版。源码已修正 Zotero 同步摘要、只校准部分页面的 PDF 状态，并合并解析接口设置页；这些尚未重新打包。**
+2026-12-09: **0.6.8 正式发布（macOS 产物随本版本发布；Windows 产物由 Windows 构建侧补充）。** 解析接口台账、FTS5 检索提速、页码/Zotero 状态与导入稳定性修复已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版。[下载 v0.6.8](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.8)。
 
 # MEFinder 0.6.8
 
@@ -8,6 +8,19 @@
 
 - 本版本将索引库 schema 从 `v13` 升级到 `v14`（`PARAGRAPH_FTS_VERSION` `1 → 2`）。首次用 `0.6.8` 打开存量书库时会自动重建 `paragraphs_fts` 索引（实测 65 本书 / 63,994 段耗时约 `23.08 s`，之后启动幂等检查约 `1.07 ms`），原有文献、页码、素材与对齐记录保持不变。
 - **向下兼容**：升级为 `v14` 的书库**不能**再被 `0.6.7`（`ae75328`）及更早版本的安装包打开（旧版会提示数据库版本过高并拒绝写入，以防索引不一致）。多设备（如 Mac 与 Windows）共用网盘同步同一书库时，需同步更新所有设备及外部 MCP sidecar 副本；首次升级前建议先备份 `index.sqlite3`。
+
+## 这次大改（0.6.7 → 0.6.8）
+
+0.6.8 共 54 个提交（48 个非合并提交、6 个合并提交）。按用户可见影响分为六组：
+
+1. **解析接口与翻译**：MinerU 与自定义 API 合并为「解析接口」，再重做为设置台账；自定义接口按「用途与模型」分别配置 PDF 视觉解析和文本翻译，填模型即启用、留空即不用；编辑器不再重复提供启用开关，启停只在接口行/账号行；自定义 API 检测先确认，取消不发请求；翻译只使用已绑定翻译模型的接口，默认接口在接口页设置。
+2. **检索更快、更稳**：FTS5 索引升级为 `detail=full, columnsize=1`，增加精确 top-K 探针与窄列读取，真实库 BM25 提速约 40–83 倍、端到端约 3–21 倍；精确/忽略标点检索先走倒排索引；连续检索只保留最新条件，只读请求的偶发传输失败有界重试，缓解 WKWebView `Load failed`（根因仍未证实）。
+3. **页码、Zotero 与文献库状态**：自动页码只覆盖实际映射页，部分覆盖明确标出；Zotero 同步区分提交、入队与实际入库；导入后自动刷新索引条数；检索后切换引文格式不再中断保存；批量导入和页码校准完成状态同步；文档包保留已验证页码；阅读器复制引文缺书目时提示补全。
+4. **导入、解析与清理**：清理 PDF 文字层中反复插入的隐形异常字符并保留可见符号；坏 EPUB 在入队前拒绝；失败导入副本清理、整库重建和同名重导入受写锁/终态保护；文本取消与索引提交一致；解析失败先清理未入库副本再公布失败终态。
+5. **数据归属与诊断**：单源替换拒绝异源直接/间接引用与旧库作品归属缺口；只读诊断与 Python 校验对齐，修复旧 SQLite 漏报并降低峰值内存。
+6. **工程、性能重构与测试**：抽取组件安装器公共骨架，收口 SHA-256 与 persistence 重复 SQL/DDL，精简 71-vision-providers、mineru_api、bibliographic、semantic、structured_reader 等大文件；新增可选多进程测试入口，修复 Windows 临时目录与 numpy 预加载；全量 3,106 项。
+
+完整逐条变更见下方「变更内容」；全部 54 个提交索引见文末。
 
 ## 变更内容
 
@@ -47,10 +60,69 @@
 - **连续检索稳定性**：快速重复点击或切换条件不再把一串旧请求发给后端；当前请求结束后只执行最新条件。只读检索在早期传输失败时最多补试一次，不重放超时检索或写入请求。旧版已在原生桌面端复现 `Load failed`；[真实库副本复测](../reports/search-request-burst-wkwebview-2026-12-09.md)中 9 次连续提交只触发 1 次后端检索，成功返回。不把该结果当成 SQLite 写锁根因已证实。
 - **验证基线**：`ruff check src tests scripts` 零告警；新增 `tests/test_api_retry_frontend.py` 7 项（修复前 3 项红）与前端守卫 32 项通过。本地串行全量 `unittest discover -t . -s tests` 共 **3,080 项通过**（`240.460s`，跳过 81、零失败）；此前一次高负载运行中 5 项对齐/OCR 时序敏感用例失败，基线 `74f118a` 干净环境复跑同样失败，判为存量环境问题、非本轮引入。
 - **解析接口设置验证**：全量 `unittest discover -t . -s tests`（含真实 Chrome）**3,106 项、23 跳过、零失败**（`376.932s`）；`ruff check src tests scripts` 零告警，Node 语法与前端装配指纹通过。
-- **解析接口台账验证**：全量 `unittest discover -t . -s tests` **3,106 项通过**（`skipped=87`，零失败；未启用真实 Chrome）；解析接口定向 Chrome 回归 8 项通过；`ruff check src tests scripts`、Node 语法与前端装配指纹通过。
+- **解析接口台账验证**：全量 `unittest discover -t . -s tests` **3,106 项通过**：macOS arm64 `skipped=87`、x86_64 `skipped=92`，均零失败（未启用真实 Chrome）；解析接口定向 Chrome 回归 8 项通过；`ruff check src tests scripts`、Node 语法与前端装配指纹通过。
 
 ## 实测数据（3.31 GB 真库副本 · 65 本书 / 63,994 段）
 
 - 14 / 14 组端到端查询（`search` 与 `search_passages`）完整响应**逐字段 `IDENTICAL`**（0 差异）；FTS5 底层 `bm25()` 提速 **40.2× – 82.9×**，端到端检索提速 **3.3× – 21.4×**（例如 `search_passages("political economy labor value")` `1,201.77 → 56.29 ms`、`search_passages("马克思 黑格尔 国家 异化")` `533.55 → 27.50 ms`、`search("马克思 黑格尔 国家 异化", auto)` `680.15 → 61.10 ms`、`search("黑格尔哲学批判导言", auto)` `389.11 → 89.48 ms`）。
 - 体积变化：FTS 索引载荷由 `94.71 MB` 增至 `237.09 MB`（`+142.4 MB`）；单独测试 `VACUUM` 可回收 `824.8 MB` 空洞（`3,310.5 → 2,485.7 MB`，`52.99 s`），因需等量临时空间且不可在事务内执行，未放入自动启动迁移。
 - 已知未改项：`search("黑格尔法哲学批判", mode="fuzzy")` 仍约 `2.40 s`（改前 `2.70 s`），瓶颈位于模糊窗口/二元扫描路径而非 FTS5。
+
+## 0.6.8 提交索引（完整）
+
+`ae75328..bac9d11` 共 54 个提交（48 个非合并提交、6 个合并提交），按时间倒序：
+
+- `bac9d11` polish(settings): 解析接口改为设置台账与用途模型行
+- `088ab22` feat(settings): 合并 MinerU 与自定义接口为解析接口页
+- `28b102a` fix(settings): 翻译只配置一次并上移解析和接口
+- `9b9fa6c` fix(library): 区分 Zotero 提交结果与 PDF 部分页码覆盖
+- `e5bf0de` fix(pdf): 清理重复隐形异常字符并限制 OCR 回退
+- `76d045c` fix(zotero): 同步后刷新检索索引条数
+- `d34d861` fix(search): 合并重复检索并只保留最新待执行条件
+- `d14f087` Merge pull request #33 from sabercomo/fix/api-retry-cancellation-budget
+- `6bb11e8` test(import): 分别验证静默恢复与持续断线提示
+- `5408d88` test(frontend): refresh assembled asset fingerprint for retry fix
+- `5fbd80e` fix(api): enforce retry budget and preserve cancellation semantics
+- `77d6765` fix(api): GET/HEAD 传输层失败有界重试缓解 Load failed
+- `7f2a264` fix(search): 用 FTS 倒排索引驱动精确候选读取
+- `74f118a` Merge pull request #31 from sabercomo/fix/text-import-registration-race
+- `24a329e` fix(import): 让文本取消与失败终态和索引提交一致
+- `5ba5c5e` Keep import assembly within existing architecture line cap
+- `461342c` fix(import): protect text corpus copies until job registration
+- `b86ee1d` fix(import): 串行化失败导入清理与索引重建
+- `9889dc4` fix(import,index): 清理失败导入副本并容错整库重建
+- `9e914d4` fix(ui,import,diagnostics): 补齐校准刷新、引文报错、文本解析分流与诊断边界
+- `1480800` fix(ui,import): 修复校准检索、引文提示及坏 EPUB 导入
+- `5ea5360` Merge pull request #30 from sabercomo/fix/ownership-diagnostic-parity
+- `fe3d17d` fix(diagnostics): 修复旧 SQLite 漏报并降低归属诊断内存
+- `4bd06a2` test: add test source ownership diagnostic chains
+- `7b5d2a1` test: add test source ownership diagnostic json
+- `f1b073b` test: add source ownership diagnostic fixtures
+- `2e6b3d2` fix: align read-only ownership diagnostics with Python validation
+- `1b4fe62` fix(persistence): 补齐单源替换二次审计边界
+- `bfb5c8b` fix(persistence): 补齐旧库作品归属校验
+- `264694d` Merge pull request #29 from sabercomo/fix/source-ownership-indirect-28
+- `0094b8e` fix(persistence): reject foreign indirect source references (#28)
+- `f53de5e` fix(persistence): 拒绝单源替换中的异源归属
+- `8573776` fix(settings): 恢复自定义 API 检测二次确认
+- `795142a` fix(ui): 同步批量导入和页码校准完成状态
+- `62e8b26` Merge pull request #27 from sabercomo/fix/windows-parallel-test-temp-cwd
+- `9ba9b72` fix(tests): restore cwd before Windows temporary directory cleanup
+- `d6223b9` fix(settings): 修复检索后引文格式保存失败
+- `f68f999` fix(settings): 取消自定义 API 检测二次确认
+- `81e1026` refactor(persistence): 收口单源写入 SQL 与公共 schema DDL 重复
+- `325d474` refactor(application): 回退 import_orchestrator.py 瘦身重构 (revert bd415e6)
+- `ed77d60` refactor(reader): 精简 structured_reader.py 重复骨架，净减 518 行
+- `bd415e6` refactor(application): 精简 import_orchestrator.py 重复骨架，净减 573 行
+- `cd2c672` refactor(alignment): 精简 semantic.py 重复骨架，净减 704 行
+- `ba26c1c` refactor(bibliographic): 精简 metadata.py 重复骨架，净减 685 行
+- `6d918e1` fix(tests): 预加载 numpy 并让并行测试先加载后执行
+- `e3b2427` test(runner): 修复对齐取消标志残留并新增可选多进程并行测试脚本
+- `3b2edb9` refactor(parsers): 精简 mineru_api.py 重复骨架，净减 539 行
+- `3a76e1f` fix(import,export): 导入后自动刷新索引计数并保留文档包已验证页码
+- `ca3345c` merge: 合入 feat/slim-experiment（0.6.8 代码瘦身 B + C）
+- `092236b` docs(release): 补充 0.6.8 安装器与前端瘦身重构记录
+- `498f8dd` refactor(frontend): 重构精简 71-vision-providers.js 并同步资产指纹
+- `a65cdb0` docs(release): 记录 v0.6.7 三平台正式发布
+- `cac8b6c` refactor(components): 抽取安装器公共骨架 runner.py 并合并第七处 SHA-256
+- `d232221` feat(search): FTS5 BM25 检索提速、哈希去重并推进至 0.6.8（DB v14）
