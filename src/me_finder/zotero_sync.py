@@ -58,6 +58,11 @@ _JASMINUM_CATALOGS = ("cnki", "知网", "wanfang", "万方", "chinadoi", "yiigle
 ZOTERO_METADATA_SOURCES = frozenset({"zotero", "zotero_jasminum"})
 _JOB_DONE = frozenset({"completed"})
 _JOB_FAILED = frozenset({"failed", "cancelled", "canceled", "interrupted"})
+_SYNC_RESULT_LABELS = (
+    ("added", "提交新增解析"), ("linked", "关联"), ("metadata", "题录更新"),
+    ("reparsed", "提交重新解析"), ("removed", "移除"),
+    ("unavailable", "附件不可用"), ("deferred", "尚未入队"),
+)
 _CONNECTION_TEXT = {
     "connected": "已连接",
     "api_disabled": "接口未开启",
@@ -69,6 +74,10 @@ _CONNECTION_TEXT = {
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _sync_summary(result: Mapping[str, object]) -> str:
+    return "，".join(f"{label} {result[key]}" for key, label in _SYNC_RESULT_LABELS if result.get(key)) or "没有变化"
 
 
 def _data(entry: Mapping[str, object]) -> Mapping[str, object]:
@@ -567,6 +576,8 @@ class ZoteroSyncService:
         stored = self._store.read()
         with self._state_lock:
             status = json.loads(json.dumps(self._status, ensure_ascii=False))
+        progress = {"已导入": 0, "解析失败": 0, "等待解析或处理中": 0,
+                    "待重新入队": 0, "已取消或中断": 0, "状态未知": 0}
         for row in status.get("rows", []):
             job_id = row.pop("job_id", None)
             if not job_id or row.get("tone") != "busy":
@@ -574,20 +585,38 @@ class ZoteroSyncService:
             job = self._ports.job_status(str(job_id)) or {}
             if job.get("status") in _JOB_DONE:
                 row.update(status_text="已导入", tone="ok")
+                progress["已导入"] += 1
             elif job.get("status") in _JOB_FAILED:
                 if str(job.get("failure_stage") or "") == "queue":
                     row.update(status_text=QUEUE_FULL_TEXT, tone="warn")
-                else:
+                    progress["待重新入队"] += 1
+                elif job.get("status") == "failed":
                     row.update(status_text="解析失败，可在导入页重试", tone="warn")
-            elif job.get("message"):
-                row["status_text"] = str(job["message"]).rstrip("。…")
+                    progress["解析失败"] += 1
+                else:
+                    row.update(status_text="已取消或中断，可在导入页查看", tone="warn")
+                    progress["已取消或中断"] += 1
+            elif job:
+                progress["等待解析或处理中"] += 1
+                if job.get("message"):
+                    row["status_text"] = str(job["message"]).rstrip("。…")
+            else:
+                progress["状态未知"] += 1
+        if status.get("phase") == "done" and any(progress.values()):
+            outcomes = [f"{label} {count}" for label, count in progress.items() if count or label == "已导入"]
+            status["message"] += " · 本次解析：" + "，".join(outcomes)
+
+        last_result = stored.last_result
+        if last_result and last_result.get("phase") == "done" and any(key in last_result for key, _ in _SYNC_RESULT_LABELS):
+            # 旧版本已保存的摘要，重启后也不把提交数显示成入库数。
+            last_result = {**last_result, "message": _sync_summary(last_result)}
         counts: Dict[str, int] = {"linked": 0, "pending": 0, "unavailable": 0, "failed": 0}
         for row in stored.attachments.values():
             counts[str(row.get("status"))] = counts.get(str(row.get("status")), 0) + 1
         status.update(
             last_success_at=stored.last_success_at,
             last_attempt_at=stored.last_attempt_at,
-            last_result=stored.last_result,
+            last_result=last_result,
             synced_collections=stored.synced_collections,
             documents=counts,
         )
@@ -743,9 +772,7 @@ class ZoteroSyncService:
                     "last_success_at": _now(),
                 }
             )
-            labels = (("added", "新增"), ("linked", "关联"), ("metadata", "题录更新"), ("reparsed", "重新解析"), ("removed", "移除"), ("unavailable", "附件不可用"), ("deferred", "排队等待"))
-            summary = "，".join(f"{label} {result[key]}" for key, label in labels if result.get(key)) or "没有变化"
-            self._finish("done", summary, result)
+            self._finish("done", _sync_summary(result), result)
             return self.status()
         finally:
             self._run_lock.release()

@@ -31,3 +31,9 @@
 - **实测**：在已安装的 `v0.6.8 (d34d861)` 上，真实库同步后，新文献已能精确检索；同一实例的 `/api/index-meta` 返回 `eligible_paragraph_count: 180184`，检索页仍显示 `179,857`，切页再回来也不变。
 - **原因与修复**：Zotero 状态变化原本只刷新文献库摘要，没刷新索引计数。现在复用直接导入的 `loadMeta()` 读取可检索段落数；仍只在同步完成时间或已关联数量变化时刷新，不改索引，也不额外轮询计数。
 - **回归**：`test_background_completion_refreshes_library_and_index_count_only_on_change` 检查后台补交与无变化轮询；`test_zotero_refreshes_search_library_and_versions_across_page_changes` 用隔离库和模拟 Zotero 状态，在 Chrome 中复现计数从 `179,857` 到 `180,184` 且切页不回退。两个用例在修正前均失败；安装包原生复测另计。
+
+## 2026-12-09：提交解析被显示成新增入库
+
+- **实测**：原生桌面端同步摘要显示「新增 34，排队等待 186」。同次同步明细有 34 条解析失败、186 条因队列已满未提交；摘要没有反映实际结果。解析失败的底层原因不在本项结论内。
+- **修复**：摘要改为「提交新增解析」「提交重新解析」「尚未入队」。最近一轮明细仍在时，从对应任务状态显示实际入库数及失败等结果，不拿全库计数代替本轮结果。重启后仍可读到旧摘要的正确措辞；不推测已经不在内存中的本轮任务结果，不改原历史记录或 API 计数字段。
+- **回归**：`test_sync_summary_distinguishes_submitted_jobs_from_finished_imports`、`test_existing_sync_history_is_read_with_honest_submission_labels` 修前均失败，分别覆盖在途任务到成功／失败，以及重启后旧历史的显示。未用修复后的安装包重新执行真实同步。

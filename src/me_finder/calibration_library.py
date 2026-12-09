@@ -142,6 +142,7 @@ SUMMARY_DROPPED_METADATA_FIELDS = frozenset({"metadata_evidence", "metadata_conf
 STATUS_LABELS = {
     "manual_mapped": "页码已校准 · 人工映射",
     "auto_mapped_high": "页码已校准 · 自动映射",
+    "auto_mapped_partial": "部分页码已校准",
     "needs_review": "页码待确认",
     "unmapped": "页码尚未检测",
     "auto_mapping_failed": "页码自动检测失败",
@@ -411,6 +412,9 @@ def build_calibration_library(
         source_exists = bool(source_path and source_path.exists())
         status = _mapping_status(source_id, source_exists, document, profile, active)
         segments = _display_segments(page_mapping, auto_mapping, status)
+        if status == "auto_mapped_high" and auto_mapping.get("applied_segments"):
+            if _has_page_mapping_gaps(segments, profile.get("pdf_page_count")):
+                status = "auto_mapped_partial"
         confidence = max(
             [_float(item.get("mapping_confidence") or item.get("confidence")) for item in segments] or [0.0]
         )
@@ -551,6 +555,24 @@ def _mapping_summary(segments: Sequence[Mapping[str, object]]) -> Optional[str]:
     return f"PDF 第 {start + 1} 页 → 引用第 {citation} 页"
 
 
+def _has_page_mapping_gaps(segments: Sequence[Mapping[str, object]], page_count: object) -> bool:
+    total = _int(page_count)
+    if not total or total < 0:
+        return False
+    intervals = []
+    for segment in segments:
+        start = _int(segment.get("pdf_page_start"))
+        end = _int(segment.get("pdf_page_end"))
+        if start is not None and end is not None and 0 <= start <= end and start < total:
+            intervals.append((start, end))
+    covered_until = 0
+    for start, end in sorted(intervals):
+        if start > covered_until:
+            return True
+        covered_until = max(covered_until, end + 1)
+    return bool(intervals) and covered_until < total
+
+
 def _stats(items: Sequence[Mapping[str, object]]) -> Dict[str, int]:
     stats = {"total": len(items), "calibrated": 0, "pending": 0, "review": 0, "failed": 0, "mapping": 0}
     for item in items:
@@ -563,7 +585,7 @@ def _stats(items: Sequence[Mapping[str, object]]) -> Dict[str, int]:
 def _status_group(status: str) -> str:
     if status in {"manual_mapped", "auto_mapped_high"}:
         return "calibrated"
-    if status == "needs_review":
+    if status in {"needs_review", "auto_mapped_partial"}:
         return "review"
     if status in {"auto_mapping_failed", "source_missing"}:
         return "failed"

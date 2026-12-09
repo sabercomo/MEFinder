@@ -342,6 +342,33 @@ class JasminumMetadataTests(unittest.TestCase):
 
 
 class SyncFlowTests(ZoteroSyncTestCase):
+    def test_sync_summary_distinguishes_submitted_jobs_from_finished_imports(self) -> None:
+        self.basic_library()
+        self.select("CAP")
+        status = self.service.run_sync()
+        self.assertIn("提交新增解析 2", status["message"])
+        self.assertIn("已导入 0", status["message"])
+        self.assertIn("等待解析或处理中 2", status["message"])
+
+        failed_job = self.rows()["ATT1"]["import_job_id"]
+        self.library.jobs[failed_job].update(status="failed", failure_stage="parse")
+        del self.library.pending_files[failed_job]
+        self.library.finish_jobs()
+        status = self.service.status()
+        self.assertIn("已导入 1", status["message"])
+        self.assertIn("解析失败 1", status["message"])
+        self.assertNotIn("等待解析或处理中", status["message"])
+        self.assertEqual(status["last_result"]["added"], 2, "保留提交计数的接口语义")
+        self.assertEqual({row["status_text"] for row in status["rows"]}, {"已导入", "解析失败，可在导入页重试"})
+
+    def test_existing_sync_history_is_read_with_honest_submission_labels(self) -> None:
+        last = {"phase": "done", "added": 34, "deferred": 186, "message": "新增 34，排队等待 186"}
+        self.store.write(state={"last_result_json": json.dumps(last)})
+        status = self.service.status()
+        self.assertEqual(status["last_result"]["message"], "提交新增解析 34，尚未入队 186")
+        self.assertEqual(status["last_result"]["added"], 34)
+        self.assertEqual(self.store.read().last_result, last, "只在读取时改摘要文案，不改历史同步记录")
+
     def test_disabled_sync_does_nothing(self) -> None:
         self.basic_library()
         self.select("MARX", enabled=False)

@@ -526,7 +526,7 @@
       if (libraryStore.sortField === 'imported_at' || libraryStore.sortField === 'modified_at') {
         result = compareLibraryDates(left[libraryStore.sortField], right[libraryStore.sortField]);
       } else if (libraryStore.sortField === 'status') {
-        var order = {manual_mapped:0,auto_mapped_high:1,unmapped:2,needs_review:3,auto_mapping_failed:4,source_missing:5,mapping:6};
+        var order = {manual_mapped:0,auto_mapped_high:1,unmapped:2,needs_review:3,auto_mapped_partial:3,auto_mapping_failed:4,source_missing:5,mapping:6};
         var av = a.source_type === 'pdf' && order[a.status] != null ? order[a.status] : 99;
         var bv = b.source_type === 'pdf' && order[b.status] != null ? order[b.status] : 99;
         result = libraryStore.sortDirection === 'desc' ? bv - av : av - bv;
@@ -896,7 +896,8 @@
             + (src.pdf_profile.model ? ' · ' + src.pdf_profile.model : '')
             + '（结构化 JSON）');
       row('解析方式', parserWay);
-      row('页码状态', mappingStatusLabel(src.pdf_profile.mapping_status));
+      row('页码状态', src.status === 'auto_mapped_partial'
+        ? calibrationStatusLabel(src.status) : mappingStatusLabel(src.pdf_profile.mapping_status));
       if (src.pdf_profile.auto_page_mapping) {
         var autoMap = src.pdf_profile.auto_page_mapping;
         row('自动页码映射', autoMap.method === 'manual_override'

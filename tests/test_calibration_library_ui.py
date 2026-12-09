@@ -18,6 +18,43 @@ from src.me_finder.web import HTML
 
 
 class CalibrationLibraryProjectionTests(unittest.TestCase):
+    def test_high_confidence_automatic_mapping_can_still_leave_unmapped_pages(self) -> None:
+        def span(start: int, end: int, printed: str = "451") -> dict:
+            return {"pdf_page_start": start, "pdf_page_end": end, "citation_page_start": printed}
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            segments = {
+                "missing-first": [span(1, 19)],
+                "missing-middle": [span(0, 8), span(10, 19), span(3, 8)],
+                "complete": [span(10, 19), span(0, 9)],
+                "legacy": [],
+            }
+            sources = []
+            for key, applied in segments.items():
+                (root / f"{key}.pdf").touch()
+                sources.append({
+                    "source_file_id": key, "source_type": "pdf", "relative_path": f"{key}.pdf",
+                    "pdf_profile": {
+                        "pdf_page_count": 20, "mapping_status": "auto_mapped_high",
+                        "auto_page_mapping": {
+                            "method": "ocr_sequence", "applied_segments": applied,
+                            "selected_segments": [span(1, 19)],
+                        },
+                    },
+                })
+            payload = build_calibration_library(root, sources, [], [])
+        by_id = {item["source_file_id"]: item for item in payload["items"]}
+        first = by_id["missing-first"]
+        self.assertEqual(first["status"], "auto_mapped_partial")
+        self.assertEqual(first["status_group"], "review")
+        self.assertEqual(first["mapping_summary"], "PDF 第 2 页 → 引用第 451 页")
+        self.assertEqual(first["mapping_method"], "ocr_sequence")
+        self.assertEqual(by_id["missing-middle"]["status"], "auto_mapped_partial")
+        self.assertEqual(by_id["complete"]["status"], "auto_mapped_high")
+        self.assertEqual(by_id["legacy"]["status"], "auto_mapped_high", "没有应用区间证据时保留旧状态")
+        self.assertEqual((payload["stats"]["calibrated"], payload["stats"]["review"]), (2, 2))
+
     def test_real_mapping_states_are_grouped_without_guessing_from_row_presence(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

@@ -830,13 +830,17 @@ class BrowserRegressionTests(unittest.TestCase):
 
     def test_calibration_updates_open_drawer_badge_without_closing_panel(self) -> None:
         page = self.page
-        status = "needs_review"
+        status = "auto_mapped_partial"
 
         def catalog(route: Route) -> None:
             data = route.fetch().json()
             for item in data.get("items", [data.get("item", {})]):
                 if item["source_file_id"] == "pdf-de":
                     item["status"] = status
+                    if "pdf_profile" in item:
+                        item["pdf_profile"]["mapping_status"] = (
+                            "auto_mapped_high" if status == "auto_mapped_partial" else status
+                        )
             route.fulfill(json=data)
 
         def calibration(route: Route) -> None:
@@ -854,9 +858,10 @@ class BrowserRegressionTests(unittest.TestCase):
         page.reload()
         page.wait_for_load_state("networkidle")
         self.navigate("文献库")
+        page.locator('#library-stats button[data-status="page_pending"]').click()
         page.locator('#library-list .library-entry[data-id="pdf-de"]').click()
         badge = page.locator("#library-drawer-content .detail-pills .status-chip")
-        badge.filter(has_text="页码待确认").wait_for()
+        self.assertEqual(badge.inner_text(), "部分页码已校准")
         toggle = page.locator("#cal-collapse-toggle")
         toggle.click()
         page.get_by_role("button", name="手动调整").click()

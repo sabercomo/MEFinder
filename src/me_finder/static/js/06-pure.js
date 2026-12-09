@@ -366,7 +366,7 @@ function dragSelectionEdgeSpeed(depth) {
 // 原在 50-calibration.js，纯函数，前移以便单测。
 function calibrationStatusGroup(status) {
   if (status === 'manual_mapped' || status === 'auto_mapped_high') return 'calibrated';
-  if (status === 'needs_review') return 'review';
+  if (status === 'needs_review' || status === 'auto_mapped_partial') return 'review';
   if (status === 'auto_mapping_failed' || status === 'source_missing') return 'failed';
   if (status === 'mapping') return 'mapping';
   return 'pending';
@@ -380,7 +380,7 @@ function statusSemanticVariant(group) {
 
 // 原在 50-calibration.js，纯函数，前移以便单测。
 function calibrationStatusLabel(status) {
-  var labels = {manual_mapped:'页码已校准',auto_mapped_high:'页码已校准',needs_review:'页码待确认',unmapped:'页码尚未检测',auto_mapping_failed:'页码自动检测失败',mapping:'正在检测页码',source_missing:'原文件缺失'};
+  var labels = {manual_mapped:'页码已校准',auto_mapped_high:'页码已校准',auto_mapped_partial:'部分页码已校准',needs_review:'页码待确认',unmapped:'页码尚未检测',auto_mapping_failed:'页码自动检测失败',mapping:'正在检测页码',source_missing:'原文件缺失'};
   return labels[status] || '页码尚未检测';
 }
 
