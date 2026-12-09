@@ -18,22 +18,10 @@
     const info = global.MEFinder.visionProviders?.brandIconForId?.(providerId);
     if (!info) return null;
     const img = document.createElement('img');
-    img.className = 'tr-provider-trigger-icon' + (info.cls ? ' ' + info.cls : '');
+    if (info.cls) img.className = info.cls;
     img.alt = '';
     img.src = info.src;
     return img;
-  }
-
-  function pickerOption(value, label, withBrand = false) {
-    const option = button('', 'app-select-option');
-    option.dataset.value = value;
-    option.setAttribute('role', 'option');
-    if (withBrand) {
-      const icon = makeBrandIcon(value);
-      if (icon) option.appendChild(icon);
-    }
-    option.appendChild(node('span', '', label));
-    return option;
   }
 
   function setPickerValue(id, value) {
@@ -46,23 +34,22 @@
       if (matches) selected = option;
     }
     picker.dataset.value = selected ? value : '';
-    const trigger = picker.querySelector('.app-select-trigger');
-    const oldIcon = trigger?.querySelector('.tr-provider-trigger-icon');
-    if (oldIcon) oldIcon.remove();
     const label = picker.querySelector('.app-select-value');
-    if (id === 'provider' && selected && label) {
-      const icon = makeBrandIcon(value);
-      if (icon) trigger.insertBefore(icon, label);
-    }
-    if (label) label.textContent = selected?.textContent || '选择已保存接口';
+    if (label && selected) label.textContent = selected.textContent;
   }
 
-  function refreshIcons() {
+  function renderCurrentProvider() {
     if (!saved) return;
-    const current = byId('provider').dataset.value;
-    byId('provider-options').replaceChildren(...saved.providers.map(item =>
-      pickerOption(item.id, item.name + ' · ' + item.model, true)));
-    setPickerValue('provider', current);
+    const provider = saved.providers.find(item => item.id === saved.provider_id);
+    const configured = saved.configured;
+    const name = configured ? (provider?.name || '独立翻译接口')
+      : saved.provider_id ? '默认翻译接口不可用' : '未指定默认翻译接口';
+    const icon = configured && provider ? makeBrandIcon(provider.id) : null;
+    byId('provider-current').replaceChildren(...(icon ? [icon] : []), node('span', '', name));
+    const noProvider = !configured && !saved.providers.length;
+    byId('provider-row').hidden = noProvider;
+    byId('provider-empty').hidden = !noProvider;
+    byId('provider-hint').textContent = !configured && !noProvider ? '请在自定义 API 里指定一个已启用的翻译接口。' : '';
   }
 
   function clearEntries() {
@@ -72,13 +59,13 @@
     entries.clear();
   }
 
-  function bindPicker(id, pick, input) {
+  function bindPicker(id, pick) {
     const picker = byId(id);
     const trigger = picker.querySelector('.app-select-trigger');
     const isOpen = () => picker.classList.contains('is-open');
     const close = () => {
       closeAppSelects();
-      (input || trigger).focus({preventScroll: true});
+      trigger.focus({preventScroll: true});
     };
     trigger.addEventListener('click', event => {
       if (isOpen()) close();
@@ -136,20 +123,13 @@
     byId('enabled-label').textContent = config.enabled ? '开启' : '关闭';
     form.hidden = !config.enabled;
     cacheCount(config.cache_count);
-    const selectedProvider = populate ? config.provider_id : byId('provider').dataset.value;
-    byId('provider-options').replaceChildren(...config.providers.map(item =>
-      pickerOption(item.id, item.name + ' · ' + item.model, true)));
-    setPickerValue('provider', selectedProvider);
+    renderCurrentProvider();
     if (populate) {
       setPickerValue('lang', config.target_lang);
       byId('slot-materials').checked = config.show_materials;
       byId('slot-search').checked = config.show_search;
       byId('prompt').value = config.prompt;
     }
-    byId('provider-row').hidden=!config.providers.length;
-    byId('provider-empty').hidden=!!config.providers.length;
-    byId('provider-hint').textContent=config.provider_id&&!config.configured?'原接口不可用，请重新选择':'';
-
     for (const view of Object.values(views)) render(view);
   }
 
@@ -170,7 +150,7 @@
 
   function data() {
     const result = {
-      mode:'bound', provider_id:byId('provider').dataset.value || saved?.provider_id || '', target_lang:byId('lang').dataset.value,
+      target_lang:byId('lang').dataset.value,
       show_materials:byId('slot-materials').checked,show_search:byId('slot-search').checked,prompt:byId('prompt').value
     };
     return result;
@@ -204,12 +184,20 @@
       status('已保存');
     }).catch(error => status(error.message, true));
   }
-  for (const id of ['provider', 'lang']) {
-    bindPicker(id, value => {
-      setPickerValue(id, value);
-      saveDraft();
+  function setDefaultProvider(providerId) {
+    const token = ++revision;
+    const task = saveChain.then(async () => {
+      const config = await postJSON(endpoint, {mode: 'bound', provider_id: providerId});
+      if (token === revision) accept(config, !dirty);
+      if (!config.configured) throw new Error('此接口已停用或不可用');
     });
+    saveChain = task.catch(() => {});
+    return task;
   }
+  bindPicker('lang', value => {
+    setPickerValue('lang', value);
+    saveDraft();
+  });
   for (const id of ['prompt', 'slot-materials', 'slot-search']) {
     byId(id).addEventListener('change', saveDraft);
   }
@@ -395,8 +383,10 @@
   global.MEFinder.textTranslation = Object.freeze({
     attach,
     load,
-    refreshIcons,
+    renderCurrentProvider,
     currentProvider: () => saved?.enabled && saved.configured ? saved.provider_id : '',
+    binding: () => saved && {mode: saved.mode, id: saved.provider_id, configured: saved.configured},
+    setDefaultProvider,
   });
   load();
 }(window));

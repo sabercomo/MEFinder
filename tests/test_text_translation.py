@@ -96,6 +96,40 @@ class TextTranslationTests(unittest.TestCase):
         self.assertEqual(self.plugin.translate({"text": "passage", "api_base": self.endpoint.url})[0], 400)
         self.assertEqual(self.endpoint.requests, [])
 
+    def test_only_text_interface_is_automatic_and_keeps_its_binding(self) -> None:
+        def add(provider_id: str, **roles: str) -> None:
+            save_vision_provider({
+                "id": provider_id, "name": provider_id, "api_base": self.endpoint.url, **roles,
+            }, self.vision_path)
+
+        add("vision", model="image-model")
+        add("first", text_model="first-text")
+        self.assertEqual(self.plugin.settings({})[1]["provider_id"], "first")
+        self.assertFalse(self.config_path.exists(), "读取不写文件")
+        self.assertEqual(self.save(enabled=True)["provider_id"], "first")
+        self.assertEqual(json.loads(self.config_path.read_text())["provider_id"], "first")
+        add("second", text_model="second-text")
+        self.assertEqual(self.plugin.translate({"text": "synthetic"})[1]["model"], "first-text")
+        delete_vision_provider("first", self.vision_path)
+        self.assertFalse(self.plugin.settings({})[1]["configured"])
+        self.assertEqual(self.plugin.translate({"text": "do not send"})[1]["code"], "unconfigured")
+        self.assertEqual(len(self.endpoint.requests), 1)
+        self.save(provider_id="second")
+        self.assertEqual(self.plugin.translate({"text": "synthetic"})[1]["model"], "second-text")
+
+    def test_first_translation_pins_a_sole_interface_added_after_enabling(self) -> None:
+        self.save(enabled=True)
+        for name in ("first", "second"):
+            save_vision_provider({
+                "id": name, "name": name, "api_base": self.endpoint.url, "text_model": name + "-text",
+            }, self.vision_path)
+        self.assertFalse(self.plugin.settings({})[1]["configured"], "多个接口不能默认选列表首项")
+        self.assertEqual(self.plugin.translate({"text": "synthetic"})[1]["code"], "unconfigured")
+        self.assertEqual(self.endpoint.requests, [])
+        delete_vision_provider("second", self.vision_path)
+        self.assertEqual(self.plugin.translate({"text": "synthetic"})[1]["model"], "first-text")
+        self.assertEqual(json.loads(self.config_path.read_text())["provider_id"], "first")
+
     def test_reuse_saved_vision_with_independent_model_and_no_mineru_fallback(self) -> None:
         def save_vision(provider_id: str, key: str) -> None:
             save_vision_provider({

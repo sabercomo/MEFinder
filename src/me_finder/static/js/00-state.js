@@ -116,7 +116,7 @@ const parserStore = {
   mineruLocalConfig: {}
 };
 // Per-provider live connectivity, keyed by id: {sig, ok}. Kept in memory only —
-// a reload honestly resets接口到“待测试”，因为“可用”须以真实测连为准。
+// a reload resets the connection status to “连接未检测”, independent of saved bindings.
 const initialTheme = document.documentElement.dataset.theme || 'frost-blue';
 const settingsStore = {
   preferencesLoaded: false,

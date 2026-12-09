@@ -116,7 +116,7 @@ class TextTranslationController:
             "/api/text-translation/models": route(self.models, max_body_bytes=32 * 1024,
                                                   oversize_error="翻译模型请求过大。"),
             "/api/text-translation/test": self.test_connection,
-            "/api/text-translation/translate": route(self.translate, max_body_bytes=128 * 1024,
+            "/api/text-translation/translate": route(self.translate, mutates_data_root=True, max_body_bytes=128 * 1024,
                                                      oversize_error="请只翻译一条摘录。"),
             "/api/text-translation/cache/clear": self.clear_cache,
         }
@@ -167,12 +167,23 @@ class TextTranslationController:
             })
         return providers
 
+    @staticmethod
+    def _bound_id(config: dict, providers: list[dict]) -> str:
+        return config["provider_id"] or (providers[0]["id"] if len(providers) == 1 else "")
+
     def _connection(self, config: dict, *, require_model: bool = True) -> VisionProviderConfig:
         if config["mode"] == "bound":
+            provider_id = config["provider_id"]
+            if not provider_id:
+                providers = self._providers(bound=True)
+                provider_id = self._bound_id(config, providers)
+                if not provider_id:
+                    message = "指定默认翻译接口" if providers else "添加并启用翻译接口"
+                    raise UserFacingError(f"请在「设置 → 自定义 API」{message}。")
             try:
-                return bound_provider(self._vision_path, config["provider_id"], translation=True)
+                return bound_provider(self._vision_path, provider_id, translation=True)
             except VisionAPIError as exc:
-                raise UserFacingError("请选择已启用的翻译接口。") from exc
+                raise UserFacingError("默认翻译接口不可用，请在「设置 → 自定义 API」重新启用或指定其他接口。") from exc
         if require_model and not config["model"]:
             raise UserFacingError("请先填写翻译模型。")
         if config["mode"] == "reuse":
@@ -191,8 +202,9 @@ class TextTranslationController:
         bound = config["mode"] == "bound"
         providers = self._providers(bound=bound)
         if bound:
-            selected = next((p for p in providers if p["id"] == config["provider_id"]), {})
-            config = {**config, "model": selected.get("model", ""), "api_base": "", "api_key": ""}
+            provider_id = self._bound_id(config, providers)
+            selected = next((p for p in providers if p["id"] == provider_id), {})
+            config = {**config, "provider_id": provider_id, "model": selected.get("model", ""), "api_base": "", "api_key": ""}
         reuse = config["mode"] in ("bound", "reuse")
         return {
             **{k: v for k, v in config.items() if k != "api_key"},
@@ -218,6 +230,8 @@ class TextTranslationController:
             with self._lock:
                 previous = self._read()
                 config = _merge(previous, payload)
+                if config["enabled"] and config["mode"] == "bound" and not config["provider_id"]:
+                    config["provider_id"] = self._bound_id(config, self._providers(bound=True))
                 if config != previous:
                     self._write(config)
                     self._clear()
@@ -281,6 +295,10 @@ class TextTranslationController:
                 if not config["enabled"]:
                     return 409, {"code": "disabled", "error": "文本翻译尚未启用。"}
                 provider = self._connection(config)
+                if config["mode"] == "bound" and not config["provider_id"]:
+                    # Pin the first real dispatch to its endpoint. A later removal
+                    # must not send excerpts to a different provider without a choice.
+                    self._write({**config, "provider_id": provider.provider_id})
                 metadata = {"provider_name": provider.name, "model": provider.model, "target_lang": config["target_lang"]}
                 key = hashlib.sha256(json.dumps([
                     provider.provider_id, provider.api_base, provider.api_key, provider.use_env_proxy,
@@ -292,6 +310,8 @@ class TextTranslationController:
                 generation = self._generation
         except UserFacingError as exc:
             return 409, {"code": "unconfigured", "error": str(exc)}
+        except OSError:
+            return 500, {"error": "默认翻译接口无法保存，未发送摘录。"}
         try:
             translated = self._complete(provider, config, text)
         except (ValueError, VisionAPIError, UserFacingError) as exc:

@@ -1,7 +1,6 @@
 /* Hallmark · component: unified API ledger · genre: desktop settings
  * pre-emit critique: hierarchy 5 / specificity 5 / restraint 5
  * checks: contrast 40–41 / slop 42–45 / chrome 47 / tokens 48 / responsive 49–56 */
-#vision-api-settings.active { width: 100%; max-width: 920px; }
 #vision-api-settings .vision-provider-list {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
@@ -150,6 +149,12 @@
   gap: 5px 6px;
   margin-top: 4px;
 }
+.vision-default-translation {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+}
+#vision-api-settings .vision-default-translation[hidden] { display: none; }
 .a2-chip {
   display: inline-flex;
   gap: 5px;

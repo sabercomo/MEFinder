@@ -1310,6 +1310,8 @@ class BrowserRegressionTests(unittest.TestCase):
         page.locator('#citation-style-control [data-value="apa"]').wait_for()
 
     def test_reading_settings_link_directly_to_translation_and_alignment(self) -> None:
+        self.assertEqual(self.page.locator(".settings-nav-group").all_text_contents()[:4],
+                         ["解析", "接口", "阅读", "来源"])
         page = self.page
         self.navigate("设置")
         nav = page.get_by_role("tablist", name="设置分类")
@@ -1369,6 +1371,22 @@ class BrowserRegressionTests(unittest.TestCase):
         page.set_viewport_size({"width": 375, "height": 750})
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         assert_width("bound", 375)
+
+    def test_custom_api_settings_fill_available_width(self) -> None:
+        page = self.page
+        self.navigate("设置")
+        page.get_by_role("tab", name="自定义 API", exact=True).click()
+        panel = page.locator("#vision-api-settings")
+        for width in (1660, 390):
+            page.set_viewport_size({"width": width, "height": 900})
+            panel.wait_for()
+            self.assertAlmostEqual(panel.evaluate("""node => {
+                const content = node.parentElement;
+                const css = getComputedStyle(content);
+                return content.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+                  - node.getBoundingClientRect().width;
+            }"""), 0, delta=1)
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
 
     def test_translation_prompt_is_a_full_multiline_editor(self) -> None:
         page = self.page
@@ -1518,11 +1536,12 @@ class BrowserRegressionTests(unittest.TestCase):
             route.fulfill(json=snapshot)
         p.locator('.vision-ledger-row[data-provider-id=a] .a2-chip.is-current').wait_for()
         tr.click()
-        p.locator("#tr-provider-trigger").click()
-        with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
-            p.get_by_role("option", name="b · text").click()
+        p.locator("#tr-provider-current").get_by_text("a", exact=True).wait_for()
+        self.assertEqual(p.locator("#tr-provider-trigger").count(), 0)
         api.click()
         row = p.locator('.vision-ledger-row[data-provider-id=b]')
+        with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
+            row.get_by_role("button", name="设为默认翻译", exact=True).click()
         row.locator(".a2-chip.is-current").wait_for(timeout=3000)
         self.assertEqual(p.locator(".a2-chip.is-current").count(), 1)
         row.get_by_role("button", name="删除b").click()
@@ -1582,14 +1601,14 @@ class BrowserRegressionTests(unittest.TestCase):
         row.get_by_role("button",name="编辑纯文本").click()
         p.locator("#vision-text-model").fill("t2")
         p.locator("#vision-save-provider").click()
-        row.get_by_text("待测试",exact=True).wait_for()
+        row.get_by_text("连接未检测",exact=True).wait_for()
         detect.click()
         dialog.get_by_role("button", name="检测", exact=True).click()
         row.get_by_text("已连通",exact=True).wait_for()
         row.get_by_role("button",name="编辑纯文本").click()
         p.locator("#vision-api-key").fill("fixture-new-key")
         p.locator("#vision-save-provider").click()
-        row.get_by_text("待测试",exact=True).wait_for()
+        row.get_by_text("连接未检测",exact=True).wait_for()
 
 
     def test_managed_status_distinguishes_revoked_model_and_disconnect(self) -> None:
@@ -1743,9 +1762,8 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertNotIn("chosen-vision", row.inner_text())
         page.get_by_role("tab", name="文本翻译", exact=True).click()
         page.get_by_text("启用翻译", exact=True).click()
-        page.locator("#tr-provider-trigger").click()
-        with page.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method == "POST"):
-            page.get_by_role("option", name="测试网关 · chosen-text").click()
+        page.locator("#tr-provider-current").get_by_text("测试网关", exact=True).wait_for()
+        self.assertEqual(page.locator("#tr-provider-trigger").count(), 0)
         page.get_by_role("tab", name="自定义 API", exact=True).click()
         row.locator(".ui-switch-track").click()
         row.get_by_text("已停用", exact=True).wait_for()
@@ -1767,7 +1785,7 @@ class BrowserRegressionTests(unittest.TestCase):
             "text_model": "text-only", "api_base": provider.url, "api_key": "fixture-key"},
         }).ok)
         self.assertTrue(page.request.post(self.base_url + "/api/text-translation", data={
-            "enabled": True, "mode": "bound", "provider_id": "local",
+            "enabled": True,
         }).ok)
         page.reload()
         self.navigate("素材库")

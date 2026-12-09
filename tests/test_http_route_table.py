@@ -115,7 +115,9 @@ class AssembledRouteTableTests(unittest.TestCase):
         self.assertEqual(self.table.raw_body_post_paths, LEGACY_RAW_BODY_POST_PATHS)
         self.assertEqual(
             self.table.data_root_mutating_post_paths,
-            LEGACY_DATA_ROOT_MUTATING_POST_PATHS | {"/api/materials", "/api/text-translation"},
+            LEGACY_DATA_ROOT_MUTATING_POST_PATHS | {
+                "/api/materials", "/api/text-translation", "/api/text-translation/translate",
+            },
         )
 
     def test_body_limits_are_declared_on_their_routes(self) -> None:

@@ -562,7 +562,7 @@
     }
     if (!p.configured && !p.text_configured) return {label: '待配置', tone: ' is-warning'};
     const res = parserStore.visionTestResults[p.id];
-    if (!res || res.sig !== providerSig(p)) return {label: '待测试', tone: ''};
+    if (!res || res.sig !== providerSig(p)) return {label: '连接未检测', tone: ''};
     return res.ok ? {label: '已连通', tone: ' is-ready'} : {label: '连接失败', tone: ' is-warning'};
   }
 
@@ -586,12 +586,36 @@
   }
 
   function syncTranslationBadge() {
-    const selected = global.MEFinder.textTranslation?.currentProvider();
+    const translation = global.MEFinder.textTranslation;
+    const selected = translation?.currentProvider();
     document.querySelectorAll('#vision-provider-list [data-translation-provider]').forEach(chip => {
       const current = chip.dataset.translationProvider === selected;
       chip.classList.toggle('is-current', current);
       chip.querySelector('[data-current-label]').hidden = !current;
     });
+    const binding = translation?.binding?.();
+    const options = document.querySelectorAll('#vision-provider-list [data-action="setDefaultTranslationProvider"]');
+    for (const button of options) {
+      button.hidden = !binding || (binding.mode === 'bound' && (
+        (binding.configured && binding.id === button.dataset.providerId) || (options.length === 1 && !binding.id)
+      ));
+    }
+  }
+
+  async function setDefaultTranslationProvider(button) {
+    if (writePending || button.disabled) return;
+    const p = findProvider(button.dataset.providerId);
+    if (!p?.enabled || !p.text_configured) return;
+    button.disabled = true;
+    try {
+      await global.MEFinder.textTranslation.setDefaultProvider(p.id);
+      if (button.hidden) focusQuiet(findProviderBtn(p.id, 'editVisionProvider'));
+      showToast('已将「' + p.name + '」设为默认翻译接口', 'success');
+    } catch (err) {
+      showToast('默认翻译接口保存失败：' + err.message, 'danger');
+    } finally {
+      button.disabled = false;
+    }
   }
 
   /* ── 设置页列表渲染与加载 ── */
@@ -626,7 +650,9 @@
         el('div', 'vision-ledger-copy', null, null,
           el('div', 'a2-ledger-title', null, null, el('strong', 'vision-ledger-name', p.name), el('span', 'vision-ledger-state' + conn.tone, conn.label)),
           el('div', 'a2-host-line', null, null, host && el('code', 'vision-ledger-host', host), host && meta && el('span', 'a2-host-sep', '·'), meta && el('span', 'a2-host-meta', meta)),
-          chips.length && el('div', 'a2-chips', null, null, ...chips)),
+          chips.length && el('div', 'a2-chips', null, null, ...chips,
+            p.enabled && p.text_configured && el('button', 'action-btn vision-default-translation',
+              '设为默认翻译', {type: 'button', hidden: true, data: {action: 'setDefaultTranslationProvider', providerId: p.id}}))),
         actions, toggle),
       editing && card);
   }
@@ -637,7 +663,7 @@
     const summary = byId('vision-fallback-summary');
     const ready = configuredVisionProviders(), fallback = ready[0] || null, providers = allProviders();
     const readyText = providers.filter(p => p.enabled && p.text_configured).length;
-    if (count) count.textContent = `${providers.length} 个接口 · 视觉解析可用 ${ready.length} 个 · 文本翻译可用 ${readyText} 个`;
+    if (count) count.textContent = `${providers.length} 个接口 · 视觉解析已配置 ${ready.length} 个 · 文本翻译已配置 ${readyText} 个`;
     if (status) status.textContent = '';
     if (list) {
       const card = byId('vision-editor-card');
@@ -654,7 +680,7 @@
         list.replaceChildren(...providers.map(p => renderProviderRow(p, card, editingId)));
       }
       syncTranslationBadge();
-      global.MEFinder.textTranslation?.refreshIcons?.();
+      global.MEFinder.textTranslation?.renderCurrentProvider?.();
       if (prevFocus && prevFocus !== document.activeElement) focusQuiet(prevFocus);
     }
     if (autoFallback) {
@@ -948,6 +974,7 @@
   MEFinderActions.register('testVisionProvider', (e, t) => testVisionProvider(t.dataset.providerId));
   MEFinderActions.register('editVisionProvider', (e, t) => editVisionProvider(t));
   MEFinderActions.register('deleteVisionProvider', (e, t) => deleteVisionProvider(t));
+  MEFinderActions.register('setDefaultTranslationProvider', (e, t) => setDefaultTranslationProvider(t));
   MEFinderActions.register('closeVisionProviderEditor', () => { if (!writePending) closeVisionProviderEditor(true); });
 
   global.toggleVisionBaseList = toggleVisionBaseList;

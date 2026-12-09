@@ -90,16 +90,21 @@
   background: var(--danger-soft);
 }
 .translation-result[data-state="failed"] .translation-result-head strong { color: var(--danger); }
-.tr-provider-option { display: flex; align-items: center; gap: 7px; }
-.tr-provider-trigger-icon {
+.tr-provider-current {
+  display: flex; align-items: center; gap: 8px;
+  flex: 1 1 130px; min-width: 0; padding: 6px 0;
+  color: var(--text-primary); text-align: start; font-size: 13px; font-weight: 550;
+}
+.tr-provider-current > span { min-width: 0; overflow-wrap: anywhere; }
+.tr-provider-current img {
   width: 16px;
   height: 16px;
   object-fit: contain;
   flex: none;
   border-radius: var(--radius-xs);
 }
-.tr-provider-trigger-icon.a2-kimi,
-.tr-provider-trigger-icon.a2-openrouter {
+.tr-provider-current img.a2-kimi,
+.tr-provider-current img.a2-openrouter {
   background: var(--brand-dark-plate);
   padding: 2px;
 }
