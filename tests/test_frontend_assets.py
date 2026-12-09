@@ -740,10 +740,11 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 翻译设置只读复用接口绑定，自定义 API 通栏并上移设置分组。
     # 设置页合并 MinerU 与自定义接口为「解析接口」一页。
     # 解析接口改为设置台账：用途与模型两行、编辑器去掉启用开关、服务商图标保留。
+    # 内容区快照跟随侧栏切换时的动画尺寸。
     BASELINE_SHA256 = (
-        "b9c1459139ffa627e70dcfb157d205da771a507fda06a3c1ce5ca33f8b6defaa"
+        "2386b6273863f110330d90e1ebc93f5f5c9147f9be22152964315ad8e48bcfc5"
     )
-    BASELINE_BYTES = 2019043
+    BASELINE_BYTES = 2019170
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

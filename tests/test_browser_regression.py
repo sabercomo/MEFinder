@@ -620,6 +620,30 @@ class BrowserRegressionTests(unittest.TestCase):
         self.wait_until(self.page.locator(".sidebar .sidebar-nav").is_visible,
                         "widening should restore the user's sidebar choice")
 
+    def test_sidebar_expansion_snapshot_covers_the_animated_page(self) -> None:
+        self.page.emulate_media(reduced_motion="no-preference")
+        self.page.evaluate("localStorage.setItem('meFinderSidebarCollapsed', '1')")
+        with mock.patch.dict(os.environ, {"ME_FINDER_DESKTOP_SHELL": "win32"}):
+            self.page.reload()
+        self.page.evaluate("""() => {
+            const start = document.startViewTransition.bind(document);
+            document.startViewTransition = update => {
+                const transition = start(update);
+                window.sidebarFrame = transition.ready.then(() => {
+                    for (const animation of document.getAnimations()) animation.currentTime = 120;
+                    const root = document.documentElement;
+                    const group = getComputedStyle(root, '::view-transition-group(app-page)');
+                    const snapshot = getComputedStyle(root, '::view-transition-new(app-page)');
+                    return [parseFloat(group.width), parseFloat(snapshot.width)];
+                });
+                return transition;
+            };
+        }""")
+        self.page.get_by_role("button", name="展开侧边栏").click()
+        group_width, snapshot_width = self.page.evaluate("window.sidebarFrame")
+        self.assertGreater(group_width, self.page.locator(".main-area").bounding_box()["width"])
+        self.assertAlmostEqual(snapshot_width, group_width, delta=1)
+
     def test_titlebar_stays_in_one_row_and_keeps_the_sidebar_button_in_a_narrow_window(self) -> None:
         self.page.emulate_media(reduced_motion="reduce")
         self.page.set_viewport_size({"width": 531, "height": 800})

@@ -352,7 +352,12 @@ html.windows-maximized .windows-resize-edge { display: none; }
 .nav-morph::view-transition-old(*), .nav-morph::view-transition-new(*) { inline-size: auto; block-size: auto; }
 .nav-morph::view-transition-group(root), .nav-morph::view-transition-group(app-sidebar) { z-index: 0; }
 .nav-morph::view-transition-old(app-page) { display: none; }
-.nav-morph::view-transition-new(app-page) { animation: none; }
+.nav-morph::view-transition-new(app-page) {
+  animation: none;
+  /* Fill the animated bounds so a narrower snapshot cannot expose the backdrop. */
+  inline-size: 100%;
+  block-size: 100%;
+}
 .nav-morph::view-transition-old(app-sidebar):only-child {
   animation: nav-side-out var(--morph-t) var(--morph-ease) both;
 }
