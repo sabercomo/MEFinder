@@ -11,6 +11,7 @@ class PDFNativeScriptTests(unittest.TestCase):
     @staticmethod
     def _write_pdf_with_private_use(
         path: Path, *, broken_body: bool = False, invisible_body: bool = False,
+        include_markers: bool = True, mixed_collision: bool = False,
     ) -> None:
         with fitz.open() as document:
             page = document.new_page()
@@ -21,11 +22,15 @@ class PDFNativeScriptTests(unittest.TestCase):
                 page.insert_text(
                     (48, y), "这是可以正常显示的文字，需要保留原有定位。", fontname="china-s", render_mode=mode,
                 )
-                page.insert_text((48, y + 18), "z", render_mode=3)
+                if include_markers:
+                    page.insert_text((48, y + 18), "z", render_mode=3)
                 if broken_body:
                     page.insert_text((100, y + 18), "z z z z z z z z and readable text")
             page.insert_text((48, 446), "x A visible bullet")
             page.insert_text((48, 474), "A valid invisible OCR layer", render_mode=3)
+            if mixed_collision:
+                page.insert_text((48, 500), "A z valid OCR symbol", render_mode=3)
+                page.insert_text((48, 530), "A z valid visible symbol")
             font = next(font[0] for font in page.get_fonts() if font[4] == "helv")
             cmap = document.get_new_xref()
             document.update_object(cmap, "<<>>")
@@ -76,6 +81,78 @@ class PDFNativeScriptTests(unittest.TestCase):
         self.assertLess(profile["garbled_text_ratio"], 0.22)
         self.assertEqual(profile["detected_pdf_type"], "broken_text")
         self.assertTrue(profile["native_text_needs_local_ocr"])
+
+    def test_late_body_noise_sets_local_only_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clean, bad, path = (root / name for name in ("clean.pdf", "bad.pdf", "long.pdf"))
+            self._write_pdf_with_private_use(clean)
+            self._write_pdf_with_private_use(bad, broken_body=True)
+            with fitz.open(clean) as c, fitz.open(bad) as b:
+                for bad_page in (12, 13, 24):
+                    with self.subTest(bad_page=bad_page), fitz.open() as doc:
+                        for i in range(bad_page):
+                            doc.insert_pdf(b if i == bad_page - 1 else c)
+                        doc.save(path)
+                        profile = detect_pdf_type(path)
+                        self.assertEqual(profile["detected_pdf_type"], "broken_text")
+                        self.assertTrue(profile["native_text_needs_local_ocr"])
+                        pages = extract_native_pdf_pages(path)
+                        self.assertEqual(pages[-1].pdf_page_index, bad_page - 1)
+                        self.assertEqual(pages[-1].raw_text.count("\ue5d2"), 64)
+                        path.unlink()
+
+    def test_mixed_invisible_body_preserves_same_private_use_codepoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mixed.pdf"
+            self._write_pdf_with_private_use(path, mixed_collision=True)
+            page, = extract_native_pdf_pages(path)
+            self.assertEqual(detect_pdf_type(path)["detected_pdf_type"], "native_text")
+        self.assertEqual(page.raw_text.count("\ue5d2"), 2)
+        self.assertIn("A \ue5d2 valid OCR symbol", page.raw_text)
+        self.assertIn("A \ue5d2 valid visible symbol", page.raw_text)
+        self.assertIn("\uf0b7 A visible bullet", page.raw_text)
+        self.assertEqual("".join(block["text"] for block in page.blocks), page.raw_text)
+        for block in page.blocks:
+            self.assertEqual(page.raw_text[block["page_char_start"]:block["page_char_end"]], block["text"])
+
+    def test_cross_page_text_and_spans_match_clean_control(self):
+        from src.me_finder.pdf.paragraphs import make_pdf_paragraphs
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            results = []
+            for include_markers in (False, True):
+                single = root / f"single-{include_markers}.pdf"
+                path = root / f"double-{include_markers}.pdf"
+                self._write_pdf_with_private_use(single, include_markers=include_markers)
+                with fitz.open(single) as src, fitz.open() as doc:
+                    doc.insert_pdf(src)
+                    doc.insert_pdf(src)
+                    doc[0].insert_text((48, 520), "这里仍须保留", fontname="china-s")
+                    doc.set_page_labels([{"startpage": 0, "prefix": "", "style": "D", "firstpagenum": 112}])
+                    doc.save(path)
+                pages = extract_native_pdf_pages(path)
+                self.assertEqual([p.pdf_page_label for p in pages], ["112", "113"])
+                records = [
+                    {"pdf_page_id": f"page-{p.pdf_page_index}", "pdf_page_index": p.pdf_page_index,
+                     "pdf_page_label": p.pdf_page_label, "text_raw": p.raw_text, "blocks": p.blocks,
+                     "citation_page": p.pdf_page_label, "page_mapping_method": "test_explicit",
+                     "page_mapping_confidence": 1.0}
+                    for p in pages
+                ]
+                paragraphs = make_pdf_paragraphs("source", "doc", "Test", None, "test.pdf", records, None)
+                cross, = [p for p in paragraphs if p["is_cross_page"]]
+                self.assertIn("这里仍须保留\n原文引句仍然可以检索。", cross["text_raw"])
+                self.assertEqual((cross["citation_page_start"], cross["citation_page_end"]), ("112", "113"))
+                self.assertEqual((cross["pdf_page_start_index"], cross["pdf_page_end_index"]), (0, 1))
+                for span in cross["text_source_spans"]:
+                    self.assertEqual(
+                        cross["text_raw"][span["paragraph_char_start"]:span["paragraph_char_end"]],
+                        pages[span["pdf_page_index"]].raw_text[span["page_char_start"]:span["page_char_end"]],
+                    )
+                results.append((cross["text_raw"], cross["text_source_spans"]))
+            self.assertEqual(*results)
 
     def test_numeric_superscripts_are_preserved_in_native_text_and_anchors(self):
         with tempfile.TemporaryDirectory() as directory:
