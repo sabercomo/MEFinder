@@ -178,7 +178,8 @@
   }
 
   /* 普通 JSON 请求走统一客户端；需要看原始状态码的请求直接用 fetchFunction()。 */
-  var api = global.MEFinderApi.withFetch(r.fetchFunction);
+  // Pass the original function so the API can recognize an existing retry client.
+  var api = global.MEFinderApi.withFetch(function () { return r.fetchFunction(true); });
 
   function readJSON(url, options) {
     return api.requestJSON(url, options || {headers: {'Accept': 'application/json'}});

@@ -735,10 +735,11 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # feat/slim-experiment：重构精简 71-vision-providers.js（1,492→973 行，行为与 DOM 不变）。
     # 导入完成刷新索引计数，并显示已验证的文档包页码来源。
     # 07-api.js：幂等 GET/HEAD 传输层失败有界重试（Load failed 缓解）。
+    # 07-api.js：取消边界、Request 语义及阅读器单层重试预算。
     BASELINE_SHA256 = (
-        "57e6bc255b416164a73f3b77cc062af6803e7134ba013207ec3bf4eff5729b2a"
+        "9a1aaca21fbbad6599b1a40db33a58a70c795b50878071ca12bdcb138c976974"
     )
-    BASELINE_BYTES = 2015134
+    BASELINE_BYTES = 2018008
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

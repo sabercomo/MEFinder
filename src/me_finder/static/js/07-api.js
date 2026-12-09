@@ -14,34 +14,99 @@
 (function (global) {  // module: 07-api.js
   var TRANSPORT_RETRY_DELAYS_MS = [500, 2000];
 
-  function retryableTransportFailure(error, options) {
-    // AbortError 是 DOMException 而非 TypeError；取消绝不重试。
-    if (!(error instanceof TypeError)) return false;
-    var method = ((options && options.method) || 'GET').toUpperCase();
+  // Keep one retry budget even when a client delegates to another API client.
+  var managedFetches = new WeakSet();
+
+  function isRequest(input) {
+    return typeof Request !== 'undefined' && input instanceof Request;
+  }
+
+  function requestMethod(input, options) {
+    var nativeRequest = isRequest(input);
+    // Unknown inputs (including cross-realm objects) are not safe to replay.
+    if (!nativeRequest && typeof input !== 'string'
+        && !(typeof URL !== 'undefined' && input instanceof URL)) return '';
+    var method = options && options.method !== undefined
+      ? options.method : (nativeRequest ? input.method : 'GET');
+    return typeof method === 'string' ? method.toUpperCase() : '';
+  }
+
+  function requestSignal(input, options) {
+    // An explicit null signal overrides Request.signal; undefined inherits it.
+    if (options && options.signal !== undefined) return options.signal;
+    return isRequest(input) ? input.signal : null;
+  }
+
+  function abortReason(signal) {
+    return signal.reason !== undefined ? signal.reason
+      : new DOMException('The operation was aborted.', 'AbortError');
+  }
+
+  function retryableTransportFailure(error, method, signal) {
+    if (!(error instanceof TypeError) || error.name === 'AbortError') return false;
     if (method !== 'GET' && method !== 'HEAD') return false;
-    if (options && options.signal && options.signal.aborted) return false;
-    return true;
+    return !(signal && signal.aborted);
+  }
+
+  function waitForRetry(delay, signal) {
+    return new Promise(function (resolve, reject) {
+      var timer;
+      function cleanup() {
+        clearTimeout(timer);
+        if (signal && typeof signal.removeEventListener === 'function') {
+          signal.removeEventListener('abort', onAbort);
+        }
+      }
+      function onAbort() {
+        cleanup();
+        reject(abortReason(signal));
+      }
+      if (signal && signal.aborted) { onAbort(); return; }
+      timer = setTimeout(function () { cleanup(); resolve(); }, delay);
+      if (signal && typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', onAbort, {once: true});
+      }
+      if (signal && signal.aborted) onAbort();
+    });
   }
 
   function createClient(resolveFetch) {
     function request(url, options) {
+      // Resolve once per logical request, not again for every retry.
+      var candidate = resolveFetch ? resolveFetch() : null;
+      if (resolveFetch && managedFetches.has(candidate)) return candidate(url, options);
+      var method = requestMethod(url, options);
+      var signal = requestSignal(url, options);
       var retries = 0;
       function attempt() {
-        var promise = resolveFetch ? resolveFetch()(url, options) : fetch(url, options);
+        var promise = resolveFetch ? candidate.call(global, url, options) : fetch(url, options);
         return promise.catch(function (error) {
-          if (!retryableTransportFailure(error, options)
+          if (!retryableTransportFailure(error, method, signal)
               || retries >= TRANSPORT_RETRY_DELAYS_MS.length) throw error;
           var delay = TRANSPORT_RETRY_DELAYS_MS[retries++];
-          return new Promise(function (resolve) { setTimeout(resolve, delay); }).then(attempt);
+          return waitForRetry(delay, signal).then(function () {
+            if (signal && signal.aborted) throw abortReason(signal);
+            // Do not replay a request whose method or signal changed during backoff.
+            if (requestMethod(url, options) !== method
+                || requestSignal(url, options) !== signal) throw error;
+            return attempt();
+          });
         });
       }
       return attempt();
     }
+    managedFetches.add(request);
 
     async function requestJSON(url, options) {
+      var signal = requestSignal(url, options);
       var response = await request(url, options);
       var data = {};
-      try { data = await response.json(); } catch (_) { data = {}; }
+      try { data = await response.json(); } catch (error) {
+        // Do not report a lost or aborted body as success, or replay the HTTP request.
+        // Preserve the existing empty/non-JSON fallback and HTTP error status.
+        if ((signal && signal.aborted) || (error && error.name === 'AbortError')
+            || (response.ok && !(error instanceof SyntaxError))) throw error;
+      }
       if (!response.ok || (data && data.error)) {
         var error = new Error((data && data.error) || '请求失败');
         error.status = response.status;

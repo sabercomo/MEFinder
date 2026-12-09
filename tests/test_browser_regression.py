@@ -953,12 +953,18 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertEqual(item.get_by_role("button", name="继续导入").count(), 0)
         self.assertFalse((self.fixture.db.parent / "corpus" / "raw_docx" / broken.name).exists())
 
-    def test_import_progress_recovers_after_local_status_request_disconnects(self) -> None:
+    def test_import_poll_recovers_silently_from_one_transport_failure(self) -> None:
+        self._assert_import_poll_recovers(disconnects=1)
+
+    def test_import_poll_shows_retry_after_transport_budget_is_exhausted(self) -> None:
+        self._assert_import_poll_recovers(disconnects=3)
+
+    def _assert_import_poll_recovers(self, *, disconnects: int) -> None:
         state = {"calls": 0, "completed": False}
 
         def status(route: Route) -> None:
             state["calls"] += 1
-            if state["calls"] == 1:
+            if state["calls"] <= disconnects:
                 route.abort("connectionreset")
                 return
             route.fulfill(json={
@@ -971,21 +977,33 @@ class BrowserRegressionTests(unittest.TestCase):
         self.page.route("**/api/import-status?job_id=browser-import", status)
         self.navigate("文献导入")
         self.page.evaluate("""() => {
+          window.observedImportStatuses = [];
+          new MutationObserver(() => {
+            const status = document.querySelector('.import-item[data-id="browser-import"] .import-item-status');
+            if (status) window.observedImportStatuses.push(status.textContent);
+          }).observe(document.getElementById('import-queue'), {childList: true, subtree: true});
           MEFinder.importJobs.add({id: 'browser-import', jobId: 'browser-import',
             name: 'local.pdf', size: 1024, type: 'pdf', status: 'processing',
             detectedType: 'native_text', route: 'native', step: 2});
           MEFinder.imports.pollJob('browser-import');
         }""")
         item = self.page.locator('.import-item[data-id="browser-import"]')
-        item.locator(".import-item-status").filter(has_text="重试").wait_for()
-        self.assertEqual(item.locator(".error").count(), 0)
-        self.assertIn("本地解析", item.locator(".import-step.active").inner_text())
+        notice = item.locator(".import-item-status").filter(has_text="重试")
+        if disconnects == 3:
+            notice.wait_for()
+            self.assertEqual(state["calls"], 3)
+            self.assertIn("本地解析", item.locator(".import-step.active").inner_text())
         item.get_by_text("正在写入本地 SQLite 索引…", exact=True).wait_for()
+        self.assertEqual(state["calls"], disconnects + 1)
         self.assertIn("建立索引", item.locator(".import-step.active").inner_text())
+        self.assertEqual(item.locator(".error").count(), 0)
         state["completed"] = True
         item.locator(".import-item-status.done").wait_for()
         self.assertEqual(item.locator(".import-item-status").inner_text(), "导入完成")
         self.assertEqual(item.locator(".error").count(), 0)
+        self.assertEqual(state["calls"], disconnects + 2)
+        self.assertEqual(self.page.evaluate("observedImportStatuses.some(s => s.includes('重试'))"),
+                         disconnects == 3)
 
     def test_import_task_survives_navigation_cancels_and_resumes_after_reload(self) -> None:
         state = {"status": "processing"}

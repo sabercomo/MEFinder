@@ -289,12 +289,12 @@
     alert.dataset.kind = kind || 'info';
   }
 
-  function fetchFunction() {
+  function fetchFunction(unbound) {
     var candidate = config.fetch || global.MEFinderApi.fetch;
     if (typeof candidate !== 'function') {
       throw new Error('当前环境不支持读取结构化文本');
     }
-    return candidate.bind(global);
+    return unbound ? candidate : candidate.bind(global);
   }
 
 
