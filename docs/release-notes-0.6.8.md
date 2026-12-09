@@ -1,4 +1,4 @@
-2026-12-09: **0.6.8 正式发布（macOS 产物随本版本发布；Windows 产物由 Windows 构建侧补充）。** 解析接口台账、FTS5 检索提速、页码/Zotero 状态与导入稳定性修复已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版。[下载 v0.6.8](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.8)。
+2026-12-09: **0.6.8 正式发布（macOS 与 Windows 产物均已上传）。** 解析接口台账、FTS5 检索提速、页码/Zotero 状态与导入稳定性修复已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版。[下载 v0.6.8](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.8)。
 
 # MEFinder 0.6.8
 

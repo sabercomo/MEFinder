@@ -1,6 +1,6 @@
-2026-12-09：**v0.6.8 正式发布。** 解析接口台账、FTS5 检索提速、页码/Zotero 状态与导入稳定性修复已进入 macOS Apple Silicon／Intel；Windows 安装版/便携版由 Windows 构建侧上传。[下载 v0.6.8](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.8) · [详细说明](release-notes-0.6.8.md)。
+2026-12-09：**v0.6.8 正式发布。** 解析接口台账、FTS5 检索提速、页码/Zotero 状态与导入稳定性修复已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版。[下载 v0.6.8](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.8) · [详细说明](release-notes-0.6.8.md)。
 
-发布应用源码 `bac9d11`。macOS arm64 全量 unittest 3,106 项（87 项跳过）、x86_64 3,106 项（92 项跳过），均无失败；两架构 DMG 可挂载、应用签名与 MCP 冒烟通过。macOS 为临时签名、未公证，Intel 经 Rosetta 构建，未在 Intel 真机验收；Windows 包未签名，产物由 Windows 构建侧补充。
+发布应用源码 `bac9d11`。macOS arm64 全量 unittest 3,106 项（87 项跳过）、x86_64 3,106 项（92 项跳过），均无失败；两架构 DMG 可挂载、应用签名与 MCP 冒烟通过。Windows 安装版与便携版各 3,107 项通过（89 项跳过），真实 Chrome 回归 64 项通过。macOS 为临时签名、未公证，Intel 经 Rosetta 构建，未在 Intel 真机验收；Windows 包未签名，安装、升级、卸载未人工验收。
 
 | 文件 | 字节数 | SHA-256 |
 | --- | ---: | --- |
@@ -8,8 +8,10 @@
 | `MEFinder-v0.6.8-macos-arm64.zip` | 96,686,787 | `afa4adf6eff26676d50ff9df0ed45c4d1b3ca36ac7c931805cc745d2d5f6cdf2` |
 | `MEFinder-v0.6.8-macos-x86_64.dmg` | 109,256,757 | `96d9411867777ccba4e7660a144a6fdc15a03044081d004a90f307a87bbecd54` |
 | `MEFinder-v0.6.8-macos-x86_64.zip` | 103,223,922 | `bb988920d9544f0e93a3a33ab5e8b46f15df3dddd70c8bec6bfc7300ea3e3bce` |
+| `MEFinder-v0.6.8-windows-setup.exe` | 82,541,087 | `ee406799d6d8980dd294fe5178c0c2dbfd4f57055b6c6d3b0f175d0823747401` |
+| `MEFinder-v0.6.8-windows-portable.zip` | 98,335,856 | `646a8119f64c433bb6093c1a0370473a65b26b621a672d2b75ed12bd4f50bef6` |
 
-每个包均附同名 `.sha256.txt`。Windows 产物与校验和由 Windows 构建侧补充。
+每个包均附同名 `.sha256.txt`，共 12 个附件。
 
 2026-12-07：**v0.6.7 正式发布。** 自定义 API 与摘录翻译、素材库操作及可选 ChatGPT MCP 隧道已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版。[下载 v0.6.7](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.7) · [详细说明](release-notes-0.6.7.md)。
 
