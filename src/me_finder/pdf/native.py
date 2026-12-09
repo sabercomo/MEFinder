@@ -146,6 +146,14 @@ def pymupdf_probe(path: Path, fitz, sample_pages: int) -> Tuple[int, List[str], 
             image_count += len(page.get_images(full=True))
             if getattr(page, "get_label", None) and page.get_label():
                 has_labels = True
+        # Keep the classification statistics sampled. The local-only corruption
+        # guard must also inspect later pages before a native import is accepted.
+        if not corrupted:
+            for index in range(min(len(doc), sample_pages), len(doc)):
+                _, body_corrupted = probe_pymupdf_page(doc.load_page(index), fitz)
+                if body_corrupted:
+                    corrupted = True
+                    break
         return len(doc), texts, image_count, has_labels, corrupted
     finally:
         doc.close()
