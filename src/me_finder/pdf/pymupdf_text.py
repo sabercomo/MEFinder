@@ -47,7 +47,10 @@ def _strip_unpainted_repetitions(raw: str, layout: dict[int, list]) -> dict[int,
         cleaned_lines = []
         for line in lines:
             spans = [
-                {**span, "text": span["text"].translate(translation)} if _is_unpainted(span) else span
+                {**span, "text": span["text"].translate(translation)}
+                if _is_unpainted(span)
+                and all(_is_private_use(char) for char in span["text"] if not char.isspace())
+                else span
                 for span in line["spans"]
             ]
             if spans == line["spans"] or any(span["text"].strip() for span in spans):
