@@ -137,23 +137,22 @@ def pymupdf_probe(path: Path, fitz, sample_pages: int) -> Tuple[int, List[str], 
     image_count = 0
     has_labels = False
     corrupted = False
+    font_cache: dict = {}
     try:
-        for index in range(min(len(doc), sample_pages)):
+        sample_count = min(len(doc), max(0, sample_pages))
+        for index in range(len(doc)):
+            # Classification statistics remain sampled. The local-only safety
+            # signal must cover later pages before native text is published.
+            if index >= sample_count and corrupted:
+                break
             page = doc.load_page(index)
-            text, body_corrupted = probe_pymupdf_page(page, fitz)
-            texts.append(text)
+            text, body_corrupted = probe_pymupdf_page(page, fitz, font_cache)
             corrupted |= body_corrupted
-            image_count += len(page.get_images(full=True))
-            if getattr(page, "get_label", None) and page.get_label():
-                has_labels = True
-        # Keep the classification statistics sampled. The local-only corruption
-        # guard must also inspect later pages before a native import is accepted.
-        if not corrupted:
-            for index in range(min(len(doc), sample_pages), len(doc)):
-                _, body_corrupted = probe_pymupdf_page(doc.load_page(index), fitz)
-                if body_corrupted:
-                    corrupted = True
-                    break
+            if index < sample_count:
+                texts.append(text)
+                image_count += len(page.get_images(full=True))
+                if getattr(page, "get_label", None) and page.get_label():
+                    has_labels = True
         return len(doc), texts, image_count, has_labels, corrupted
     finally:
         doc.close()
