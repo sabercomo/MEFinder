@@ -899,6 +899,96 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertTrue(saved.value.ok, saved.value.text())
         page.locator("#cal-collapse-summary").get_by_text("页码已校准", exact=True).wait_for()
 
+    def test_search_burst_runs_only_one_request_and_keeps_latest_filters(self) -> None:
+        page = self.page
+        calls: list[Route] = []
+        page.route("**/api/search", lambda route: calls.append(route))
+        query = page.locator("#query")
+        query.fill("黑格尔法哲学批判")
+        search = page.get_by_role("button", name="搜索", exact=True)
+        search.click()
+        self.wait_until(lambda: len(calls) == 1, "the first search should be in flight")
+
+        for _ in range(8):
+            search.click()
+        query.fill("中间条件")
+        query.press("Enter")
+        query.fill("最终条件")
+        page.locator('button[data-source="pdf"]').click()
+        # Drain browser events while the initial response is deliberately held.
+        page.wait_for_timeout(150)
+        self.assertEqual(len(calls), 1, "obsolete searches must not reach the backend")
+
+        calls[0].fulfill(status=500, json={"error": "过期错误不能覆盖新条件"})
+        self.wait_until(lambda: len(calls) == 2, "the latest queued search should start")
+        self.assertEqual(calls[1].request.post_data_json["query"], "最终条件")
+        self.assertEqual(calls[1].request.post_data_json["source_type"], "pdf")
+        self.assertEqual(page.locator("#results-status").inner_text(), "检索中…")
+        calls[1].fulfill(json={"total": 0, "results": []})
+        page.get_by_text("未找到匹配结果", exact=True).wait_for()
+        self.assertEqual(len(calls), 2)
+
+    def test_search_retries_one_early_transport_failure(self) -> None:
+        page = self.page
+        bodies = []
+
+        def search(route: Route) -> None:
+            bodies.append(route.request.post_data_json)
+            if len(bodies) == 1:
+                route.abort("connectionreset")
+            else:
+                route.fulfill(json={"total": 0, "results": []})
+
+        page.route("**/api/search", search)
+        query = page.locator("#query")
+        query.fill("可重试的只读检索")
+        query.press("Enter")
+        page.get_by_text("未找到匹配结果", exact=True).wait_for(timeout=2500)
+        self.assertEqual(len(bodies), 2)
+        self.assertEqual(bodies[0], bodies[1])
+
+    def test_search_does_not_replay_a_slow_failure_or_an_http_error(self) -> None:
+        page = self.page
+        page.clock.install()
+        calls: list[Route] = []
+        page.route("**/api/search", lambda route: calls.append(route))
+        query = page.locator("#query")
+        query.fill("长时间没有响应")
+        query.press("Enter")
+        self.wait_until(lambda: len(calls) == 1, "the slow search should start")
+        page.clock.fast_forward(3000)
+        calls[0].abort("connectionreset")
+        page.locator("#results-status").filter(has_text="检索失败").wait_for()
+        page.clock.fast_forward(1000)
+        self.assertEqual(len(calls), 1)
+
+        query.fill("索引正忙")
+        query.press("Enter")
+        self.wait_until(lambda: len(calls) == 2, "the next search must still start")
+        calls[1].fulfill(status=503, json={"error": "索引正忙，请稍候"})
+        page.locator("#results-status").filter(has_text="索引正忙，请稍候").wait_for()
+        page.clock.fast_forward(1000)
+        self.assertEqual(len(calls), 2)
+
+    def test_search_refresh_during_inflight_search_runs_after_old_response(self) -> None:
+        page = self.page
+        calls: list[Route] = []
+        page.route("**/api/search", lambda route: calls.append(route))
+        query = page.locator("#query")
+        query.fill("已提交的条件")
+        query.press("Enter")
+        self.wait_until(lambda: len(calls) == 1, "the search before calibration is in flight")
+        query.fill("仍未提交的草稿")
+        page.evaluate("MEFinder.refreshSearchForSource('pdf-zh'); undefined")
+        page.wait_for_timeout(150)
+        self.assertEqual(len(calls), 1)
+        calls[0].fulfill(json={"total": 0, "results": []})
+        self.wait_until(lambda: len(calls) == 2, "an invalidated search must actually run again")
+        self.assertEqual(calls[1].request.post_data_json["query"], "已提交的条件")
+        self.assertEqual(query.input_value(), "仍未提交的草稿")
+        calls[1].fulfill(json={"total": 0, "results": []})
+        page.get_by_text("未找到匹配结果", exact=True).wait_for()
+
     def test_calibration_refreshes_existing_search_without_submitting_draft(self) -> None:
         self._import_calibration_fixture()
         page = self.page
