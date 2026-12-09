@@ -388,9 +388,13 @@ class BrowserRegressionTests(unittest.TestCase):
         address.fill(draft)
         page.locator("#mineru-service-control").get_by_role("button", name="取消").click()
         self.assertEqual(address.input_value(), original)
-        row.locator("input[type=checkbox]").uncheck()
+        switch = row.locator("label.mineru-row-switch")
+        self.assertTrue(switch.locator("input[type=checkbox]").is_checked())
+        # The native input is intentionally zero-sized; click the visible track.
+        switch.locator(".ui-switch-track").click()
         self.wait_until(lambda: not self.context.request.get(url).json()["accounts"][0]["enabled"],
                         "account should be disabled")
+        self.assertFalse(switch.locator("input[type=checkbox]").is_checked())
         self.assertEqual(self.context.request.get(url).json()["api_base"], original)
 
         page.locator("#mineru-service-edit").click()
