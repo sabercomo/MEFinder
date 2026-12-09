@@ -393,8 +393,14 @@
   global.addEventListener('mefinder-materials-change', refreshResultTags);
   global.addEventListener('focus', refreshResultTags);
 
+  // The backend serializes searches and may keep running after a fetch is
+  // aborted. One in-flight request plus the latest pending intent bounds the
+  // work one window can submit, including repeated clicks and filter changes.
   let lastSearchRequest;
-  let searchPending = false;
+  let activeSearch;
+  let queuedSearch;
+  const SEARCH_RETRY_DELAY_MS = 500;
+  const SEARCH_EARLY_FAILURE_MS = 2500;
 
   async function runSearch() {
     const query = document.getElementById('query').value.trim();
@@ -411,15 +417,18 @@
   function refreshSearchForSource(sourceId) {
     if (!lastSearchRequest ||
         (lastSearchRequest.source_file_id && lastSearchRequest.source_file_id !== sourceId)) return;
-    if (searchPending || searchStore.results.some(item => item.source_file_id === sourceId)) {
-      // 使用已提交的检索条件：输入框里可能有未提交的文字。
-      return renderSearch(lastSearchRequest, selectedResult());
+    if (activeSearch || searchStore.results.some(item => item.source_file_id === sourceId)) {
+      // 用已提交的条件等待旧请求结束后刷新，即使条件相同；不要提交输入框里的草稿。
+      return renderSearch(lastSearchRequest, selectedResult(), true);
     }
   }
 
-  async function renderSearch(request, selection) {
-    searchPending = true;
-    const seq = ++searchStore.sequence;  // 只有最后一次发起的检索能写回结果，避免慢响应覆盖新结果
+  function renderSearch(request, selection, refresh = false) {
+    const body = JSON.stringify(request);
+    const pending = queuedSearch || activeSearch;
+    if (!refresh && pending && pending.body === body) return pending.done;
+    const job = {body, selection, seq: ++searchStore.sequence};
+    job.done = new Promise(resolve => { job.resolve = resolve; });
     const statusEl = document.getElementById('results-status');
     const listEl = document.getElementById('results-list');
     statusEl.style.display = 'block';
@@ -431,14 +440,45 @@
     resultExcerpts.clear();
     showEmptyDetail();
 
+    if (activeSearch) {
+      if (queuedSearch) queuedSearch.resolve();
+      queuedSearch = job;
+    } else {
+      executeSearch(job);
+    }
+    return job.done;
+  }
+
+  async function fetchSearch(job) {
+    const options = {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: job.body
+    };
+    const started = performance.now();
     try {
-      const resp = await MEFinderApi.fetch('/api/search', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(request)
-      });
+      return await MEFinderApi.fetch('/api/search', options);
+    } catch (err) {
+      // Only this read-only POST gets one retry for an early disconnect.
+      // Do not automatically replay a slow search that may still be running.
+      if (!(err instanceof TypeError) || err.name === 'AbortError'
+          || performance.now() - started >= SEARCH_EARLY_FAILURE_MS
+          || job.seq !== searchStore.sequence) throw err;
+      await new Promise(resolve => setTimeout(resolve, SEARCH_RETRY_DELAY_MS));
+      if (job.seq !== searchStore.sequence) throw err;
+      return MEFinderApi.fetch('/api/search', options);
+    }
+  }
+
+  async function executeSearch(job) {
+    activeSearch = job;
+    const {seq, selection} = job;
+    const statusEl = document.getElementById('results-status');
+    const listEl = document.getElementById('results-list');
+    try {
+      const resp = await fetchSearch(job);
       const data = await resp.json();
-      if (seq !== searchStore.sequence) return;  // 已有更新的检索发起，丢弃这次过期响应
+      if (seq !== searchStore.sequence) return;  // 新条件待执行时，不发布旧结果
       if (!resp.ok || data.error) throw new Error(data.error || ('HTTP ' + resp.status));
       searchStore.results = data.results || [];
       if (data.total_is_exact === false || data.has_more) {
@@ -469,7 +509,13 @@
       if (seq !== searchStore.sequence) return;
       statusEl.textContent = '检索失败：' + err.message;
     } finally {
-      if (seq === searchStore.sequence) searchPending = false;
+      activeSearch = null;
+      job.resolve();
+      if (queuedSearch) {
+        const next = queuedSearch;
+        queuedSearch = null;
+        executeSearch(next);
+      }
     }
   }
 
