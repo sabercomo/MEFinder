@@ -646,7 +646,7 @@
       status.textContent = '读取失败';
     } else if (loaded) {
       status.className = 'settings-status';
-      status.textContent = '配置已保存';
+      status.textContent = '配置已读取';
     } else {
       status.className = 'settings-status';
       status.textContent = '读取中…';
