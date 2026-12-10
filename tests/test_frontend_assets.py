@@ -743,10 +743,11 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 内容区快照跟随侧栏切换时的动画尺寸。
     # PR #35 + 0.6.9：解析配置草稿隔离、Hero 链路、分层模态框与文本翻译内联选型重设计。
     # 0.6.9：精简用户提示，保留操作与数据去向说明。
+    # 搜索页分隔条两侧改用面板底色，消除露出应用底色的宽杠。
     BASELINE_SHA256 = (
-        "808920dc376dd66d898b5442245c5eb46e8f5a8a1cfee2879cd066b83c2d2130"
+        "c7edd75864b7fd712696fcfc273abe353601966795eb7d88330ddfed31a3c5fa"
     )
-    BASELINE_BYTES = 2093005
+    BASELINE_BYTES = 2093146
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

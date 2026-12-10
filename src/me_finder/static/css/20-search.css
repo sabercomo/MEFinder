@@ -236,6 +236,8 @@
   display: flex;
   overflow: hidden;
   border-top: 1px solid var(--divider);
+  /* 与素材库一致：分隔条两侧留白取自面板底色，避免露出应用底色形成宽杠。 */
+  background: var(--surface);
 }
 .results-list-pane {
   width: 420px;
