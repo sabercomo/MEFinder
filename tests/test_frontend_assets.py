@@ -742,10 +742,11 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 解析接口改为设置台账：用途与模型两行、编辑器去掉启用开关、服务商图标保留。
     # 内容区快照跟随侧栏切换时的动画尺寸。
     # PR #35 + 0.6.9：解析配置草稿隔离、Hero 链路、分层模态框与文本翻译内联选型重设计。
+    # 0.6.9：精简用户提示，保留操作与数据去向说明。
     BASELINE_SHA256 = (
-        "7e9746c4fadfbb6682d57fbce3df25aa8af1434110d6e00b952dd7beadbb707c"
+        "808920dc376dd66d898b5442245c5eb46e8f5a8a1cfee2879cd066b83c2d2130"
     )
-    BASELINE_BYTES = 2093120
+    BASELINE_BYTES = 2093005
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

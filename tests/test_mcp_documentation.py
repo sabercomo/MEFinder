@@ -73,7 +73,7 @@ class MCPDocumentationTests(unittest.TestCase):
             "Windows 普通路径中的反斜杠",
             "必须写成两个",
             "D:\\\\MEFinder\\\\MEFinderMCP.exe",
-            "Claude Code 用一条命令完成配置",
+            "在终端用 `claude mcp add` 配置。",
             "`Win + R`",
             "输入 `powershell`",
             "`Command（⌘）+ 空格`",

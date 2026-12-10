@@ -62,7 +62,7 @@ class TranslationWorksFrontendTests(unittest.TestCase):
         for phrase in (
             "'直接对齐'", "'已匹配段落 '", "' 处待检查'", "'间接关联'", "换算，未直接对齐",
             "'需重新对齐', '模型已更换，旧结果可读'", "'尚未对齐'", "'生成中'",
-            "不代表对应一定准确",
+            "算法找到对应项的段落比例", "具体对应可在对照阅读中核对",
         ):
             self.assertIn(phrase, status)
         from tests.reader_source import reader_js_source

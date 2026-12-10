@@ -784,7 +784,7 @@
       if (status.review_count == null && !status.statisticsState) loadPairStatistics(group, status);
       if (status.matched_segment_ratio != null) parts.push('已匹配段落 ' + Math.round(status.matched_segment_ratio * 100) + '%');
       if (status.review_count) parts.push(status.review_count + ' 处待检查');
-      put('直接对齐', parts.join(' · '), 'direct', '已匹配段落是算法在另一版本中找到对应的段落比例，不代表对应一定准确');
+      put('直接对齐', parts.join(' · '), 'direct', '已匹配段落是算法找到对应项的段落比例；具体对应可在对照阅读中核对');
       if (status.statisticsState === 'error') node.appendChild(button('重试统计', 'link', function () {
         loadPairStatistics(group, status);
       }));

@@ -117,7 +117,7 @@
       if (fields.installHint && installed && !busy && !managed.error) {
         fields.installHint.textContent = fields.enabled && fields.enabled.checked
           ? '导入图像型 PDF 时按文献语言自动使用，全程在本机运行'
-          : '已安装但尚未启用：导入时不会用到它，启用后才参与识别';
+          : '已安装，启用后可用于导入识别';
       }
       if (fields.python) fields.python.disabled = busy;
       if (fields.script) fields.script.disabled = busy;
@@ -152,7 +152,7 @@
         fields.managedState.textContent = '状态未知';
       }
       if (fields.installHint) {
-        fields.installHint.textContent = '读不到组件状态：' + reason + '。未确认状态前不会开始安装';
+        fields.installHint.textContent = '读取组件状态失败：' + reason + '。请刷新状态后再安装';
       }
       if (fields.progress) fields.progress.hidden = true;
       [fields.install, fields.validate, fields.uninstall, fields.cancel].forEach(function(button) {

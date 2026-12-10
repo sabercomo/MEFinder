@@ -490,7 +490,7 @@
               <button class="action-btn" type="button" id="scan-run-btn" data-action="templateClick065">开始扫描</button>
             </div>
           </div>
-          <div class="scan-section-hint">扫描只列出文件、不直接导入；可一次选择多个文件夹，扫描后勾选要导入的文件。原始文件永远不会被移动或删除；导入时会复制到应用语料目录</div>
+          <div class="scan-section-hint">可一次扫描多个文件夹。扫描后勾选要导入的文件，再点「导入所选」。导入会将文件复制到应用语料目录，原文件留在原处</div>
           <div class="scan-subhead">已添加目录</div>
           <div class="scan-dir-list" id="scan-dir-list"></div>
           <div id="scan-status" class="scan-status"></div>
@@ -729,7 +729,7 @@
                 </div>
               </div>
               <div class="zotero-footer">
-                <span>MEFinder 只读取，不会改动你的 Zotero 库</span>
+                <span>通过本机接口只读同步 Zotero</span>
                 <button class="action-btn zotero-quiet-btn" type="button" id="zotero-recheck" data-action="templateClick095">重新检测连接</button>
               </div>
             </div>
@@ -915,7 +915,7 @@
                     <div class="settings-field">
                       <label for="general-model-enabled">启用</label>
                       <div class="mineru-local-enable-control"><label class="ui-switch"><input id="general-model-enabled" type="checkbox"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text">启用为导入解析选项</span></label></div>
-                      <small>启用后，导入页可以选择「通用本地模型」；不会自动使用</small>
+                      <small>启用后，可在导入页手动选择「通用本地模型」</small>
                     </div>
                     <div class="settings-editor-actions"><span id="general-model-hint" class="settings-hint" role="status" aria-live="polite"></span><button id="general-model-save" class="action-btn primary" type="button" data-action="templateClick141">保存设置</button></div>
                   </div>
@@ -1375,7 +1375,7 @@
     <div class="remove-modal-copy" id="remove-modal-copy"></div>
     <div class="remove-options">
       <label class="remove-option" id="remove-generated-option"><input type="checkbox" id="remove-generated" checked><span>删除解析缓存和在线解析产物<small>再次导入时需要重新解析或 OCR；共享产物不会删除</small></span></label>
-      <label class="remove-option" id="remove-internal-option"><input type="checkbox" id="remove-internal-copy"><span>同时删除应用内保存的 PDF 副本<small>默认不勾选。外部原始文件永远不会被删除</small></span></label>
+      <label class="remove-option" id="remove-internal-option"><input type="checkbox" id="remove-internal-copy"><span>同时删除应用内保存的 PDF 副本<small>默认不勾选，外部原始文件会保留</small></span></label>
     </div>
     <div class="remove-modal-warning" id="remove-modal-warning">删除应用内副本后无法恢复。请再次确认此操作</div>
     <div class="remove-modal-actions"><button class="action-btn" data-action="templateClick183">取消</button><button class="action-btn danger-outline" id="confirm-remove-btn" data-action="templateClick184">从文献库移除</button></div>

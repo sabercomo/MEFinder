@@ -185,7 +185,7 @@
       return;
     }
     if (!results.length) {
-      out.append(el("p", "demo-empty", "这四段里没有命中。可以换模糊模式，或者只记得几个词时也试试——真实软件会告诉你「没找到」，不会编一个答案。"));
+      out.append(el("p", "demo-empty", "演示文本里没有找到匹配。可以改搜关键词，或切换到模糊模式。"));
       return;
     }
 
@@ -199,7 +199,7 @@
       top.append(el("span", null, p.meta));
       top.append(el("span", "hit-score", Math.round(hit.score * 100) + "%"));
       top.append(el("span", "hit-page" + (p.pageResolved ? "" : " is-none"), p.pageResolved ? "书内 " + p.page : p.page));
-      if (p.pdfPage) top.append(el("span", "hit-phys", `不是 PDF 第 ${p.pdfPage} 页`));
+      if (p.pdfPage) top.append(el("span", "hit-phys", `PDF 第 ${p.pdfPage} 页`));
       card.append(top);
 
       const from = Math.max(0, span.start - 42);

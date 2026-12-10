@@ -449,7 +449,7 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("q.status === 'error'", HTML)
         self.assertNotIn('class="pdf-parse-details"', HTML)
         # I-02：扫描只列出文件、不直接导入。
-        self.assertIn("扫描只列出文件、不直接导入", HTML)
+        self.assertIn("扫描后勾选要导入的文件，再点「导入所选」", HTML)
 
     def test_optional_vision_api_and_mineru_fallback_are_wired(self) -> None:
         chain_card = HTML.index('id="active-chain-card"')
@@ -820,8 +820,8 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("function importSelectedScanned()", HTML)
         self.assertIn("fetch('/api/scan-directories')", HTML)
         self.assertIn("fetch('/api/import-local'", HTML)
-        self.assertIn("原始文件永远不会被移动或删除", HTML)
-        self.assertIn("可一次选择多个文件夹", HTML)
+        self.assertIn("导入会将文件复制到应用语料目录，原文件留在原处", HTML)
+        self.assertIn("可一次扫描多个文件夹", HTML)
         self.assertIn("目录数量上限", HTML)
         self.assertNotIn("消耗 MinerU 配额", HTML)
         self.assertIn('"/api/scan-directories"', WEB_SOURCE)

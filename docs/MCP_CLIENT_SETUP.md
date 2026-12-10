@@ -127,7 +127,7 @@ codex mcp list
 
 ## 三、Claude Code 配置
 
-Claude Code 用一条命令完成配置，不需要手动编辑配置文件。
+在终端用 `claude mcp add` 配置。
 
 ### 1. 确认 claude 命令可用
 
@@ -333,7 +333,7 @@ Windows 普通路径中的反斜杠，在 JSON 字符串中必须写成两个：
 D:\MEFinder\MEFinderMCP.exe  →  D:\\MEFinder\\MEFinderMCP.exe
 ```
 
-如果配置编辑器中已经有其他 MCP，不要覆盖原内容，只需把 `mefinder` 与其他服务并列放在同一个 `mcpServers` 中：
+已有其他 MCP 时，把 `mefinder` 与现有服务并列添加到同一个 `mcpServers` 中：
 
 ```json
 {
