@@ -336,8 +336,12 @@
       var resp = await MEFinderApi.fetch('/api/mineru-accounts');
       var data = await resp.json();
       if (!resp.ok || data.error) throw new Error(data.error || '读取失败');
+      // 读取已保存的配置不能覆盖仍在编辑的服务地址。
       var apiBaseInput = document.getElementById('mineru-api-base');
-      if (apiBaseInput) apiBaseInput.value = data.api_base || 'https://mineru.net';
+      var serviceControl = document.getElementById('mineru-service-control');
+      if (apiBaseInput && (!serviceControl || serviceControl.hidden)) {
+        apiBaseInput.value = data.api_base || 'https://mineru.net';
+      }
       var serviceAddress = document.getElementById('mineru-service-address');
       if (serviceAddress) serviceAddress.textContent = data.api_base || 'https://mineru.net';
       renderMineruLocalSettings(data.local_deployment || {}, managedMineruRequests.isCurrent(token));
@@ -751,7 +755,11 @@
     var address = document.getElementById('mineru-service-address');
     if (control) control.hidden = true;
     if (edit) { edit.hidden = false; edit.focus(); }
-    if (address) address.hidden = false;
+    if (address) {
+      address.hidden = false;
+      var input = document.getElementById('mineru-api-base');
+      if (input) input.value = address.textContent;
+    }
   }
 
   var mineruModalPendingChain = null;
@@ -826,9 +834,8 @@
     if (testBtn) { testBtn.disabled = true; testBtn.textContent = '检测中…'; }
     setMineruModalTestPill('测试连接中…', '');
     try {
-      var body = tokenVal
-        ? {token: tokenVal, api_base: mineruServiceBaseValue()}
-        : {account_id: accountId, api_base: mineruServiceBaseValue()};
+      // 账号弹窗独立于服务地址编辑，测试也只使用已保存的服务地址。
+      var body = tokenVal ? {token: tokenVal} : {account_id: accountId};
       var resp = await MEFinderApi.fetch('/api/mineru-accounts/test', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -1054,7 +1061,6 @@
       account_id: accountId || null,
       display_name: document.getElementById('mineru-account-name').value.trim(),
       token: document.getElementById('mineru-token').value.trim(),
-      api_base: mineruServiceBaseValue(),
       expires_at: document.getElementById('mineru-expires-at').value,
       enabled: existing ? !!existing.enabled : true
     };
@@ -1136,7 +1142,6 @@
           account_id: item.account_id,
           display_name: item.display_name,
           token: '',
-          api_base: mineruServiceBaseValue(),
           expires_at: item.expires_at || '',
           enabled: item.enabled
         })

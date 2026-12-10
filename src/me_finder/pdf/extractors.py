@@ -57,6 +57,7 @@ from .native import (
     get_pdf_page_dimensions as get_pdf_page_dimensions,
     detect_pdf_type as detect_pdf_type,
     extract_native_pdf_pages as extract_native_pdf_pages,
+    extract_native_pdf_with_review,
     load_pymupdf as load_pymupdf,
     pymupdf_probe as pymupdf_probe,
     low_level_count as low_level_count,
@@ -318,6 +319,12 @@ def extract_pdf_source(
             "audit_issues": audit_issues,
         }
 
+    text_pages = []
+    if profile["detected_pdf_type"] == "native_text":
+        text_pages, has_residual_body_noise = extract_native_pdf_with_review(path)
+        if has_residual_body_noise:
+            profile.update(detected_pdf_type="broken_text", native_text_needs_local_ocr=True)
+
     if profile["detected_pdf_type"] != "native_text":
         auto_mapping = PageMappingService().infer(
             path,
@@ -365,7 +372,6 @@ def extract_pdf_source(
             "audit_issues": audit_issues,
         }
 
-    text_pages = extract_native_pdf_pages(path)
     mapper = PageMapper.from_config(config)
     pages: List[Dict[str, object]] = []
     page_mappings: Dict[int, Tuple[Optional[str], str, float]] = {}

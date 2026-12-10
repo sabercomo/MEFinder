@@ -42,6 +42,8 @@ document.addEventListener('input', function(event) {
       mineruStatus.className = 'settings-subhead-meta is-warning';
       mineruStatus.textContent = '有未保存的修改';
     }
+  } else if (t.closest('#api-config-modal')) {
+    markSettingsSectionDirty('vision-save-hint');
   }
 });
 (function initVisionEditor() {

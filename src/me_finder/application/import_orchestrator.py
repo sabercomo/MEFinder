@@ -449,7 +449,28 @@ class ImportOrchestrator:
         source_file_id: str,
         *,
         backup_existing: bool = False,
-    ) -> None:
+    ) -> bool:
+        """Index a PDF, or route late native-text corruption to local OCR before publishing."""
+        pending_ocr = self._index_registered_pdf(job_id, source_file_id, backup_existing=backup_existing)
+        if pending_ocr is None:
+            return True
+        target, profile = pending_ocr
+        self.ensure_import_not_cancelled(job_id)
+        self.update_import_job(job_id, detected_pdf_type="broken_text", parse_route="local_ocr")
+        if not self.prepare_import_job(job_id, target, source_file_id, profile, is_pdf=True):
+            return False
+        self.ensure_import_not_cancelled(job_id)
+        if self._index_registered_pdf(job_id, source_file_id, backup_existing=backup_existing) is not None:
+            raise UserFacingError("本地 OCR 未生成可用的 PDF 解析结果。")
+        return True
+
+    def _index_registered_pdf(
+        self,
+        job_id: str,
+        source_file_id: str,
+        *,
+        backup_existing: bool = False,
+    ) -> Optional[Tuple[Path, Dict[str, object]]]:
         with self._index_runtime.mutation():
             self.update_import_job(
                 job_id,
@@ -494,6 +515,15 @@ class ImportOrchestrator:
                     f"{display_name} 未能进入索引："
                     "解析结果缺少对应的文献记录。"
                 )
+            pdf_profile = extracted_sources[0].get("pdf_profile")
+            if isinstance(pdf_profile, dict) and pdf_profile.get("native_text_needs_local_ocr"):
+                if context is None or context.get("force_mineru") or context.get("vision_provider_id"):
+                    raise UserFacingError("清理后 PDF 正文仍有乱码，未将结果写入索引。")
+                return path, {
+                    **context["profile"],
+                    "detected_pdf_type": "broken_text",
+                    "native_text_needs_local_ocr": True,
+                }
             if document.get("zotero_attachment_key") and original_path is not None and str(original_path) != document["file_name"]:
                 config_path = self._root / "config" / "pdf_imports.json"
                 with locked_import_config(config_path) as config:
@@ -520,6 +550,7 @@ class ImportOrchestrator:
                     raise UserFacingError(
                         f"{display_name} 未能进入索引：写入后未找到文献记录。"
                     ) from exc
+        return None
 
     def fail_import_at_index(
         self,
@@ -705,7 +736,8 @@ class ImportOrchestrator:
             if not prepared:
                 return
             if is_pdf:
-                self.index_registered_pdf(job_id, source_file_id)
+                if self.index_registered_pdf(job_id, source_file_id) is False:
+                    return
             else:
                 source_file_id = self.index_text_document(job_id, target)
             self.ensure_import_not_cancelled(job_id)
@@ -1353,7 +1385,8 @@ class ImportOrchestrator:
     ) -> None:
         try:
             if is_pdf:
-                self.index_registered_pdf(job_id, source_file_id)
+                if self.index_registered_pdf(job_id, source_file_id) is False:
+                    return
             else:
                 source_file_id = self.index_text_document(job_id, target)
             self.finalize_import_job(job_id, source_file_id, is_pdf)

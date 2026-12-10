@@ -23,7 +23,98 @@ def _layout_text(lines: list) -> str:
     return "".join("".join(span["text"] for span in line["spans"]) + "\n" for line in lines)
 
 
-def _strip_unpainted_repetitions(raw: str, layout: dict[int, list]) -> dict[int, list]:
+def _font_name(name: str) -> str:
+    return re.sub(r"^[A-Z]{6}\+", "", name)
+
+
+def _font_evidence(document, fitz, record: tuple, cache: dict) -> tuple:
+    xref = record[0]
+    if xref not in cache:
+        names = {_font_name(record[3])}
+        private_glyphs, symbol_glyphs = {}, set()
+        try:
+            owners = [xref]
+            kind, descendants = document.xref_get_key(xref, "DescendantFonts")
+            if kind == "array":
+                owners.extend(int(item) for item in re.findall(r"(\d+)\s+\d+\s+R", descendants))
+            for owner in owners:
+                for key in ("BaseFont", "FontDescriptor/FontName"):
+                    kind, value = document.xref_get_key(owner, key)
+                    if kind == "name":
+                        names.add(_font_name(value.lstrip("/")))
+            data = document.extract_font(xref)[3]
+            if data:
+                font = fitz.Font(fontbuffer=data)
+            elif record[2] == "Type1" and record[3] in fitz.Base14_fontnames:
+                # Type3 fonts can reuse a Base14 name with custom glyphs.
+                font = fitz.Font(fontname=record[3])
+            else:
+                font = None
+            if font is not None:
+                names.add(_font_name(font.name))
+                for code in font.valid_codepoints():
+                    category = unicodedata.category(chr(code))
+                    if category == "Co" or category[0] in {"P", "S"}:
+                        glyph = font.has_glyph(code, fallback=False)
+                        if glyph:
+                            if category == "Co":
+                                private_glyphs[code] = glyph
+                            else:
+                                symbol_glyphs.add(glyph)
+        except Exception:
+            # Unreadable fonts are not positive evidence of valid symbols.
+            private_glyphs, symbol_glyphs = {}, set()
+        cache[xref] = names, private_glyphs, symbol_glyphs
+    return cache[xref]
+
+
+def _protected_private_use(page, fitz, layout: dict[int, list], cache: dict) -> set[tuple[str, str]]:
+    expected = Counter(
+        (_font_name(span["font"]), char)
+        for lines in layout.values() for line in lines for span in line["spans"]
+        for char in span["text"] if _is_private_use(char)
+    )
+    fonts: dict[str, dict] = {}
+    try:
+        for record in page.get_fonts(full=True):
+            names, private_glyphs, symbol_glyphs = _font_evidence(page.parent, fitz, record, cache)
+            for name in names:
+                fonts.setdefault(name, {})[record[0]] = private_glyphs, symbol_glyphs
+        counts: Counter[tuple[str, str]] = Counter()
+        invalid: set[tuple[str, str]] = set()
+        for trace in page.get_texttrace():
+            name = _font_name(trace["font"])
+            sources = fonts.get(name, {})
+            if len(sources) != 1:
+                continue
+            private_glyphs, symbol_glyphs = next(iter(sources.values()))
+            for code, glyph, *_ in trace["chars"]:
+                key = name, chr(code)
+                if key not in expected:
+                    continue
+                counts[key] += 1
+                if not glyph or (private_glyphs.get(code) != glyph and glyph not in symbol_glyphs):
+                    invalid.add(key)
+        # A font name or a single matching occurrence cannot vouch for an
+        # unobserved occurrence. Ambiguous font bindings receive no exemption.
+        return {key for key, count in expected.items() if counts[key] >= count and key not in invalid}
+    except Exception:
+        return set()
+
+
+def _pure_unpainted_markers(span: dict, protected: set[tuple[str, str]]) -> set[str]:
+    if not _is_unpainted(span):
+        return set()
+    chars = {char for char in span["text"] if not char.isspace()}
+    if not chars or not all(map(_is_private_use, chars)):
+        return set()
+    name = _font_name(span["font"])
+    return {char for char in chars if (name, char) not in protected}
+
+
+def _strip_unpainted_repetitions(
+    raw: str, layout: dict[int, list], protected: set[tuple[str, str]],
+) -> dict[int, list]:
     hidden_lines: Counter[str] = Counter()
     has_body_text = False
     for lines in layout.values():
@@ -32,24 +123,21 @@ def _strip_unpainted_repetitions(raw: str, layout: dict[int, list]) -> dict[int,
             for span in line["spans"]:
                 text = span["text"].strip()
                 has_body_text = has_body_text or any(char.isalnum() for char in text)
-                if _is_unpainted(span):
-                    markers = {char for char in text if not char.isspace()}
-                    if all(map(_is_private_use, markers)):
-                        hidden.update(markers)
+                hidden.update(_pure_unpainted_markers(span, protected))
             hidden_lines.update(hidden)
     repeated = {char for char, lines in hidden_lines.items() if lines >= 3}
     if not repeated or not has_body_text or "".join(map(_layout_text, layout.values())) != raw:
         return {}
 
     changed = {}
-    translation = {ord(char): " " for char in repeated}
     for number, lines in layout.items():
         cleaned_lines = []
         for line in lines:
-            spans = [
-                {**span, "text": span["text"].translate(translation)} if _is_unpainted(span) else span
-                for span in line["spans"]
-            ]
+            spans = []
+            for span in line["spans"]:
+                markers = _pure_unpainted_markers(span, protected) & repeated
+                translation = {ord(char): " " for char in markers}
+                spans.append({**span, "text": span["text"].translate(translation)} if markers else span)
             if spans == line["spans"] or any(span["text"].strip() for span in spans):
                 cleaned_lines.append({**line, "spans": spans})
         if cleaned_lines != lines:
@@ -83,17 +171,44 @@ def _has_residual_body_noise(text: str) -> bool:
     )
 
 
-def probe_pymupdf_page(page, fitz) -> tuple[str, bool]:
-    """Return representative native text and an independent page-body corruption signal."""
-    text_page = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)
-    raw = text_page.extractText()
+def _review_page_text(
+    page, fitz, text_page, raw: str, layout: dict[int, list] | None, font_cache: dict,
+) -> tuple[str, str, dict[int, list], bool]:
     has_private_use = any(map(_is_private_use, raw))
+    scoring_text = raw
+    changes = {}
     if has_private_use:
-        layout = {block["number"]: block["lines"] for block in text_page.extractDICT()["blocks"]}
-        if changes := _strip_unpainted_repetitions(raw, layout):
+        if layout is None:
+            layout = {block["number"]: block["lines"] for block in text_page.extractDICT()["blocks"]}
+        protected = _protected_private_use(page, fitz, layout, font_cache)
+        if changes := _strip_unpainted_repetitions(raw, layout, protected):
             layout.update(changes)
             raw = "".join(map(_layout_text, layout.values()))
-    return raw, (has_private_use or "\ufffd" in raw) and _has_residual_body_noise(raw)
+            scoring_text = raw
+        if protected and "".join(map(_layout_text, layout.values())) == raw:
+            # Only the scoring view substitutes proven symbols with neutral
+            # punctuation. Extracted source text and its offsets stay intact.
+            translations: dict[str, dict[int, str]] = {}
+            for name, char in protected:
+                translations.setdefault(name, {})[ord(char)] = "."
+            scoring_text = "".join(
+                "".join(
+                    span["text"].translate(translations.get(_font_name(span["font"]), {}))
+                    for span in line["spans"]
+                ) + "\n"
+                for lines in layout.values() for line in lines
+            )
+    corrupt = (has_private_use or "\ufffd" in raw) and _has_residual_body_noise(scoring_text)
+    return raw, scoring_text, changes, corrupt
+
+
+def probe_pymupdf_page(page, fitz, font_cache: dict | None = None) -> tuple[str, bool]:
+    """Return representative native text and an independent page-body corruption signal."""
+    text_page = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)
+    _, scoring_text, _, corrupt = _review_page_text(
+        page, fitz, text_page, text_page.extractText(), None, {} if font_cache is None else font_cache,
+    )
+    return scoring_text, corrupt
 
 
 def _text_with_numeric_powers(lines: list, superscript_flag: int) -> str:
@@ -120,10 +235,17 @@ def _text_with_numeric_powers(lines: list, superscript_flag: int) -> str:
 
 
 def extract_pages_with_pymupdf(path: Path, fitz) -> list[PDFTextPage]:
-    """Extract text and source rectangles together, preserving numeric superscripts."""
+    """Extract native page text and source rectangles."""
+    pages, _ = read_pymupdf_pages(path, fitz)
+    return pages
 
+
+def read_pymupdf_pages(path: Path, fitz) -> tuple[list[PDFTextPage], bool]:
+    """Extract text and rectangles and check for residual corruption in the same pass."""
     doc = fitz.open(str(path))
     pages: list[PDFTextPage] = []
+    has_residual_body_noise = False
+    font_cache: dict = {}
     try:
         for index in range(len(doc)):
             page = doc.load_page(index)
@@ -132,10 +254,8 @@ def extract_pages_with_pymupdf(path: Path, fitz) -> list[PDFTextPage]:
             text_page = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)
             raw_text = text_page.extractText()
             layout = {block["number"]: block["lines"] for block in text_page.extractDICT()["blocks"]}
-            changes = _strip_unpainted_repetitions(raw_text, layout) if any(map(_is_private_use, raw_text)) else {}
-            if changes:
-                layout.update(changes)
-                raw_text = "".join(map(_layout_text, layout.values()))
+            raw_text, _, changes, corrupt = _review_page_text(page, fitz, text_page, raw_text, layout, font_cache)
+            has_residual_body_noise |= corrupt
             block_records = []
             for x0, y0, x1, y1, text, number, _ in text_page.extractBLOCKS():
                 if number in changes:
@@ -194,4 +314,4 @@ def extract_pages_with_pymupdf(path: Path, fitz) -> list[PDFTextPage]:
             )
     finally:
         doc.close()
-    return pages
+    return pages, has_residual_body_noise

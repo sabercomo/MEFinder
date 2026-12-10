@@ -646,7 +646,7 @@
       status.textContent = '读取失败';
     } else if (loaded) {
       status.className = 'settings-status';
-      status.textContent = '配置已保存';
+      status.textContent = '配置已读取';
     } else {
       status.className = 'settings-status';
       status.textContent = '读取中…';
@@ -1272,7 +1272,12 @@
   // 保存/重载函数写自己的文案时会覆盖它，无需单独清除。
   function markSettingsSectionDirty(hintId) {
     var el = document.getElementById(hintId);
-    if (el) el.textContent = '有未保存的修改，记得点保存';
+    if (!el) return;
+    if (el.className && String(el.className).indexOf('field-hint') >= 0) {
+      el.className = 'field-hint';
+      el.hidden = false;
+    }
+    el.textContent = '有未保存的修改，记得点保存';
   }
 
   function persistDisplayPreference(key, value) {

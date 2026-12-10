@@ -35,12 +35,13 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const basePop = {open: false, active: -1, flat: [], showAll: false};
   const rolePickers = [];
-  let gatewayRules = [], importQuery = '', writePending = false, writeRevision = 0, visionNameAutoValue = '';
+  let gatewayRules = [], importQuery = '', writePending = false, writeRevision = 0, readRevision = 0, visionNameAutoValue = '';
   let activeModalCancel = null;
   let activeModalBack = null;
   let activeModalEnter = null;
   let activeModalRestoreFocus = null;
   let activePopoverClose = null;
+  let activeProviderSave = null;
   let activeChainSerial = 0;
 
   const byId = id => document.getElementById(id);
@@ -268,6 +269,7 @@
     activeModalEnter = null;
     activeModalRestoreFocus = null;
     activePopoverClose = null;
+    activeProviderSave = null;
     if (options.restoreFocus !== false && target && document.body.contains(target)) {
       focusQuiet(target);
     }
@@ -859,6 +861,10 @@
       await global.MEFinder.parserRuntime.loadGeneralModelConfig();
     } finally {
       writePending = false;
+      // 写入失败时，此前被 writeRevision 作废的读取不能再结束读取状态。
+      // 重新读取已保存配置，保留编辑器中的草稿和失败提示。
+      if (readRevision > 0 && parserStore.visionConfigLoaded === false &&
+          parserStore.visionConfigError === false) void loadVisionProviders();
     }
   }
 
@@ -1526,7 +1532,8 @@
       el('div', 'vision-model-combo', null, null, visInput, visArrow, visPop),
       visFetch);
     const visFields = el('div', '', null, {hidden: !initVisChecked, data: {modelRole: 'vision'}}, visControls, visHint);
-    visCheck.addEventListener('change', () => { visFields.hidden = !visCheck.checked; });
+    const markModalDirty = () => { global.markSettingsSectionDirty?.('vision-save-hint'); };
+    visCheck.addEventListener('change', () => { visFields.hidden = !visCheck.checked; markModalDirty(); });
 
     const trCheck = el('input', '', null, {id: 'role-translation-enabled', type: 'checkbox', checked: initTrChecked});
     const trInput = el('input', 'settings-input settings-input--mono', null, {
@@ -1544,7 +1551,7 @@
       el('div', 'vision-model-combo', null, null, trInput, trArrow, trPop),
       trFetch);
     const trFields = el('div', '', null, {hidden: !initTrChecked, data: {modelRole: 'translation'}}, trControls, trHint);
-    trCheck.addEventListener('change', () => { trFields.hidden = !trCheck.checked; });
+    trCheck.addEventListener('change', () => { trFields.hidden = !trCheck.checked; markModalDirty(); });
 
     const roleGroup = el('div', 'field-group', null, null,
       el('div', 'field-label', null, null,
@@ -1570,6 +1577,12 @@
       testBtn);
 
     const saveHint = el('div', 'field-hint is-error', '', {id: 'vision-save-hint', hidden: true, attrs: {role: 'alert'}});
+    const showErr = (msg, target) => {
+      saveHint.className = 'field-hint is-error';
+      saveHint.textContent = msg;
+      saveHint.hidden = false;
+      if (target) focusQuiet(target);
+    };
 
     const getDraftPayload = () => ({
       id: hiddenId.value.trim(),
@@ -1582,8 +1595,8 @@
       enabled: editing ? !!p.enabled : true
     });
 
-    const visPicker = bindRoleModelPicker(visFields, getDraftPayload, () => { saveHint.hidden = true; });
-    const trPicker = bindRoleModelPicker(trFields, getDraftPayload, () => { saveHint.hidden = true; });
+    const visPicker = bindRoleModelPicker(visFields, getDraftPayload, markModalDirty);
+    const trPicker = bindRoleModelPicker(trFields, getDraftPayload, markModalDirty);
     const resetPickers = () => { visPicker.reset(''); trPicker.reset(''); };
 
     baseInput.addEventListener('input', () => {
@@ -1607,15 +1620,9 @@
     testBtn.addEventListener('click', async () => {
       const draft = getDraftPayload();
       saveHint.hidden = true;
-      if (!managed && !draft.api_base) {
-        saveHint.textContent = '请先填写 API 地址'; saveHint.hidden = false; focusQuiet(baseInput); return;
-      }
-      if (!managed && !visionDraftHasUsableKey(draft)) {
-        saveHint.textContent = '请先填写 API Key 再测试连接'; saveHint.hidden = false; focusQuiet(keyInput); return;
-      }
-      if (!draft.model && !draft.text_model) {
-        saveHint.textContent = '请至少启用一个用途并填写模型名'; saveHint.hidden = false; return;
-      }
+      if (!managed && !draft.api_base) return showErr('请先填写 API 地址', baseInput);
+      if (!managed && !visionDraftHasUsableKey(draft)) return showErr('请先填写 API Key 再测试连接', keyInput);
+      if (!draft.model && !draft.text_model) return showErr('请至少启用一个用途并填写模型名');
       testBtn.disabled = true; testBtn.textContent = '测试中…';
       setModalTestState('测试中…', '');
       try {
@@ -1661,7 +1668,6 @@
       if (writePending) return;
       saveHint.hidden = true;
       const draft = getDraftPayload();
-      const showErr = (msg, target) => { saveHint.textContent = msg; saveHint.hidden = false; if (target) focusQuiet(target); };
       if (!managed && !draft.api_base) return showErr('请先填写 API 地址', baseInput);
       if (!managed && !visionDraftHasUsableKey(draft)) return showErr('请填写 API Key', keyInput);
       if (!draft.model && !draft.text_model) {
@@ -1703,6 +1709,7 @@
       }
     };
     saveBtn.addEventListener('click', doSave);
+    activeProviderSave = doSave;
 
     const avatarEl = brandAvatarNode(p || {name: '', api_base: ''});
     function refreshHeaderVisual() {
@@ -1836,21 +1843,21 @@
 
   async function loadVisionProviders() {
     if (writePending) return;
-    const rev = writeRevision, status = byId('vision-config-status');
+    const rev = writeRevision, read = ++readRevision, status = byId('vision-config-status');
     parserStore.visionConfigLoaded = false;
     parserStore.visionConfigError = false;
     if (status) { status.className = 'settings-subhead-meta'; status.textContent = '读取中…'; }
     global.MEFinder.updateApiSettingsStatus?.();
     try {
       const data = await MEFinderApi.getJSON('/api/vision-providers');
-      if (rev !== writeRevision) return;
+      if (rev !== writeRevision || read !== readRevision) return;
       parserStore.visionConfig = data;
       parserStore.visionConfigLoaded = true;
       parserStore.visionConfigError = false;
       renderVisionProviders();
       await global.MEFinder.parserRuntime.loadGeneralModelConfig();
     } catch (e) {
-      if (rev !== writeRevision) return;
+      if (rev !== writeRevision || read !== readRevision) return;
       parserStore.visionConfigLoaded = false;
       parserStore.visionConfigError = true;
       if (status) { status.className = 'settings-subhead-meta is-warning'; status.textContent = '读取失败'; }
@@ -1881,7 +1888,10 @@
     const enabled = toggle.checked;
     toggle.disabled = true;
     try {
-      await saveVisionConfiguration({action: 'save_provider', provider: {id: p.id, name: p.name, api_base: p.api_base, model: p.model, enabled}});
+      await saveVisionConfiguration({
+        action: 'save_provider',
+        provider: {id: p.id, name: p.name, api_base: p.api_base, model: p.model, text_model: p.text_model || '', enabled}
+      });
       renderVisionProviders();
       showToast(p.name + (enabled ? ' 已启用' : ' 已停用'));
     } catch (e) {
@@ -1893,6 +1903,7 @@
   }
 
   async function saveVisionProvider() {
+    if (activeProviderSave) return activeProviderSave();
     const btn = byId('vision-save-provider');
     if (btn) btn.click();
   }
