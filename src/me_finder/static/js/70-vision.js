@@ -336,7 +336,11 @@
       var resp = await MEFinderApi.fetch('/api/mineru-accounts');
       var data = await resp.json();
       if (!resp.ok || data.error) throw new Error(data.error || '读取失败');
-      document.getElementById('mineru-api-base').value = data.api_base || 'https://mineru.net';
+      // 读取已保存的配置不能覆盖仍在编辑的服务地址。
+      var serviceControl = document.getElementById('mineru-service-control');
+      if (!serviceControl || serviceControl.hidden) {
+        document.getElementById('mineru-api-base').value = data.api_base || 'https://mineru.net';
+      }
       var serviceAddress = document.getElementById('mineru-service-address');
       if (serviceAddress) serviceAddress.textContent = data.api_base || 'https://mineru.net';
       renderMineruLocalSettings(data.local_deployment || {}, managedMineruRequests.isCurrent(token));
@@ -674,7 +678,11 @@
     var address = document.getElementById('mineru-service-address');
     if (control) control.hidden = true;
     if (edit) { edit.hidden = false; edit.focus(); }
-    if (address) address.hidden = false;
+    if (address) {
+      address.hidden = false;
+      var input = document.getElementById('mineru-api-base');
+      if (input) input.value = address.textContent;
+    }
   }
 
   // The inline editor panel expands below the table on 添加账号 / 编辑, and folds
@@ -784,7 +792,6 @@
       account_id: accountId || null,
       display_name: document.getElementById('mineru-account-name').value.trim(),
       token: document.getElementById('mineru-token').value.trim(),
-      api_base: document.getElementById('mineru-api-base').value.trim(),
       expires_at: document.getElementById('mineru-expires-at').value,
       enabled: existing ? !!existing.enabled : true
     };
@@ -858,7 +865,6 @@
           account_id: item.account_id,
           display_name: item.display_name,
           token: '',
-          api_base: document.getElementById('mineru-api-base').value.trim(),
           expires_at: item.expires_at || '',
           enabled: item.enabled
         })

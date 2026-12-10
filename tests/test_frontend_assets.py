@@ -741,10 +741,11 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 设置页合并 MinerU 与自定义接口为「解析接口」一页。
     # 解析接口改为设置台账：用途与模型两行、编辑器去掉启用开关、服务商图标保留。
     # 内容区快照跟随侧栏切换时的动画尺寸。
+    # PR #35: isolate parser settings drafts and read status.
     BASELINE_SHA256 = (
-        "2386b6273863f110330d90e1ebc93f5f5c9147f9be22152964315ad8e48bcfc5"
+        "0ad2f78303ffab0d601491653845951b9538d1a7d7b5a69a4080fce77e8b5b2a"
     )
-    BASELINE_BYTES = 2019170
+    BASELINE_BYTES = 2019792
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

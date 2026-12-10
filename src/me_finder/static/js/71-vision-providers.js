@@ -35,7 +35,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const basePop = {open: false, active: -1, flat: [], showAll: false};
   const rolePickers = [];
-  let gatewayRules = [], importQuery = '', writePending = false, writeRevision = 0, visionNameAutoValue = '';
+  let gatewayRules = [], importQuery = '', writePending = false, writeRevision = 0, readRevision = 0, visionNameAutoValue = '';
 
   const byId = id => document.getElementById(id);
   const valOf = id => byId(id).value.trim();
@@ -581,6 +581,10 @@
       await global.MEFinder.parserRuntime.loadGeneralModelConfig();
     } finally {
       writePending = false;
+      // 写入失败时，此前被 writeRevision 作废的读取不能再结束读取状态。
+      // 重新读取已保存配置，保留编辑器中的草稿和失败提示。
+      if (readRevision > 0 && parserStore.visionConfigLoaded === false &&
+          parserStore.visionConfigError === false) void loadVisionProviders();
     }
   }
 
@@ -726,21 +730,21 @@
 
   async function loadVisionProviders() {
     if (writePending) return;
-    const rev = writeRevision, status = byId('vision-config-status');
+    const rev = writeRevision, read = ++readRevision, status = byId('vision-config-status');
     parserStore.visionConfigLoaded = false;
     parserStore.visionConfigError = false;
     if (status) { status.className = 'settings-subhead-meta'; status.textContent = '读取中…'; }
     global.MEFinder.updateApiSettingsStatus?.();
     try {
       const data = await MEFinderApi.getJSON('/api/vision-providers');
-      if (rev !== writeRevision) return;
+      if (rev !== writeRevision || read !== readRevision) return;
       parserStore.visionConfig = data;
       parserStore.visionConfigLoaded = true;
       parserStore.visionConfigError = false;
       renderVisionProviders();
       await global.MEFinder.parserRuntime.loadGeneralModelConfig();
     } catch (e) {
-      if (rev !== writeRevision) return;
+      if (rev !== writeRevision || read !== readRevision) return;
       parserStore.visionConfigLoaded = false;
       parserStore.visionConfigError = true;
       if (status) { status.className = 'settings-subhead-meta is-warning'; status.textContent = '读取失败'; }

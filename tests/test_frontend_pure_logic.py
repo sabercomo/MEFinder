@@ -2098,5 +2098,18 @@ class CnkiLookupConfigTests(unittest.TestCase):
         self.assertEqual(_bib_eval(tail), {})
 
 
+@unittest.skipUnless(NODE, "node 不可用，跳过解析设置状态回归")
+class ParserSettingsStatusTests(unittest.TestCase):
+    def test_parser_settings_status_contract(self):
+        result = subprocess.run(
+            [NODE, "--test", str(ROOT / "tests" / "parser_settings_status_regression.cjs")],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

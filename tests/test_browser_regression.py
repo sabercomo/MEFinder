@@ -368,6 +368,92 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertEqual(self.page.locator("#mineru-editor-title").inner_text(), "添加账号")
         self.assertEqual(self.context.request.get(url).json()["accounts"], [])
 
+    def test_mineru_account_actions_do_not_save_service_draft(self) -> None:
+        url = self.base_url + "/api/mineru-accounts"
+        original = "https://mineru.net"
+        draft = "https://draft.invalid"
+        reply = self.context.request.post(url, data={
+            "account_id": "work", "display_name": "工作账号", "token": "fixture-token",
+            "enabled": True, "api_base": original,
+        })
+        self.assertEqual(reply.status, 200, reply.text())
+        self.navigate("设置")
+        self.page.get_by_role("tab", name="解析接口").click()
+        page = self.page
+        self.wait_until(lambda: page.locator("#api-settings-status").inner_text() == "配置已读取",
+                        "both configs should be loaded")
+        row = page.locator(".mineru-account-row").filter(has_text="工作账号")
+        page.locator("#mineru-service-edit").click()
+        address = page.locator("#mineru-api-base")
+        address.fill(draft)
+        page.locator("#mineru-service-control").get_by_role("button", name="取消").click()
+        self.assertEqual(address.input_value(), original)
+        switch = row.locator("label.mineru-row-switch")
+        self.assertTrue(switch.locator("input[type=checkbox]").is_checked())
+        # The native input is intentionally zero-sized; click the visible track.
+        switch.locator(".ui-switch-track").click()
+        self.wait_until(lambda: not self.context.request.get(url).json()["accounts"][0]["enabled"],
+                        "account should be disabled")
+        self.assertFalse(switch.locator("input[type=checkbox]").is_checked())
+        self.assertEqual(self.context.request.get(url).json()["api_base"], original)
+
+        page.locator("#mineru-service-edit").click()
+        address.fill(draft)
+        row.get_by_role("button", name="编辑", exact=True).click()
+        page.locator("#mineru-account-name").fill("已修改账号")
+        page.locator("#mineru-account-save").click()
+        page.locator("#mineru-editor-card").wait_for(state="hidden")
+        saved = self.context.request.get(url).json()
+        self.assertEqual(saved["api_base"], original)
+        self.assertEqual(saved["accounts"][0]["display_name"], "已修改账号")
+        self.assertFalse(saved["accounts"][0]["enabled"])
+        self.assertEqual(address.input_value(), draft)
+
+    def test_vision_read_status_does_not_claim_draft_or_failed_save_is_saved(self) -> None:
+        url = self.base_url + "/api/vision-providers"
+        reply = self.context.request.post(url, data={
+            "action": "save_provider", "provider": {
+                "id": "work", "name": "停用接口", "api_base": "https://example.com/v1",
+                "model": "fixture-vision", "text_model": "fixture-text",
+                "api_key": "fixture-key", "enabled": False,
+            },
+        })
+        self.assertEqual(reply.status, 200, reply.text())
+        self.page.route("**/api/vision-providers/models", lambda route: route.fulfill(json={"models": []}))
+        self.navigate("设置")
+        self.page.get_by_role("tab", name="解析接口").click()
+        page = self.page
+        status = page.locator("#api-settings-status")
+        self.wait_until(lambda: status.inner_text() == "配置已读取", "both configs should be loaded")
+        page.get_by_role("button", name="编辑停用接口").click()
+        editor = page.locator("#vision-editor-card")
+        editor.locator("#vision-provider-name").fill("草稿名称")
+        self.assertIn("未保存", editor.locator("#vision-save-hint").inner_text())
+        self.assertEqual(status.inner_text(), "配置已读取")
+
+        def reject_save(route: Route) -> None:
+            if route.request.method == "POST":
+                route.fulfill(status=400, json={"error": "fixture refusal"})
+            else:
+                route.continue_()
+
+        page.route(url, reject_save)
+        editor.get_by_role("button", name="保存接口").click()
+        editor.get_by_text("保存失败：fixture refusal").wait_for()
+        self.assertEqual(status.inner_text(), "配置已读取")
+        self.assertEqual(editor.locator("#vision-provider-name").input_value(), "草稿名称")
+        self.assertEqual(self.context.request.get(url).json()["providers"][0]["name"], "停用接口")
+        editor.get_by_role("button", name="取消").click()
+        editor.wait_for(state="hidden")
+        page.unroute(url, reject_save)
+        page.get_by_role("button", name="编辑停用接口").click()
+        editor.locator("#vision-provider-name").fill("已修改接口")
+        editor.get_by_role("button", name="保存接口").click()
+        editor.wait_for(state="hidden")
+        saved = self.context.request.get(url).json()["providers"][0]
+        self.assertEqual((saved["name"], saved["enabled"], saved["model"], saved["text_model"]),
+                         ("已修改接口", False, "fixture-vision", "fixture-text"))
+
     def test_vision_provider_editor_expands_in_place_and_delete_preserves_other_draft(self) -> None:
         url = self.base_url + "/api/vision-providers"
         for provider_id, name in (("work", "工作接口"), ("spare", "备用接口")):
