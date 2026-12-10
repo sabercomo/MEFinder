@@ -44,7 +44,7 @@ class ImportBatchJobPort(Protocol):
         source_file_id: str,
         *,
         backup_existing: bool = False,
-    ) -> None:
+    ) -> bool:
         ...
 
     def index_text_document(self, job_id: str, target: Path) -> str:
@@ -169,11 +169,12 @@ class ImportBatchExecutor:
                 continue
             try:
                 if bool(item["is_pdf"]):
-                    jobs.index_registered_pdf(
+                    if jobs.index_registered_pdf(
                         job_id,
                         str(item["source_file_id"]),
                         backup_existing=False,
-                    )
+                    ) is False:
+                        continue
                     source_file_id = str(item["source_file_id"])
                 else:
                     source_file_id = jobs.index_text_document(
@@ -260,11 +261,12 @@ class ImportBatchExecutor:
             with commit_lock:
                 if ImportBatchExecutor._finish_if_cancelled(jobs, job_id):
                     return
-                jobs.index_registered_pdf(
+                if jobs.index_registered_pdf(
                     job_id,
                     source_file_id,
                     backup_existing=False,
-                )
+                ) is False:
+                    return
         except ImportJobCancelled:
             ImportBatchExecutor._finish_cancelled(jobs, job_id)
             return

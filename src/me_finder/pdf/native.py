@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .extraction_types import PDFExtractionError, PDFTextPage
-from .pymupdf_text import extract_pages_with_pymupdf, probe_pymupdf_page
+from .pymupdf_text import probe_pymupdf_page, read_pymupdf_pages
 
 
 SIMPLE_PDF_MAX_BYTES = 128 * 1024 * 1024
@@ -60,14 +60,15 @@ def get_pdf_page_dimensions(
     return dimensions
 
 
-def detect_pdf_type(path: Path, sample_pages: int = 12) -> Dict[str, object]:
+def detect_pdf_type(path: Path, sample_pages: int = 12, *, check_all_pages: bool = False) -> Dict[str, object]:
+    """Classify a PDF from a bounded sample; optionally guard a non-native import route."""
     pymupdf = load_pymupdf()
     parser_name = "pymupdf" if pymupdf else "simple_pdf_text"
     parser_version = getattr(pymupdf, "VersionBind", None) if pymupdf else "builtin"
     native_text_needs_local_ocr = False
     if pymupdf:
         page_count, sample_texts, image_count, has_labels, native_text_needs_local_ocr = pymupdf_probe(
-            path, pymupdf, sample_pages
+            path, pymupdf, sample_pages, check_all_pages=check_all_pages,
         )
         to_unicode_count = low_level_count(path, b"/ToUnicode")
     else:
@@ -116,10 +117,16 @@ def detect_pdf_type(path: Path, sample_pages: int = 12) -> Dict[str, object]:
 
 
 def extract_native_pdf_pages(path: Path) -> List[PDFTextPage]:
+    pages, _ = extract_native_pdf_with_review(path)
+    return pages
+
+
+def extract_native_pdf_with_review(path: Path) -> Tuple[List[PDFTextPage], bool]:
+    """Extract native pages and the document-level body-corruption result."""
     pymupdf = load_pymupdf()
     if pymupdf:
-        return extract_pages_with_pymupdf(path, pymupdf)
-    return SimplePDF(path).extract_pages()
+        return read_pymupdf_pages(path, pymupdf)
+    return SimplePDF(path).extract_pages(), False
 
 
 def load_pymupdf():
@@ -131,7 +138,9 @@ def load_pymupdf():
         return None
 
 
-def pymupdf_probe(path: Path, fitz, sample_pages: int) -> Tuple[int, List[str], int, bool, bool]:
+def pymupdf_probe(
+    path: Path, fitz, sample_pages: int, *, check_all_pages: bool = False,
+) -> Tuple[int, List[str], int, bool, bool]:
     doc = fitz.open(str(path))
     texts = []
     image_count = 0
@@ -140,9 +149,9 @@ def pymupdf_probe(path: Path, fitz, sample_pages: int) -> Tuple[int, List[str], 
     font_cache: dict = {}
     try:
         sample_count = min(len(doc), max(0, sample_pages))
-        for index in range(len(doc)):
-            # Classification statistics remain sampled. The local-only safety
-            # signal must cover later pages before native text is published.
+        for index in range(len(doc) if check_all_pages else sample_count):
+            # Keep directory previews sampled. Only non-native import routing
+            # needs a separate guard; native imports inspect their extracted pages.
             if index >= sample_count and corrupted:
                 break
             page = doc.load_page(index)

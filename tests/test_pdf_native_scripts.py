@@ -4,7 +4,7 @@ from pathlib import Path
 
 import fitz
 
-from src.me_finder.pdf.native import detect_pdf_type, extract_native_pdf_pages
+from src.me_finder.pdf.native import detect_pdf_type, extract_native_pdf_pages, extract_native_pdf_with_review
 
 
 class PDFNativeScriptTests(unittest.TestCase):
@@ -95,11 +95,12 @@ class PDFNativeScriptTests(unittest.TestCase):
                             doc.insert_pdf(b if i == bad_page - 1 else c)
                         doc.save(path)
                         profile = detect_pdf_type(path)
-                        self.assertEqual(profile["detected_pdf_type"], "broken_text")
-                        self.assertTrue(profile["native_text_needs_local_ocr"])
-                        pages = extract_native_pdf_pages(path)
+                        self.assertEqual(profile["detected_pdf_type"], "broken_text" if bad_page == 12 else "native_text")
+                        self.assertEqual(bool(profile.get("native_text_needs_local_ocr")), bad_page == 12)
+                        pages, has_residual_body_noise = extract_native_pdf_with_review(path)
                         self.assertEqual(pages[-1].pdf_page_index, bad_page - 1)
                         self.assertEqual(pages[-1].raw_text.count("\ue5d2"), 64)
+                        self.assertTrue(has_residual_body_noise)
                         path.unlink()
 
     def test_mixed_invisible_body_preserves_same_private_use_codepoint(self):

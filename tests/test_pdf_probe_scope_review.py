@@ -32,7 +32,9 @@ class PDFProbeScopeReviewTests(unittest.TestCase):
                 pages = extract_native_pdf_pages(path)
                 for sample_pages in (-1, 0, 1, 12, 14, 99):
                     with self.subTest(sample_pages=sample_pages):
-                        count, texts, images, labels, corrupted = pymupdf_probe(path, fitz, sample_pages)
+                        count, texts, images, labels, corrupted = pymupdf_probe(
+                            path, fitz, sample_pages, check_all_pages=True,
+                        )
                         sample_count = min(14, max(0, sample_pages))
                         self.assertEqual(count, 14)
                         self.assertEqual(texts, [page.raw_text for page in pages[:sample_count]])

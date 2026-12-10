@@ -187,8 +187,8 @@ class PDFPageTextHashTests(unittest.TestCase):
             with (
                 patch("src.me_finder.pdf.extractors.detect_pdf_type", return_value=profile),
                 patch(
-                    "src.me_finder.pdf.extractors.extract_native_pdf_pages",
-                    return_value=[native_page],
+                    "src.me_finder.pdf.extractors.extract_native_pdf_with_review",
+                    return_value=([native_page], False),
                 ),
                 patch(
                     "src.me_finder.pdf.extractors.PageMappingService.infer",

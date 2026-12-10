@@ -335,4 +335,11 @@ def register_pdf(
 
 
 def detect_imported_pdf(pdf_path: Path) -> Dict[str, object]:
-    return detect_pdf_type(Path(pdf_path))
+    """Classify an import, checking late corruption before any automatic remote route."""
+    path = Path(pdf_path)
+    profile = detect_pdf_type(path)
+    if profile["parser"] == "pymupdf" and profile["detected_pdf_type"] != "native_text" and not profile.get(
+        "native_text_needs_local_ocr"
+    ):
+        return detect_pdf_type(path, check_all_pages=True)
+    return profile

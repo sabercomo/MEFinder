@@ -28,6 +28,8 @@ from src.me_finder.parsers.local_ocr_settings import (
 )
 from src.me_finder.parsers.paddleocr_local import PADDLE_PROVIDER_ID
 from src.me_finder.pdf.native import detect_pdf_type, extract_native_pdf_pages
+from src.me_finder.pdf.extractors import extract_pdf_source
+from src.me_finder.pdf.import_service import detect_imported_pdf
 from src.me_finder.pdf.parser_adapters import parse_pdf_with_local_ocr
 
 from tests import test_document_import_coordinator as coordinator_fixtures
@@ -72,8 +74,12 @@ class PDFLateCorruptionReviewTests(unittest.TestCase):
                     self.assertTrue(full.get("native_text_needs_local_ocr"))
                     profile = detect_pdf_type(path)
                     self.assertEqual(profile["pdf_page_count"], last_index + 1)
-                    self.assertTrue(profile.get("native_text_needs_local_ocr"))
-                    self.assertEqual(profile["detected_pdf_type"], "broken_text")
+                    self.assertFalse(profile.get("native_text_needs_local_ocr"))
+                    self.assertEqual(profile["detected_pdf_type"], "native_text")
+                    extracted = extract_pdf_source(path, path.parent, {})
+                    actual = extracted["source_files"][0]["pdf_profile"]
+                    self.assertTrue(actual.get("native_text_needs_local_ocr"))
+                    self.assertEqual(extracted["pdf_pages"], [])
 
     def test_later_hidden_noise_preserves_page_text_offsets_and_labels(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -98,7 +104,7 @@ class PDFLateCorruptionReviewTests(unittest.TestCase):
                     block["text"],
                 )
 
-    def test_late_corruption_reaches_both_import_entry_routes(self) -> None:
+    def test_both_import_entry_routes_defer_late_corruption_to_the_worker(self) -> None:
         for entry in ("stream", "local"):
             with self.subTest(entry=entry), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -116,18 +122,32 @@ class PDFLateCorruptionReviewTests(unittest.TestCase):
                         if entry == "stream":
                             data = path.read_bytes()
                             result = coordinator.import_stream("input.pdf", len(data), io.BytesIO(data))
-                            self.assertEqual(result["parse_route"], "local_ocr")
+                            self.assertEqual(result["parse_route"], "native")
                             imported_profile = jobs.import_calls[0]["profile"]
                         else:
                             coordinator.import_local([str(path)], [root])
-                            self.assertFalse(any(jobs.native_batches))
-                            self.assertEqual(len(jobs.remote_batches), 1)
-                            item = jobs.remote_batches[0][0]
-                            self.assertEqual(item["parse_route"], "local_ocr")
+                            self.assertFalse(any(jobs.remote_batches))
+                            queued, = [batch for batch in jobs.native_batches if batch]
+                            item, = queued
+                            self.assertEqual(item["parse_route"], "native")
                             imported_profile = item["profile"]
-                    self.assertTrue(imported_profile.get("native_text_needs_local_ocr"))
+                    self.assertFalse(imported_profile.get("native_text_needs_local_ocr"))
                 finally:
                     coordinator.close()
+
+    def test_non_native_import_checks_late_corruption_before_automatic_remote_routing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bare, path = (Path(directory) / name for name in ("bad.pdf", "non-native.pdf"))
+            write_multipage_private_use_pdf(bare, page_count=1, corrupt_page=0)
+            with fitz.open(bare) as bad, fitz.open() as result:
+                for _ in range(12):
+                    result.new_page()
+                result.insert_pdf(bad)
+                result.save(path)
+            sampled = detect_pdf_type(path)
+            self.assertEqual(sampled["detected_pdf_type"], "broken_text")
+            self.assertFalse(sampled.get("native_text_needs_local_ocr"))
+            self.assertTrue(detect_imported_pdf(path).get("native_text_needs_local_ocr"))
 
 
 class LocalOnlyOCRProtectionReviewTests(unittest.TestCase):
@@ -253,6 +273,55 @@ class LocalOnlyOCRProtectionReviewTests(unittest.TestCase):
                     self.assertEqual(runtime.replace_calls, [])
                     self.assertEqual(runtime.rebuild_calls, [])
                     self.assertTrue(target.is_file())
+
+    def test_actual_workers_only_publish_after_local_ocr_for_late_corruption(self) -> None:
+        for batch, succeeds in ((False, False), (True, False), (True, True)):
+            with self.subTest(batch=batch, succeeds=succeeds), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                target = root / "corpus" / "raw_pdf" / "late.pdf"
+                target.parent.mkdir(parents=True)
+                write_multipage_private_use_pdf(target, page_count=14, corrupt_page=13)
+                profile = detect_pdf_type(target)
+                self.assertEqual(profile["detected_pdf_type"], "native_text")
+                runtime = orchestrator_fixtures._FakeIndexRuntime()
+                queue = orchestrator_fixtures._FakeQueue()
+                remote, provider = mock.Mock(), mock.Mock()
+                local = mock.Mock(side_effect=None if succeeds else LocalOCRError("OCR intentionally failed"))
+
+                def extract_pdf(path, runtime_root, config, **kwargs):
+                    if succeeds and local.called:
+                        return {"source_files": [{"source_file_id": config["source_file_id"], "pdf_profile": {
+                            "detected_pdf_type": "scanned", "parser": "local_ocr",
+                        }}]}
+                    return extract_pdf_source(path, runtime_root, config, **kwargs)
+
+                orchestrator = ImportOrchestrator(
+                    AppPaths.create(root), runtime, DurableOperationGate(), queue,
+                    ImportJobJournal(root / "jobs"),
+                    parse_with_mineru=remote, parse_with_provider=provider,
+                    parse_with_local_ocr=local, extract_pdf=extract_pdf,
+                    detect_metadata=mock.Mock(), persist_metadata=mock.Mock(),
+                )
+                _, source_id, _ = orchestrator.register_pdf_for_import(target)
+                with mock.patch.object(orchestrator._parser_executor, "_local_ocr_is_available", return_value=True):
+                    if batch:
+                        job_id, = orchestrator.start_native_import_batch([{
+                            "target": target, "profile": profile, "source_file_id": source_id,
+                            "is_pdf": True, "source_reserved": True,
+                        }])
+                    else:
+                        job_id = orchestrator.start_import_job(
+                            target, profile, source_id, True, consume_reservation=True,
+                        )
+                    queue.run_next()
+                status = orchestrator.job_status(job_id)
+                self.assertEqual(status["status"], "completed" if succeeds else "failed")
+                self.assertEqual(status["parse_route"], "local_ocr")
+                self.assertEqual(status["detected_pdf_type"], "broken_text")
+                local.assert_called_once()
+                remote.assert_not_called()
+                provider.assert_not_called()
+                self.assertEqual(len(runtime.replace_calls), int(succeeds))
 
     def test_real_local_runner_bad_json_and_empty_output_fail_without_attachment(self) -> None:
         # The OCR model is a deterministic protocol fixture, but PDF rendering,

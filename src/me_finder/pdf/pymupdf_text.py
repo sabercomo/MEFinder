@@ -171,31 +171,44 @@ def _has_residual_body_noise(text: str) -> bool:
     )
 
 
-def probe_pymupdf_page(page, fitz, font_cache: dict | None = None) -> tuple[str, bool]:
-    """Return representative native text and an independent page-body corruption signal."""
-    text_page = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)
-    raw = text_page.extractText()
+def _review_page_text(
+    page, fitz, text_page, raw: str, layout: dict[int, list] | None, font_cache: dict,
+) -> tuple[str, str, dict[int, list], bool]:
     has_private_use = any(map(_is_private_use, raw))
+    scoring_text = raw
+    changes = {}
     if has_private_use:
-        layout = {block["number"]: block["lines"] for block in text_page.extractDICT()["blocks"]}
-        protected = _protected_private_use(page, fitz, layout, {} if font_cache is None else font_cache)
+        if layout is None:
+            layout = {block["number"]: block["lines"] for block in text_page.extractDICT()["blocks"]}
+        protected = _protected_private_use(page, fitz, layout, font_cache)
         if changes := _strip_unpainted_repetitions(raw, layout, protected):
             layout.update(changes)
             raw = "".join(map(_layout_text, layout.values()))
+            scoring_text = raw
         if protected and "".join(map(_layout_text, layout.values())) == raw:
             # Only the scoring view substitutes proven symbols with neutral
             # punctuation. Extracted source text and its offsets stay intact.
             translations: dict[str, dict[int, str]] = {}
             for name, char in protected:
                 translations.setdefault(name, {})[ord(char)] = "."
-            raw = "".join(
+            scoring_text = "".join(
                 "".join(
                     span["text"].translate(translations.get(_font_name(span["font"]), {}))
                     for span in line["spans"]
                 ) + "\n"
                 for lines in layout.values() for line in lines
             )
-    return raw, (has_private_use or "\ufffd" in raw) and _has_residual_body_noise(raw)
+    corrupt = (has_private_use or "\ufffd" in raw) and _has_residual_body_noise(scoring_text)
+    return raw, scoring_text, changes, corrupt
+
+
+def probe_pymupdf_page(page, fitz, font_cache: dict | None = None) -> tuple[str, bool]:
+    """Return representative native text and an independent page-body corruption signal."""
+    text_page = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)
+    _, scoring_text, _, corrupt = _review_page_text(
+        page, fitz, text_page, text_page.extractText(), None, {} if font_cache is None else font_cache,
+    )
+    return scoring_text, corrupt
 
 
 def _text_with_numeric_powers(lines: list, superscript_flag: int) -> str:
@@ -222,10 +235,16 @@ def _text_with_numeric_powers(lines: list, superscript_flag: int) -> str:
 
 
 def extract_pages_with_pymupdf(path: Path, fitz) -> list[PDFTextPage]:
-    """Extract text and source rectangles together, preserving numeric superscripts."""
+    """Extract native page text and source rectangles."""
+    pages, _ = read_pymupdf_pages(path, fitz)
+    return pages
 
+
+def read_pymupdf_pages(path: Path, fitz) -> tuple[list[PDFTextPage], bool]:
+    """Extract text and rectangles and check for residual corruption in the same pass."""
     doc = fitz.open(str(path))
     pages: list[PDFTextPage] = []
+    has_residual_body_noise = False
     font_cache: dict = {}
     try:
         for index in range(len(doc)):
@@ -235,13 +254,8 @@ def extract_pages_with_pymupdf(path: Path, fitz) -> list[PDFTextPage]:
             text_page = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)
             raw_text = text_page.extractText()
             layout = {block["number"]: block["lines"] for block in text_page.extractDICT()["blocks"]}
-            changes = {}
-            if any(map(_is_private_use, raw_text)):
-                protected = _protected_private_use(page, fitz, layout, font_cache)
-                changes = _strip_unpainted_repetitions(raw_text, layout, protected)
-            if changes:
-                layout.update(changes)
-                raw_text = "".join(map(_layout_text, layout.values()))
+            raw_text, _, changes, corrupt = _review_page_text(page, fitz, text_page, raw_text, layout, font_cache)
+            has_residual_body_noise |= corrupt
             block_records = []
             for x0, y0, x1, y1, text, number, _ in text_page.extractBLOCKS():
                 if number in changes:
@@ -300,4 +314,4 @@ def extract_pages_with_pymupdf(path: Path, fitz) -> list[PDFTextPage]:
             )
     finally:
         doc.close()
-    return pages
+    return pages, has_residual_body_noise
