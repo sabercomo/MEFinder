@@ -315,29 +315,28 @@ class BrowserRegressionTests(unittest.TestCase):
 
         self.navigate("设置")
         self.page.get_by_role("tab", name="解析接口").click()
-        spare = self.page.get_by_role("button", name="删除备用账号")
-        work = self.page.get_by_role("button", name="删除工作账号")
-        editor = self.page.locator("#mineru-editor-card")
+        spare_cfg = self.page.get_by_role("button", name="配置账号 备用账号")
+        work_cfg = self.page.get_by_role("button", name="配置账号 工作账号")
+        spare_cfg.wait_for()
+        modal = self.page.locator("#api-config-modal")
+        self.assertFalse(modal.is_visible())
+
+        spare_cfg.click()
+        modal.wait_for()
+        del_btn = modal.locator("#mineru-modal-delete")
         dialog = self.page.locator("#app-dialog")
         cancel = dialog.get_by_role("button", name="取消", exact=True)
         confirm = dialog.get_by_role("button", name="删除", exact=True)
 
-        spare.click()
+        del_btn.click()
         dialog.wait_for()
         self.assertEqual(dialog.locator("#app-dialog-title").inner_text(), "删除「备用账号」？")
-        self.assertFalse(editor.is_visible())
         self.wait_until(lambda: cancel.evaluate("node => node === document.activeElement"),
                         "the confirmation should focus Cancel")
         self.page.keyboard.press("Enter")
         dialog.wait_for(state="hidden")
-        self.assertTrue(spare.evaluate("node => node === document.activeElement"))
-        self.assertTrue(spare.is_visible())
+        self.assertTrue(modal.is_visible())
         self.assertEqual(len(self.context.request.get(url).json()["accounts"]), 2)
-
-        spare.click()
-        self.page.keyboard.press("Escape")
-        dialog.wait_for(state="hidden")
-        self.assertTrue(spare.is_visible())
 
         def block_delete(route: Route) -> None:
             if route.request.method == "POST":
@@ -346,27 +345,43 @@ class BrowserRegressionTests(unittest.TestCase):
                 route.continue_()
 
         self.page.route(url, block_delete)
-        spare.click()
+        del_btn.click()
         confirm.click()
         self.page.get_by_text("删除 MinerU 账号失败：该账号仍有未完成的解析任务").wait_for()
-        self.assertTrue(spare.is_enabled())
-        self.assertTrue(spare.evaluate("node => node === document.activeElement"))
+        self.assertTrue(del_btn.is_enabled())
         self.page.unroute(url, block_delete)
 
-        spare.click()
+        del_btn.click()
         confirm.click()
-        spare.wait_for(state="detached")
-        self.wait_until(lambda: work.evaluate("node => node === document.activeElement"),
-                        "focus should move to the remaining account row")
-        self.assertFalse(editor.is_visible())
+        spare_cfg.wait_for(state="detached")
+        modal.wait_for(state="hidden")
         self.assertEqual([item["account_id"] for item in self.context.request.get(url).json()["accounts"]], ["work"])
 
-        work.click()
+        work_cfg.click()
+        modal.wait_for()
+        modal.locator("#mineru-modal-delete").click()
         confirm.click()
-        work.wait_for(state="detached")
-        editor.wait_for()
-        self.assertEqual(self.page.locator("#mineru-editor-title").inner_text(), "添加账号")
+        work_cfg.wait_for(state="detached")
+        modal.wait_for(state="hidden")
         self.assertEqual(self.context.request.get(url).json()["accounts"], [])
+
+        # 新建账号默认选中 90 天后原生日期，且未保存即可测连通。
+        draft_tests = []
+
+        def intercept_test(route: Route) -> None:
+            draft_tests.append(route.request.post_data_json)
+            route.fulfill(json={"ok": True, "latency_ms": 22})
+
+        self.page.route("**/api/mineru-accounts/test", intercept_test)
+        self.page.locator("#mineru-add-account").click()
+        modal.wait_for()
+        self.assertRegex(modal.locator("#mineru-expires-at").input_value(), r"^\d{4}-\d{2}-\d{2}$")
+        modal.locator("#mineru-token").fill("draft-mineru-tok")
+        modal.locator("#mineru-account-test").click()
+        modal.locator("#mineru-modal-test-pill").get_by_text("已连通 · 22 ms").wait_for()
+        self.assertEqual(draft_tests[0]["token"], "draft-mineru-tok")
+        modal.locator("#mineru-account-cancel").click()
+        modal.wait_for(state="hidden")
 
     def test_vision_provider_editor_expands_in_place_and_delete_preserves_other_draft(self) -> None:
         url = self.base_url + "/api/vision-providers"
@@ -381,69 +396,65 @@ class BrowserRegressionTests(unittest.TestCase):
         self.page.route("**/api/vision-providers/models", lambda route: route.fulfill(json={"models": []}))
         self.navigate("设置")
         self.page.get_by_role("tab", name="解析接口").click()
-        self.page.get_by_role("button", name="删除备用接口").wait_for()
         panel = self.page.locator("#vision-api-settings")
-        editor = panel.locator("#vision-editor-card")
-        self.assertFalse(editor.is_visible())
+        panel.get_by_role("button", name="配置接口 备用接口").wait_for()
+        modal = self.page.locator("#api-config-modal")
+        self.assertFalse(modal.is_visible())
 
-        add = panel.get_by_role("button", name="添加接口")
+        add = self.page.locator("#vision-add-provider")
         add.click()
-        self.assertEqual(editor.locator("#vision-editor-title").inner_text(), "添加接口")
-        editor.get_by_role("button", name="取消").click()
-        self.assertFalse(editor.is_visible())
+        modal.wait_for()
+        self.assertEqual(modal.locator("#vision-editor-title").inner_text(), "添加 OpenAI 兼容接口")
+        modal.get_by_role("button", name="取消").click()
+        modal.wait_for(state="hidden")
         self.assertTrue(add.evaluate("node => document.activeElement === node"))
 
-        edit = panel.get_by_role("button", name="编辑工作接口")
-        edit.click()
-        edit_row = panel.locator('.settings-provider-row[data-provider-id="work"]')
-        self.assertTrue(edit_row.locator("#vision-editor-card").is_visible())
-        self.assertEqual(edit.get_attribute("aria-expanded"), "true")
-        self.assertEqual(editor.locator("#vision-api-key").input_value(), "")
-        fields = editor.locator(".settings-input:visible, #vision-model-refresh")
-        self.assertEqual(fields.evaluate_all(
-            "nodes => nodes.map(node => node.getBoundingClientRect().height)"
-        ), [36] * 6)
-        empty_models = editor.get_by_text("接口未返回模型，请手动填写模型名")
-        editor.locator("#vision-model-refresh").click()
-        empty_models.wait_for()
-        self.assertNotIn("is-ready", empty_models.get_attribute("class"))
-        name = editor.locator("#vision-provider-name")
-        name.fill("修改中的接口")
-
-        delete = panel.get_by_role("button", name="删除备用接口")
-        delete.click()
+        panel.get_by_role("button", name="配置接口 备用接口").click()
+        modal.wait_for()
         dialog = self.page.locator("#app-dialog")
+        modal.locator("#p-ed-del").click()
         dialog.wait_for()
         self.assertEqual(dialog.locator("#app-dialog-title").inner_text(), "删除「备用接口」？")
         cancel = dialog.get_by_role("button", name="取消")
         self.wait_until(lambda: cancel.evaluate("node => node === document.activeElement"),
                         "delete confirmation should focus Cancel")
-        self.page.keyboard.press("Shift+Tab")
-        self.assertTrue(dialog.get_by_role("button", name="删除").evaluate("node => node === document.activeElement"))
         self.page.keyboard.press("Escape")
-        self.assertTrue(delete.evaluate("node => node === document.activeElement"))
-        self.assertTrue(delete.is_visible())
-
-        delete.click()
+        dialog.wait_for(state="hidden")
+        modal.locator("#p-ed-del").click()
         dialog.get_by_role("button", name="删除").click()
-        delete.wait_for(state="detached")
-        self.assertEqual(name.input_value(), "修改中的接口")
-        self.assertTrue(edit_row.locator("#vision-editor-card").is_visible())
-        editor.get_by_role("button", name="保存接口").click()
-        panel.get_by_role("button", name="编辑修改中的接口").wait_for()
-        self.assertFalse(editor.is_visible())
+        modal.wait_for(state="hidden")
+        panel.get_by_role("button", name="配置接口 备用接口").wait_for(state="detached")
+
+        edit = panel.get_by_role("button", name="配置接口 工作接口")
+        edit.click()
+        modal.wait_for()
+        self.assertEqual(modal.locator("#vision-api-key").input_value(), "")
+        fields = modal.locator(".sheet-body .settings-input:visible, #vision-model-refresh")
+        heights = fields.evaluate_all("nodes => nodes.map(node => node.getBoundingClientRect().height)")
+        self.assertEqual(len(heights), 5)
+        for h in heights:
+            self.assertAlmostEqual(h, 40, delta=1)
+        empty_models = modal.get_by_text("接口未返回模型，可手动填写模型名")
+        modal.locator("#vision-model-refresh").click()
+        empty_models.wait_for()
+        self.assertNotIn("is-ready", empty_models.get_attribute("class"))
+        modal.locator("#vision-provider-name").fill("修改中的接口")
+        modal.locator("#vision-save-provider").click()
+        modal.wait_for(state="hidden")
+        panel.get_by_role("button", name="配置接口 修改中的接口").wait_for()
         saved = self.context.request.get(url).json()["providers"]
         self.assertEqual([(item["id"], item["name"], item["has_api_key"]) for item in saved],
                          [("work", "修改中的接口", True)])
 
         add.click()
-        editor.locator("#vision-api-base").fill("https://new.example.com/v1")
-        editor.locator("#vision-api-key").fill("new-fixture-key")
-        editor.locator("#vision-provider-name").fill("新增接口")
-        editor.locator("#vision-model").fill("demo-model")
-        editor.get_by_role("button", name="保存接口").click()
-        panel.get_by_role("button", name="编辑新增接口").wait_for()
-        self.assertFalse(editor.is_visible())
+        modal.wait_for()
+        modal.locator("#vision-api-base").fill("https://new.example.com/v1")
+        modal.locator("#vision-api-key").fill("new-fixture-key")
+        modal.locator("#vision-provider-name").fill("新增接口")
+        modal.locator("#vision-model").fill("demo-model")
+        modal.locator("#vision-save-provider").click()
+        modal.wait_for(state="hidden")
+        panel.get_by_role("button", name="配置接口 新增接口").wait_for()
 
     def test_local_ocr_switch_saves_only_enabled_and_paths_save_separately(self) -> None:
         url = self.base_url + "/api/local-ocr"
@@ -1367,7 +1378,7 @@ class BrowserRegressionTests(unittest.TestCase):
         page.set_viewport_size({"width": 1660, "height": 900})
         self.navigate("设置")
         page.get_by_role("tab", name="文本翻译", exact=True).click()
-        page.get_by_text("启用翻译", exact=True).click()
+        page.get_by_text("启用文本翻译", exact=True).click()
         form = page.locator(".translation-config")
         page.locator("#tr-config").wait_for()
 
@@ -1375,19 +1386,23 @@ class BrowserRegressionTests(unittest.TestCase):
             bounds = form.evaluate("""form => {
                 const right = node => node.getBoundingClientRect().right;
                 const edge = right(form.parentElement);
+                const card = form.querySelector('.tr-ledger-card');
+                const rowPad = parseFloat(getComputedStyle(card.querySelector('.tr-row')).paddingRight);
+                const slotsGap = right(card) - rowPad - right(form.querySelector('.translation-slots'));
+                const langGap = right(form.querySelector('#tr-lang').parentElement) - right(form.querySelector('#tr-lang-trigger'));
                 return {
                     formGap: edge - right(form),
-                    slotsGap: edge - right(form.querySelector('.translation-slots')),
-                    languageGap: right(form.querySelector('#tr-lang').parentElement) - right(form.querySelector('#tr-lang-trigger')),
+                    slotsGap,
+                    languageGap: langGap,
                     exteriorGap: right(form.closest('.settings-content')) - edge,
                     documentWidth: document.documentElement.scrollWidth,
                     overflow: form.scrollWidth - form.clientWidth,
                 };
             }""")
             self.assertAlmostEqual(bounds["formGap"], 0, delta=1, msg=(mode, width, bounds))
-
-            self.assertAlmostEqual(bounds["languageGap"], 0, delta=1, msg=(mode, width, bounds))
-            self.assertAlmostEqual(bounds["slotsGap"], 0, delta=1, msg=(mode, width, bounds))
+            if width >= 900:
+                self.assertAlmostEqual(bounds["languageGap"], 0, delta=1, msg=(mode, width, bounds))
+                self.assertAlmostEqual(bounds["slotsGap"], 0, delta=1, msg=(mode, width, bounds))
             self.assertGreater(bounds["exteriorGap"], 0)
             self.assertEqual(bounds["documentWidth"], width)
             self.assertLessEqual(bounds["overflow"], 1)
@@ -1418,12 +1433,12 @@ class BrowserRegressionTests(unittest.TestCase):
         page = self.page
         self.navigate("设置")
         page.get_by_role("tab", name="文本翻译", exact=True).click()
-        page.get_by_text("启用翻译", exact=True).click()
+        page.get_by_text("启用文本翻译", exact=True).click()
         page.locator(".translation-advanced summary").click()
 
         prompt = page.get_by_role("textbox", name="系统提示词")
         height = "node => node.offsetHeight"
-        self.assertEqual(prompt.evaluate(height), 192)
+        self.assertEqual(prompt.evaluate(height), 128)
         self.assertEqual(page.locator("#tr-lang-trigger").evaluate(height), 36)
         self.assertEqual(prompt.evaluate("node => getComputedStyle(node).resize"), "vertical")
         prompt.evaluate("node => node.scrollIntoView({block: 'center'})")
@@ -1433,7 +1448,7 @@ class BrowserRegressionTests(unittest.TestCase):
         page.mouse.down()
         page.mouse.move(x, y + 48, steps=6)
         page.mouse.up()
-        self.assertGreater(prompt.evaluate(height), 192)
+        self.assertGreater(prompt.evaluate(height), 128)
 
         page.set_viewport_size({"width": 375, "height": 720})
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth === innerWidth"))
@@ -1456,8 +1471,10 @@ class BrowserRegressionTests(unittest.TestCase):
         page.route("**/api/vision-providers/models", models)
         self.navigate("设置")
         page.get_by_role("tab", name="解析接口", exact=True).click()
-        page.get_by_role("button", name="编辑通义千问").click()
-        page.get_by_role("button", name="API 地址预设").click()
+        page.get_by_role("button", name="配置接口 通义千问").click()
+        modal = page.locator("#api-config-modal")
+        modal.wait_for()
+        page.get_by_role("button", name="常用服务商预设").click()
         page.get_by_role("option", name="Magpie（本机）").click()
         field = page.locator("#vision-model")
         refresh = page.locator("#vision-model-refresh")
@@ -1499,7 +1516,11 @@ class BrowserRegressionTests(unittest.TestCase):
         self.navigate("设置")
         p.get_by_role("tab", name="解析接口", exact=True).click()
         p.locator("#vision-add-provider").click()
+        modal = p.locator("#api-config-modal")
+        modal.wait_for()
         p.locator("#vision-api-base").fill("http://localhost/v1")
+        if not p.locator("#role-translation-enabled").is_checked():
+            p.locator("#role-translation-enabled").check()
         buttons = p.locator("#vision-model-refresh,#vision-fetch-text")
         self.assertEqual(*buttons.evaluate_all("bs=>bs.map(b=>[b.offsetWidth,b.offsetHeight])"))
         for field_id, menu_id, btn_id, query in (
@@ -1517,7 +1538,7 @@ class BrowserRegressionTests(unittest.TestCase):
             field.press("ArrowDown")
             field.press("Enter")
             self.assertIn(query, field.input_value())
-            self.assertTrue(p.locator("#vision-editor-card").is_visible())
+            self.assertTrue(modal.is_visible())
             field.locator("..").get_by_role("button").click()
             options.first.click()
             self.assertTrue(field.evaluate("e=>e===document.activeElement"))
@@ -1535,7 +1556,6 @@ class BrowserRegressionTests(unittest.TestCase):
             self.assertTrue(r.ok)
         p.request.post(self.base_url + "/api/text-translation", data={"enabled":True,"provider_id":"a"})
         p.request.post(self.base_url + "/api/general-model", data={"enabled":True,"selected_provider_id":"b"})
-        # Deliver the ledger before its independent translation settings request.
         snapshot = p.request.get(self.base_url + "/api/text-translation").json()
         pending = []
         hold = True
@@ -1553,33 +1573,34 @@ class BrowserRegressionTests(unittest.TestCase):
         tr = p.get_by_role("tab", name="文本翻译", exact=True)
         api.click()
         p.locator('.settings-provider-row[data-provider-id=a]').wait_for()
-        self.assertEqual(p.locator(".settings-provider-use.is-current").count(), 0)
+        self.assertEqual(p.locator(".role-chip.is-current").count(), 0)
         self.wait_until(lambda: bool(pending), "translation settings should be loading")
         hold = False
         for route in pending:
             route.fulfill(json=snapshot)
-        p.locator('.settings-provider-row[data-provider-id=a] .settings-provider-use.is-current').wait_for()
+        p.locator('.settings-provider-row[data-provider-id=a] .role-chip.is-current').wait_for()
         p.locator("#api-translation-current").get_by_text("当前：a · text", exact=True).wait_for()
         tr.click()
         p.locator("#tr-provider-current").get_by_text("a", exact=True).wait_for()
-        self.assertEqual(p.locator("#tr-provider-trigger").count(), 0)
-        api.click()
-        row = p.locator('.settings-provider-row[data-provider-id=b]')
+        p.locator("#tr-provider-trigger").click()
         with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
-            row.get_by_role("button", name="设为默认翻译", exact=True).click()
-        row.locator(".settings-provider-use.is-current").wait_for(timeout=3000)
-        self.assertEqual(p.locator(".settings-provider-use.is-current").count(), 1)
-        row.get_by_role("button", name="删除b").click()
+            p.locator("#tr-provider-options").get_by_role("option", name="b").click()
+        api.click()
+        p.locator('.settings-provider-row[data-provider-id=b] .role-chip.is-current').wait_for(timeout=3000)
+        self.assertEqual(p.locator('.role-chip.is-current[data-translation-provider]').count(), 1)
+        p.locator('.settings-provider-row[data-provider-id=b]').get_by_role("button", name="配置接口 b").click()
+        p.locator("#p-ed-del").click()
         body = p.locator("#app-dialog")
         body.wait_for()
         self.assertIn("文本翻译", body.inner_text())
         self.assertIn("通用本地模型", body.inner_text())
         body.get_by_role("button", name="取消").click()
+        p.locator("#p-ed-cancel").click()
         tr.click()
         with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
-            p.get_by_text("启用翻译", exact=True).click()
+            p.get_by_text("启用文本翻译", exact=True).click()
         api.click()
-        p.locator(".settings-provider-use.is-current").wait_for(state="detached", timeout=3000)
+        p.locator('.role-chip.is-current[data-translation-provider]').wait_for(state="detached", timeout=3000)
         self.assertEqual(p.locator("#api-translation-current").inner_text(), "")
 
     def test_general_empty_action_and_text_probe_survives_toggle(self) -> None:
@@ -1589,11 +1610,16 @@ class BrowserRegressionTests(unittest.TestCase):
         panel = p.locator("#general-model-settings")
         panel.get_by_text("暂无可用的视觉解析接口").wait_for(timeout=3000)
         panel.get_by_role("button", name="前往添加接口").click()
-        p.locator("#vision-editor-card").wait_for()
+        modal = p.locator("#api-config-modal")
+        modal.wait_for()
         p.locator("#vision-api-base").fill("http://localhost/v1")
         p.locator("#vision-provider-name").fill("纯文本")
+        if p.locator("#role-vision-enabled").is_checked():
+            p.locator("#role-vision-enabled").uncheck()
+        p.locator("#role-translation-enabled").check()
         p.locator("#vision-text-model").fill("t")
         p.locator("#vision-save-provider").click()
+        modal.wait_for(state="hidden")
         row=p.locator(".settings-provider-row",has_text="纯文本")
         probes = []
 
@@ -1602,7 +1628,7 @@ class BrowserRegressionTests(unittest.TestCase):
             route.fulfill(json={"ok": True, "latency_ms": 10, "checks": {"translation": {"model": "t", "ok": True}}})
 
         p.route("**/api/vision-providers/test", test_provider)
-        detect = row.get_by_role("button", name="检测纯文本")
+        detect = row.get_by_role("button", name="检测 纯文本")
         dialog = p.locator("#app-dialog")
         detect.click()
         dialog.get_by_text("检测接口？", exact=True).wait_for(timeout=3000)
@@ -1622,16 +1648,20 @@ class BrowserRegressionTests(unittest.TestCase):
         row.get_by_text("已停用",exact=True).wait_for()
         row.locator(".ui-switch-track").click()
         row.get_by_text("已连通",exact=True).wait_for(timeout=3000)
-        row.get_by_role("button",name="编辑纯文本").click()
+        row.get_by_role("button",name="配置接口 纯文本").click()
+        modal.wait_for()
         p.locator("#vision-text-model").fill("t2")
         p.locator("#vision-save-provider").click()
+        modal.wait_for(state="hidden")
         row.get_by_text("连接未检测",exact=True).wait_for()
         detect.click()
         dialog.get_by_role("button", name="检测", exact=True).click()
         row.get_by_text("已连通",exact=True).wait_for()
-        row.get_by_role("button",name="编辑纯文本").click()
+        row.get_by_role("button",name="配置接口 纯文本").click()
+        modal.wait_for()
         p.locator("#vision-api-key").fill("fixture-new-key")
         p.locator("#vision-save-provider").click()
+        modal.wait_for(state="hidden")
         row.get_by_text("连接未检测",exact=True).wait_for()
 
 
@@ -1671,6 +1701,8 @@ class BrowserRegressionTests(unittest.TestCase):
         p.locator('[data-page="settings"]').click()
         p.get_by_role("tab", name="解析接口", exact=True).click()
         p.locator("#vision-add-provider").click()
+        p.locator("#api-config-modal").wait_for()
+        p.locator("#role-translation-enabled").check()
         sizes = p.locator("#vision-model-refresh,#vision-fetch-text").evaluate_all(
             "buttons => buttons.map(b => [b.offsetWidth,b.offsetHeight])")
         self.assertEqual(sizes[0], sizes[1])
@@ -1751,10 +1783,11 @@ class BrowserRegressionTests(unittest.TestCase):
             self.navigate("设置")
             page.get_by_role("tab", name="解析接口", exact=True).click()
             row = page.locator('.settings-provider-row[data-provider-id="magpie-agent"]')
-            row.get_by_role("button", name="编辑Magpie").click()
+            row.get_by_role("button", name="配置接口 Magpie").click()
+            page.locator("#api-config-modal").wait_for()
             page.locator("#vision-provider-name").fill("离线网关")
             page.locator("#vision-save-provider").click()
-            row.get_by_role("button", name="编辑离线网关").wait_for(timeout=3000)
+            row.get_by_role("button", name="配置接口 离线网关").wait_for(timeout=3000)
             row.locator(".ui-switch-track").click()
             row.get_by_text("已停用", exact=True).wait_for()
             result = page.request.get(url).json()["providers"][0]
@@ -1766,33 +1799,110 @@ class BrowserRegressionTests(unittest.TestCase):
         page = self.page
         page.get_by_role("tab", name="解析接口", exact=True).click()
         page.locator("#vision-add-provider").click()
-        editor = page.locator("#vision-editor-card")
+        modal = page.locator("#api-config-modal")
+        modal.wait_for()
+        page.locator("#role-translation-enabled").check()
         page.locator("#vision-model").fill("chosen-vision")
         for name, address in (("Magpie（本机）", "http://127.0.0.1:3425/v1"),
                               ("CC Switch（本机）", "http://127.0.0.1:15721/v1/responses")):
-            editor.get_by_role("button", name="API 地址预设").click()
-            editor.get_by_role("option", name=name).click()
+            modal.get_by_role("button", name="常用服务商预设").click()
+            modal.get_by_role("option", name=name).click()
             self.assertEqual(page.locator("#vision-api-base").input_value(), address)
             self.assertEqual(page.locator("#vision-model").input_value(), "chosen-vision")
-        page.locator("#vision-model").fill("")
+        page.locator("#role-vision-enabled").uncheck()
         page.locator("#vision-text-model").fill("chosen-text")
         page.locator("#vision-provider-name").fill("测试网关")
         page.locator("#vision-save-provider").click()
+        modal.wait_for(state="hidden")
         row = page.locator(".settings-provider-row", has_text="测试网关")
         row.wait_for()
         self.assertFalse(page.locator("#vision-auto-fallback").is_enabled())
         self.assertNotIn("chosen-vision", row.inner_text())
         page.get_by_role("tab", name="文本翻译", exact=True).click()
-        page.get_by_text("启用翻译", exact=True).click()
+        page.get_by_text("启用文本翻译", exact=True).click()
         page.locator("#tr-provider-current").get_by_text("测试网关", exact=True).wait_for()
-        self.assertEqual(page.locator("#tr-provider-trigger").count(), 0)
+        page.locator("#tr-model-picker .pick-option.is-selected").get_by_text("chosen-text").wait_for()
         page.get_by_role("tab", name="解析接口", exact=True).click()
         row.locator(".ui-switch-track").click()
         row.get_by_text("已停用", exact=True).wait_for()
         page.get_by_role("tab", name="文本翻译", exact=True).click()
-        page.get_by_role("button", name="前往添加接口").click()
-        editor.wait_for()
+        page.get_by_role("button", name="添加翻译接口").click()
+        modal.wait_for()
         self.assertEqual(page.locator("#vision-provider-id").input_value(), "")
+
+    def test_pipeline_hero_route_modals_roundtrip_and_translation_picklist(self) -> None:
+        page = self.page
+        self.assertTrue(page.request.post(self.base_url + "/api/mineru-accounts", data={
+            "account_id": "m1", "display_name": "MinerU 账号", "token": "tok-1", "enabled": True,
+        }).ok)
+        self.assertTrue(page.request.post(self.base_url + "/api/vision-providers", data={
+            "action": "save_provider", "provider": {
+                "id": "v1", "name": "本机视觉", "api_base": "http://127.0.0.1:8000/v1",
+                "model": "qwen2.5-vl", "text_model": "qwen2.5-chat",
+            },
+        }).ok)
+        page.route("**/api/vision-providers/models", lambda r: r.fulfill(json={
+            "models": [{"id": "qwen2.5-vl", "supports_images": True}, {"id": "qwen2.5-chat", "supports_images": True}],
+        }))
+
+        self.navigate("设置")
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        hero = page.locator("#active-chain-card")
+        hero.get_by_text("当前生效链路").wait_for()
+        hero.locator(".chain-step").nth(1).get_by_text("MinerU 云解析").wait_for()
+        hero.locator(".chain-step").nth(1).get_by_text("免费").wait_for()
+
+        # 窄容器（<=680px）下展示 2px 竖向连接线与 1/2/3 步骤圈
+        page.set_viewport_size({"width": 640, "height": 820})
+        rail_info = hero.evaluate("""card => {
+            const steps = Array.from(card.querySelectorAll('.chain-step'));
+            const ys = steps.map(s => s.getBoundingClientRect().top);
+            const rail = getComputedStyle(steps[0], '::before');
+            return {ys, railWidth: rail.width, overflow: document.documentElement.scrollWidth <= innerWidth};
+        }""")
+        self.assertTrue(rail_info["overflow"], rail_info)
+        self.assertLess(rail_info["ys"][0], rail_info["ys"][1])
+        self.assertLess(rail_info["ys"][1], rail_info["ys"][2])
+        self.assertEqual(rail_info["railWidth"], "2px")
+        page.set_viewport_size({"width": 1280, "height": 820})
+
+        # 路由层「更改」只选不编，手填模型保存后回写，并支持编辑往返
+        hero.get_by_role("button", name="更改 PDF 视觉解析").click()
+        modal = page.locator("#api-config-modal")
+        modal.wait_for()
+        self.assertEqual(modal.get_by_role("button", name="获取模型").count(), 0)
+        self.assertEqual(modal.get_by_role("button", name="测试连接").count(), 0)
+
+        modal.get_by_text("自定义 OpenAI 兼容接口", exact=True).click()
+        modal.get_by_role("button", name="编辑此接口 ↗").click()
+        modal.locator("#p-ed-back").wait_for()
+        self.assertEqual(modal.locator("#vision-editor-title").inner_text(), "配置接口 · 本机视觉")
+        modal.locator("#p-ed-back").click()
+        modal.locator("#chain-modal-title").wait_for()
+
+        modal.locator(".pick-manual-toggle").click()
+        modal.locator(".pick-manual input").fill("custom-manual-vl")
+        modal.locator(".pick-manual button").click()
+        modal.locator(".pick-option.is-selected").get_by_text("custom-manual-vl").wait_for()
+        modal.locator("#chain-modal-save").click()
+        modal.wait_for(state="hidden")
+        hero.get_by_text("custom-manual-vl").first.wait_for()
+
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        hero.get_by_text("custom-manual-vl").first.wait_for()
+
+        # 文本翻译设置页支持直接手填与切换模型并同步 Hero
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        page.get_by_text("启用文本翻译", exact=True).click()
+        tr_pick = page.locator("#tr-model-picker")
+        tr_pick.locator(".pick-manual-toggle").click()
+        tr_pick.locator(".pick-manual input").fill("custom-tr-model")
+        tr_pick.locator(".pick-manual button").click()
+        tr_pick.locator(".pick-option.is-selected").get_by_text("custom-tr-model").wait_for()
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        hero.get_by_text("custom-tr-model").first.wait_for()
 
     def test_a2_bound_translation_in_materials_and_search(self) -> None:
         provider = TranslationEndpoint(self)

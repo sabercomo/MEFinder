@@ -336,7 +336,8 @@
       var resp = await MEFinderApi.fetch('/api/mineru-accounts');
       var data = await resp.json();
       if (!resp.ok || data.error) throw new Error(data.error || '读取失败');
-      document.getElementById('mineru-api-base').value = data.api_base || 'https://mineru.net';
+      var apiBaseInput = document.getElementById('mineru-api-base');
+      if (apiBaseInput) apiBaseInput.value = data.api_base || 'https://mineru.net';
       var serviceAddress = document.getElementById('mineru-service-address');
       if (serviceAddress) serviceAddress.textContent = data.api_base || 'https://mineru.net';
       renderMineruLocalSettings(data.local_deployment || {}, managedMineruRequests.isCurrent(token));
@@ -344,6 +345,7 @@
       parserStore.mineruConfigLoaded = true;
       parserStore.mineruConfigError = false;
       global.MEFinder.updateApiSettingsStatus?.();
+      global.MEFinder.visionProviders?.renderActiveChain?.();
     } catch (e) {
       parserStore.mineruConfigLoaded = false;
       parserStore.mineruConfigError = true;
@@ -572,6 +574,68 @@
     }
   }
 
+  function default90DaysIso() {
+    var d = new Date();
+    d.setDate(d.getDate() + 90);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function mineruSvgEl(paths, cls, viewBox) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    if (cls) svg.setAttribute('class', cls);
+    svg.setAttribute('viewBox', viewBox || '0 0 20 20');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    paths.forEach(function(item) {
+      var shape = document.createElementNS(ns, item.tag || 'path');
+      Object.keys(item).forEach(function(k) {
+        if (k !== 'tag') shape.setAttribute(k, item[k]);
+      });
+      svg.appendChild(shape);
+    });
+    return svg;
+  }
+
+  function mineruBrandAvatar() {
+    var box = visionNode('span', 'brand-avatar');
+    var img = document.createElement('img');
+    img.src = '/static/brands/mineru.svg';
+    img.alt = '';
+    img.className = 'a2-mono-dark';
+    box.appendChild(img);
+    return box;
+  }
+
+  function mineruStatusPill(label, toneClass) {
+    var pill = visionNode('span', 'status-pill' + (toneClass ? ' ' + toneClass : ''));
+    var dot = visionNode('span', 'status-dot');
+    dot.setAttribute('aria-hidden', 'true');
+    pill.appendChild(dot);
+    pill.appendChild(document.createTextNode(label));
+    return pill;
+  }
+
+  function mineruAccountStatusInfo(item) {
+    if (!item.enabled) return {label: '已停用', cls: ''};
+    if (!item.configured) return {label: '缺少 Token', cls: 'is-warning'};
+    if (item.health_status === 'unauthorized') return {label: '认证失效', cls: 'is-danger'};
+    if (item.health_status === 'cooldown') return {label: '冷却中', cls: 'is-warning'};
+    var probe = parserStore.mineruProbeResults[item.account_id];
+    if (probe === 'ok') return {label: '已连通', cls: 'is-ready'};
+    if (probe === 'failed') return {label: '连接失败', cls: 'is-danger'};
+    return {label: '尚未检测', cls: ''};
+  }
+
+  function mineruServiceBaseValue() {
+    var input = document.getElementById('mineru-api-base');
+    return (input && input.value.trim()) || 'https://mineru.net';
+  }
+
   function renderMineruAccounts(data, status) {
     parserStore.mineruAccounts = Array.isArray(data.accounts) ? data.accounts : [];
     parserStore.mineruAccounts.sort(function(left, right) {
@@ -584,48 +648,77 @@
     parserStore.mineruStatistics = data.statistics || {parsed_book_count:0, parsed_page_count:0, credentials:[]};
     renderMineruAccountList();
     var addButton = document.getElementById('mineru-add-account');
-    if (addButton) addButton.hidden = !parserStore.mineruAccounts.length;
-    if (!parserStore.mineruAccounts.length) startAddMineruAccount(false);
+    if (addButton) addButton.hidden = false;
     var enabledCount = parserStore.mineruAccounts.filter(function(item) { return item.enabled && item.configured; }).length;
     if (status) {
       status.className = 'settings-subhead-meta' + (enabledCount ? ' is-ready' : ' is-warning');
-      status.textContent = enabledCount ? enabledCount + ' 个账号可用'
+      status.textContent = enabledCount ? enabledCount + ' 个账号已启用'
         : parserStore.mineruAccounts.length ? '账号均未启用' : '尚未添加账号';
     }
     global.MEFinder.updateApiSettingsStatus?.();
+    global.MEFinder.visionProviders?.renderActiveChain?.();
   }
 
   function renderMineruAccountList() {
-    // 讨论稿的行式布局：一行一个账号，第一行是名称与事实（密钥 / 检测结论 /
-    // 到期），第二行是该账号的动作。解析量进「解析统计」，不挤在行里。
     var list = document.getElementById('mineru-account-list');
     if (!list) return;
     list.replaceChildren();
+    if (!parserStore.mineruAccounts.length) {
+      var empty = visionNode('div', 'ledger-empty');
+      var emptyCopy = visionNode('div', 'ledger-empty-copy');
+      emptyCopy.appendChild(visionNode('strong', null, '尚未添加 MinerU 账号'));
+      emptyCopy.appendChild(visionNode('small', null, '官方提供免费云解析额度；填写 API Token 即可启用，配置仅存本机'));
+      empty.appendChild(emptyCopy);
+      var emptyBtn = visionNode('button', 'action-btn sm primary', '+ 添加账号');
+      emptyBtn.type = 'button';
+      emptyBtn.dataset.action = 'templateClick102';
+      empty.appendChild(emptyBtn);
+      list.appendChild(empty);
+      return;
+    }
     parserStore.mineruAccounts.forEach(function(item) {
-      var healthy = item.health_status === 'healthy' || !item.health_status;
-      var probe = parserStore.mineruProbeResults[item.account_id];
-      var state = !item.configured ? '缺少 Token'
-        : item.health_status === 'unauthorized' ? '认证失效'
-        : item.health_status === 'cooldown' ? '冷却中'
-        : probe === 'ok' ? '刚刚检测：连接正常'
-        : probe === 'failed' ? '刚刚检测：连接失败'
-        : '尚未检测';
-      var stateClass = probe === 'ok' ? 'ready'
-        : (probe === 'failed' || !item.configured || !healthy) ? 'warning' : '';
-      var aside = item.enabled ? '解析记录可在「解析统计」中查看' : '停用期间不分配新的解析任务';
-      var row = visionNode('div', 'mineru-account-row');
-      var main = visionNode('div', 'mineru-account-main');
-      var copy = visionNode('div', 'mineru-account-copy');
-      copy.appendChild(visionNode('strong', null, item.display_name));
-      var facts = visionNode('small', null, (item.configured ? '密钥已保存' : '未填写 Token') + ' · ');
-      facts.appendChild(visionNode('span', 'mineru-account-state ' + stateClass, state));
-      facts.appendChild(document.createTextNode(' · ' + (item.expires_at ? '到期 ' + item.expires_at.replace(/-/g, '/') : '到期日未设置')));
-      copy.appendChild(facts);
+      var st = mineruAccountStatusInfo(item);
+      var row = visionNode('div', 'mineru-account-row' + (item.enabled ? '' : ' is-paused'));
+      row.dataset.accountId = item.account_id;
+      var main = visionNode('div', 'entity-main');
+      main.appendChild(mineruBrandAvatar());
+      var copy = visionNode('div', 'entity-copy');
+      var titleLine = visionNode('div', 'entity-title-line');
+      titleLine.appendChild(visionNode('strong', null, item.display_name || item.account_id));
+      titleLine.appendChild(mineruStatusPill(st.label, st.cls));
+      copy.appendChild(titleLine);
+      var metaText = (item.configured ? '密钥已保存' : '未填写 Token')
+        + ' · ' + (item.expires_at ? '到期 ' + item.expires_at.replace(/-/g, '/') : '到期日未设置')
+        + (item.enabled ? '' : ' · 停用期间不分配任务');
+      var meta = visionNode('div', 'entity-meta-line', metaText);
+      copy.appendChild(meta);
       main.appendChild(copy);
-      var switchLabel = visionNode('label', 'ui-switch mineru-row-switch');
+      row.appendChild(main);
+
+      var controls = visionNode('div', 'entity-controls');
+      var testBtn = visionNode('button', 'action-btn sm quiet', '检测');
+      testBtn.type = 'button';
+      testBtn.dataset.accountId = item.account_id;
+      testBtn.dataset.action = 'testMineruConnection';
+      testBtn.setAttribute('aria-label', '检测 ' + (item.display_name || item.account_id));
+      controls.appendChild(testBtn);
+
+      var editBtn = visionNode('button', 'action-btn sm', '配置账号');
+      editBtn.type = 'button';
+      editBtn.dataset.accountId = item.account_id;
+      editBtn.dataset.action = 'selectMineruAccount';
+      editBtn.setAttribute('aria-label', '配置账号 ' + (item.display_name || item.account_id));
+      controls.appendChild(editBtn);
+
+      var divider = visionNode('span', 'controls-divider');
+      divider.setAttribute('aria-hidden', 'true');
+      controls.appendChild(divider);
+
+      var switchLabel = visionNode('label', 'ui-switch');
       switchLabel.title = item.enabled ? '停用账号' : '启用账号';
       var input = document.createElement('input');
       input.type = 'checkbox';
+      input.role = 'switch';
       input.dataset.accountId = item.account_id;
       input.checked = !!item.enabled;
       input.dataset.actionChange = 'toggleMineruAccountEnabled';
@@ -633,31 +726,15 @@
       var track = visionNode('span', 'ui-switch-track');
       track.setAttribute('aria-hidden', 'true');
       switchLabel.appendChild(track);
-      switchLabel.appendChild(visionNode('span', 'visually-hidden', (item.enabled ? '停用' : '启用') + ' ' + item.display_name));
-      main.appendChild(switchLabel);
-      main.appendChild(visionNode('span', 'mineru-account-switch-text', item.enabled ? '开启' : '关闭'));
-      row.appendChild(main);
-      var actions = visionNode('div', 'mineru-account-actions');
-      actions.appendChild(visionNode('span', 'mineru-account-aside', aside));
-      [
-        ['检测连接', 'testMineruConnection', 'action-btn quiet'],
-        ['编辑', 'selectMineruAccount', 'action-btn'],
-        ['删除', 'deleteMineruAccount', 'action-btn mineru-remove-btn']
-      ].forEach(function(action) {
-        var button = visionNode('button', action[2], action[0]);
-        button.type = 'button';
-        button.dataset.accountId = item.account_id;
-        button.dataset.action = action[1];
-        if (action[1] === 'deleteMineruAccount') button.setAttribute('aria-label', '删除' + item.display_name);
-        actions.appendChild(button);
-      });
-      row.appendChild(actions);
+      switchLabel.appendChild(visionNode('span', 'visually-hidden', (item.enabled ? '停用' : '启用') + ' ' + (item.display_name || item.account_id)));
+      controls.appendChild(switchLabel);
+
+      row.appendChild(controls);
       list.appendChild(row);
     });
   }
 
   function startEditMineruService() {
-    var copy = document.getElementById('mineru-service-copy-address');
     var control = document.getElementById('mineru-service-control');
     var edit = document.getElementById('mineru-service-edit');
     var address = document.getElementById('mineru-service-address');
@@ -677,33 +754,250 @@
     if (address) address.hidden = false;
   }
 
-  // The inline editor panel expands below the table on 添加账号 / 编辑, and folds
-  // away on save / cancel — no modal.
-  function showMineruEditor() {
-    var card = document.getElementById('mineru-editor-card');
-    if (card) { card.hidden = false; card.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }
-  }
-  function hideMineruEditor() {
-    var card = document.getElementById('mineru-editor-card');
-    if (card) card.hidden = true;
-    parserStore.mineruSelectedAccountId = '';
+  var mineruModalPendingChain = null;
+  var mineruModalActive = false;
+
+  function buildMineruModalEyeButton() {
+    var btn = visionNode('button', 'action-btn sm settings-secret-toggle');
+    btn.id = 'mineru-token-toggle';
+    btn.type = 'button';
+    btn.setAttribute('aria-label', '显示');
+    var eyeOn = mineruSvgEl([
+      {tag: 'path', d: 'M1.5 10s3.2-5 8.5-5 8.5 5 8.5 5-3.2 5-8.5 5-8.5-5-8.5-5Z'},
+      {tag: 'circle', cx: '10', cy: '10', r: '2.5'}
+    ], 'icon-eye');
+    var eyeOff = mineruSvgEl([
+      {tag: 'path', d: 'm3 3 14 14'},
+      {tag: 'path', d: 'M8.5 5.2A8.8 8.8 0 0 1 10 5c5.3 0 8.5 5 8.5 5a14.4 14.4 0 0 1-3 3.4'},
+      {tag: 'path', d: 'M6.2 6.5C3.5 8 1.5 10 1.5 10s3.2 5 8.5 5c1.5 0 2.9-.3 4-.9'}
+    ], 'icon-eye-off');
+    btn.appendChild(eyeOn);
+    btn.appendChild(eyeOff);
+    btn.addEventListener('click', function() { toggleMineruSecret('mineru-token', 'mineru-token-toggle'); });
+    return btn;
   }
 
-  function mineruEditorPrep() {
-    var error = document.getElementById('mineru-dialog-error');
-    if (error) { error.hidden = true; error.textContent = ''; }
-    var token = document.getElementById('mineru-token'); if (token) token.type = 'password';
-    var toggle = document.getElementById('mineru-token-toggle');
-    if (toggle) {
-      if (toggle.classList.contains('settings-secret-toggle')) {
-        toggle.classList.remove('is-visible');
-        toggle.setAttribute('aria-label', '显示');
-      } else {
-        toggle.textContent = '显示';
-      }
+  function returnFromMineruModalToChain() {
+    var chain = mineruModalPendingChain;
+    mineruModalPendingChain = null;
+    mineruModalActive = false;
+    parserStore.mineruSelectedAccountId = '';
+    if (chain && global.MEFinder.visionProviders?.openChainModal) {
+      global.MEFinder.visionProviders.openChainModal(chain);
+      return true;
     }
-    var editing = !!document.getElementById('mineru-account-id').value.trim();
-    var test = document.getElementById('mineru-account-test'); if (test) test.hidden = !editing;
+    return false;
+  }
+
+  function closeMineruAccountDialog(skipReturn) {
+    mineruModalActive = false;
+    parserStore.mineruSelectedAccountId = '';
+    if (!skipReturn && mineruModalPendingChain) {
+      returnFromMineruModalToChain();
+      return;
+    }
+    mineruModalPendingChain = null;
+    global.MEFinder.visionProviders?.closeSheetModal?.({restoreFocus: true});
+  }
+
+  function setMineruModalTestPill(label, toneClass) {
+    var host = document.getElementById('mineru-modal-test-pill');
+    if (!host) return;
+    host.className = 'status-pill' + (toneClass ? ' ' + toneClass : '');
+    var dot = visionNode('span', 'status-dot');
+    dot.setAttribute('aria-hidden', 'true');
+    host.replaceChildren(dot, document.createTextNode(label));
+  }
+
+  async function testMineruModalDraft() {
+    var tokenInput = document.getElementById('mineru-token');
+    var accountIdInput = document.getElementById('mineru-account-id');
+    var testBtn = document.getElementById('mineru-account-test');
+    var tokenVal = tokenInput ? tokenInput.value.trim() : '';
+    var accountId = accountIdInput ? accountIdInput.value.trim() : '';
+    var existing = accountId ? parserStore.mineruAccounts.find(function(a) { return a.account_id === accountId; }) : null;
+    if (!tokenVal && !(existing && existing.configured)) {
+      mineruDialogError('请先填写 API Token 再测试连接');
+      if (tokenInput) tokenInput.focus();
+      return;
+    }
+    var errBox = document.getElementById('mineru-dialog-error');
+    if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+    if (testBtn) { testBtn.disabled = true; testBtn.textContent = '检测中…'; }
+    setMineruModalTestPill('测试连接中…', '');
+    try {
+      var body = tokenVal
+        ? {token: tokenVal, api_base: mineruServiceBaseValue()}
+        : {account_id: accountId, api_base: mineruServiceBaseValue()};
+      var resp = await MEFinderApi.fetch('/api/mineru-accounts/test', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+      });
+      var data = await resp.json();
+      if (!resp.ok || data.error) throw new Error(data.error || '测试失败');
+      setMineruModalTestPill('已连通 · ' + data.latency_ms + ' ms', 'is-ready');
+      if (!tokenVal && accountId) {
+        parserStore.mineruProbeResults[accountId] = 'ok';
+        renderMineruAccountList();
+        global.MEFinder.visionProviders?.renderActiveChain?.();
+      }
+    } catch (e) {
+      setMineruModalTestPill('连接失败 · ' + e.message, 'is-danger');
+      if (!tokenVal && accountId) {
+        parserStore.mineruProbeResults[accountId] = 'failed';
+        renderMineruAccountList();
+        global.MEFinder.visionProviders?.renderActiveChain?.();
+      }
+    } finally {
+      if (testBtn) { testBtn.disabled = false; testBtn.textContent = '测试连接'; }
+    }
+  }
+
+  function openMineruAccountModal(item, options) {
+    var opts = options || {};
+    var editing = !!item;
+    var firstAccount = parserStore.mineruAccounts.length === 0;
+    mineruModalPendingChain = opts.pendingChain || null;
+    mineruModalActive = true;
+    parserStore.mineruSelectedAccountId = editing ? item.account_id : '';
+
+    var bodyNodes = [];
+    var hiddenId = document.createElement('input');
+    hiddenId.type = 'hidden';
+    hiddenId.id = 'mineru-account-id';
+    hiddenId.value = editing ? item.account_id : '';
+    bodyNodes.push(hiddenId);
+
+    // 1. 账号名称
+    var nameGroup = visionNode('div', 'field-group');
+    var nameLabel = visionNode('label', 'field-label');
+    nameLabel.setAttribute('for', 'mineru-account-name');
+    var nameLeft = visionNode('span', 'field-label-left', '账号名称');
+    nameLeft.appendChild(visionNode('span', 'field-req', '*'));
+    nameLabel.appendChild(nameLeft);
+    nameGroup.appendChild(nameLabel);
+    var nameInput = visionNode('input', 'settings-input');
+    nameInput.id = 'mineru-account-name';
+    nameInput.type = 'text';
+    nameInput.placeholder = '例如：工作账号';
+    nameInput.value = editing ? (item.display_name || '') : (firstAccount ? 'MinerU 账号' : 'MinerU 账号 ' + (parserStore.mineruAccounts.length + 1));
+    nameGroup.appendChild(nameInput);
+    bodyNodes.push(nameGroup);
+
+    // 2. API Token
+    var default90 = default90DaysIso();
+    var tokenGroup = visionNode('div', 'field-group');
+    var tokenLabel = visionNode('label', 'field-label');
+    tokenLabel.setAttribute('for', 'mineru-token');
+    var tokenLeft = visionNode('span', 'field-label-left', 'API Token');
+    if (!editing) tokenLeft.appendChild(visionNode('span', 'field-req', '*'));
+    tokenLabel.appendChild(tokenLeft);
+    var openPageBtn = visionNode('button', 'field-link', '前往 MinerU 获取 Token ↗');
+    openPageBtn.id = 'mineru-token-open-page';
+    openPageBtn.type = 'button';
+    openPageBtn.addEventListener('click', openMineruTokenPage);
+    tokenLabel.appendChild(openPageBtn);
+    tokenGroup.appendChild(tokenLabel);
+    var secretWrap = visionNode('div', 'secret-wrap');
+    var tokenInput = visionNode('input', 'settings-input settings-input--mono');
+    tokenInput.id = 'mineru-token';
+    tokenInput.type = 'password';
+    tokenInput.autocomplete = 'off';
+    tokenInput.spellcheck = false;
+    tokenInput.placeholder = editing ? '留空则保留当前已保存的 Token' : '粘贴 MinerU API Token 或完整 Bearer 值';
+    secretWrap.appendChild(tokenInput);
+    secretWrap.appendChild(buildMineruModalEyeButton());
+    tokenGroup.appendChild(secretWrap);
+    var tokenHelp = visionNode('div', 'field-hint', editing ? '留空即保留原 Token；填写新 Token 后需重新检测连接' : '新账号必填，支持原始 Token 或 Bearer 前缀，配置仅存本机');
+    tokenHelp.id = 'mineru-token-help';
+    tokenGroup.appendChild(tokenHelp);
+    bodyNodes.push(tokenGroup);
+
+    // 3. 到期日期 (native calendar, default +90d on add)
+    var expGroup = visionNode('div', 'field-group');
+    var expLabel = visionNode('label', 'field-label');
+    expLabel.setAttribute('for', 'mineru-expires-at');
+    var expLeft = visionNode('span', 'field-label-left', '到期日期');
+    expLeft.appendChild(visionNode('span', 'field-optional', '(可选)'));
+    expLabel.appendChild(expLeft);
+    expGroup.appendChild(expLabel);
+    var expInput = visionNode('input', 'settings-input');
+    expInput.id = 'mineru-expires-at';
+    expInput.type = 'date';
+    expInput.value = editing ? (item.expires_at || '') : default90;
+    expGroup.appendChild(expInput);
+    expGroup.appendChild(visionNode(
+      'div',
+      'field-hint',
+      editing ? '用于提示账号到期日，留空表示不设置' : '已默认选好 90 天后（' + default90 + '），点日历可自行调整'
+    ));
+    bodyNodes.push(expGroup);
+
+    // 4. 接口测试行 (placed above modal footer)
+    var testRow = visionNode('div', 'modal-test-row');
+    var testCopy = visionNode('div', 'modal-test-copy');
+    testCopy.appendChild(visionNode('span', 'modal-test-title', '接口测试'));
+    var initSt = editing ? mineruAccountStatusInfo(item) : {label: '待测试', cls: ''};
+    var pill = mineruStatusPill(initSt.label, initSt.cls);
+    pill.id = 'mineru-modal-test-pill';
+    testCopy.appendChild(pill);
+    testRow.appendChild(testCopy);
+    var testBtn = visionNode('button', 'action-btn sm', '测试连接');
+    testBtn.id = 'mineru-account-test';
+    testBtn.type = 'button';
+    testBtn.addEventListener('click', testMineruModalDraft);
+    testRow.appendChild(testBtn);
+    bodyNodes.push(testRow);
+
+    var errHint = visionNode('div', 'field-hint is-error', '');
+    errHint.id = 'mineru-dialog-error';
+    errHint.hidden = true;
+    errHint.setAttribute('role', 'alert');
+    bodyNodes.push(errHint);
+
+    // Footer actions
+    var footerLeft = [];
+    if (editing) {
+      var delBtn = visionNode('button', 'action-btn sm danger-quiet mineru-remove-btn', '删除账号');
+      delBtn.id = 'mineru-modal-delete';
+      delBtn.type = 'button';
+      delBtn.dataset.accountId = item.account_id;
+      delBtn.addEventListener('click', function() { deleteMineruAccount(delBtn); });
+      footerLeft.push(delBtn);
+    }
+    var cancelBtn = visionNode('button', 'action-btn sm', mineruModalPendingChain ? '返回上一步' : '取消');
+    cancelBtn.id = 'mineru-account-cancel';
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', function() { closeMineruAccountDialog(); });
+
+    var saveBtn = visionNode('button', 'action-btn sm primary', editing ? '保存修改' : '保存账号');
+    saveBtn.id = 'mineru-account-save';
+    saveBtn.type = 'button';
+    saveBtn.addEventListener('click', function(ev) { saveMineruConfig(ev); });
+
+    if (global.MEFinder.visionProviders?.openSheetModal) {
+      global.MEFinder.visionProviders.openSheetModal({
+        compact: true,
+        avatar: mineruBrandAvatar(),
+        title: editing ? '配置账号 · ' + (item.display_name || item.account_id) : '添加 MinerU 账号',
+        titleId: 'mineru-editor-title',
+        badge: {text: '免费', cls: 'tier-badge is-free'},
+        subtitle: '官方在线解析账号 · API Key 与状态只保存在本机',
+        onBack: mineruModalPendingChain ? returnFromMineruModalToChain : null,
+        onClose: function() { closeMineruAccountDialog(); },
+        onEnter: function(ev) {
+          if (ev.target && ev.target.matches('input') && ev.target.id !== 'mineru-account-save') {
+            ev.preventDefault();
+            saveMineruConfig();
+          }
+        },
+        bodyNodes: bodyNodes,
+        footerLeft: footerLeft,
+        footerRight: [cancelBtn, saveBtn],
+        initialFocus: opts.focusName === false ? null : nameInput
+      });
+    }
   }
 
   async function openMineruTokenPage() {
@@ -719,40 +1013,16 @@
   }
 
   function startAddMineruAccount(shouldFocus) {
-    var firstAccount = parserStore.mineruAccounts.length === 0;
-    parserStore.mineruSelectedAccountId = '';
-    document.getElementById('mineru-account-id').value = '';
-    document.getElementById('mineru-account-name').value = firstAccount ? 'MinerU 账号' : 'MinerU 账号 ' + (parserStore.mineruAccounts.length + 1);
-    document.getElementById('mineru-token').value = '';
-    document.getElementById('mineru-expires-at').value = '';
-    document.getElementById('mineru-editor-title').textContent = '添加账号';
-    document.getElementById('mineru-token-help').textContent = '新账号必填，只存本机';
-    document.getElementById('mineru-account-save').textContent = firstAccount ? '保存配置' : '保存账号';
-    document.getElementById('mineru-account-cancel').hidden = firstAccount;
-    mineruEditorPrep();
-    showMineruEditor();
-    if (shouldFocus !== false) setTimeout(function() { var n = document.getElementById('mineru-account-name'); if (n) n.focus(); }, 0);
+    openMineruAccountModal(null, {focusName: shouldFocus !== false});
   }
 
   function selectMineruAccount(accountId) {
     var item = parserStore.mineruAccounts.find(function(account) { return account.account_id === accountId; });
     if (!item) return;
-    parserStore.mineruSelectedAccountId = item.account_id;
-    document.getElementById('mineru-account-id').value = item.account_id;
-    document.getElementById('mineru-account-name').value = item.display_name || '';
-    document.getElementById('mineru-token').value = '';
-    document.getElementById('mineru-expires-at').value = item.expires_at || '';
-    document.getElementById('mineru-editor-title').textContent = '编辑 ' + item.display_name;
-    document.getElementById('mineru-token-help').textContent = '留空即保留原 Token';
-    document.getElementById('mineru-account-save').textContent = '保存更改';
-    document.getElementById('mineru-account-cancel').hidden = false;
-    mineruEditorPrep();
-    showMineruEditor();
+    openMineruAccountModal(item, {focusName: true});
   }
 
-  // Kept for existing call sites. Cancel/close just folds the inline editor away.
-  function openMineruAccountDialog() { showMineruEditor(); }
-  function closeMineruAccountDialog() { hideMineruEditor(); }
+  function openMineruAccountDialog() { startAddMineruAccount(true); }
 
   function mineruDialogError(message) {
     var error = document.getElementById('mineru-dialog-error');
@@ -784,13 +1054,13 @@
       account_id: accountId || null,
       display_name: document.getElementById('mineru-account-name').value.trim(),
       token: document.getElementById('mineru-token').value.trim(),
-      api_base: document.getElementById('mineru-api-base').value.trim(),
+      api_base: mineruServiceBaseValue(),
       expires_at: document.getElementById('mineru-expires-at').value,
       enabled: existing ? !!existing.enabled : true
     };
     if (!payload.display_name) { mineruDialogError('请填写账号名称'); return; }
     if (!accountId && !payload.token) { mineruDialogError('新账号必须填写 API Token'); return; }
-    var idleLabel = accountId ? '保存更改' : (parserStore.mineruAccounts.length ? '添加账号' : '保存配置');
+    var idleLabel = accountId ? '保存修改' : '保存账号';
     saveButton.disabled = true;
     saveButton.textContent = '保存中…';
     try {
@@ -805,20 +1075,26 @@
       if (payload.token) delete parserStore.mineruProbeResults[parserStore.mineruSelectedAccountId];
       parserStore.mineruConfigLoaded = false;
       await loadMineruConfig();
-      hideMineruEditor();
+      if (!returnFromMineruModalToChain()) {
+        closeMineruAccountDialog(true);
+        var addBtn = document.getElementById('mineru-add-account');
+        if (addBtn) addBtn.focus({preventScroll: true});
+      }
+      showToast(accountId ? 'MinerU 账号已更新' : 'MinerU 账号已添加', 'success');
     } catch (e) {
-      mineruDialogError('账号未保存。' + e.message);
+      mineruDialogError('账号未保存：' + e.message);
     } finally {
-      saveButton.disabled = false;
-      saveButton.textContent = idleLabel;
+      if (document.body.contains(saveButton)) {
+        saveButton.disabled = false;
+        saveButton.textContent = idleLabel;
+      }
     }
   }
 
   async function saveMineruServiceAddress() {
     var button = document.getElementById('mineru-service-save');
     var status = document.getElementById('mineru-config-status');
-    var apiBase = document.getElementById('mineru-api-base').value.trim();
-    // 地址是所有账号共用的连接前提，改了就让旧检测结论全部失效。
+    var apiBase = mineruServiceBaseValue();
     parserStore.mineruProbeResults = {};
     button.disabled = true;
     button.textContent = '保存中…';
@@ -835,12 +1111,13 @@
       if (address) address.textContent = data.api_base || apiBase;
       cancelEditMineruService();
       renderMineruAccountList();
+      global.MEFinder.visionProviders?.renderActiveChain?.();
       if (status) { status.className = 'settings-subhead-meta'; status.textContent = '地址已保存，需重新检测'; }
     } catch (e) {
       showToast('MinerU 服务地址未保存：' + e.message, 'danger');
     } finally {
       button.disabled = false;
-      button.textContent = '保存地址';
+      button.textContent = '保存';
     }
   }
 
@@ -850,6 +1127,7 @@
     var previous = !!item.enabled;
     item.enabled = !!input.checked;
     renderMineruAccountList();
+    global.MEFinder.visionProviders?.renderActiveChain?.();
     try {
       var resp = await MEFinderApi.fetch('/api/mineru-accounts', {
         method: 'POST',
@@ -858,26 +1136,25 @@
           account_id: item.account_id,
           display_name: item.display_name,
           token: '',
-          api_base: document.getElementById('mineru-api-base').value.trim(),
+          api_base: mineruServiceBaseValue(),
           expires_at: item.expires_at || '',
           enabled: item.enabled
         })
       });
       var data = await resp.json();
       if (!resp.ok || data.error) throw new Error(data.error || '保存失败');
-      parserStore.mineruAccounts = Array.isArray(data.accounts) ? data.accounts : parserStore.mineruAccounts;
-      parserStore.mineruStatistics = data.statistics || parserStore.mineruStatistics;
-      renderMineruAccountList();
+      renderMineruAccounts(data, document.getElementById('mineru-config-status'));
     } catch (e) {
       item.enabled = previous;
       renderMineruAccountList();
+      global.MEFinder.visionProviders?.renderActiveChain?.();
       showToast('账号状态未保存：' + e.message, 'danger');
     }
   }
 
   async function deleteMineruAccount(button) {
     var list = document.getElementById('mineru-account-list');
-    if (list.getAttribute('aria-busy') === 'true') return;
+    if (list && list.getAttribute('aria-busy') === 'true') return;
     var accountId = button.dataset.accountId;
     var item = parserStore.mineruAccounts.find(function(account) { return account.account_id === accountId; });
     if (!item) return;
@@ -886,7 +1163,7 @@
       '将移除本机保存的 Token，已有解析统计会保留',
       {title:'删除「' + item.display_name + '」？', confirmText:'删除', tone:'danger', focusCancel:true, compact:true}
     )) return;
-    list.setAttribute('aria-busy', 'true');
+    if (list) list.setAttribute('aria-busy', 'true');
     button.setAttribute('aria-disabled', 'true');
     button.textContent = '删除中…';
     try {
@@ -897,29 +1174,30 @@
       });
       var data = await resp.json();
       if (!resp.ok || data.error) throw new Error(data.error || '删除失败');
-      var restoreFocus = document.activeElement === button;
-      var rowIndex = parserStore.mineruAccounts.findIndex(function(account) { return account.account_id === accountId; });
-      if (parserStore.mineruSelectedAccountId === accountId) hideMineruEditor();
+      var wasModal = mineruModalActive && parserStore.mineruSelectedAccountId === accountId;
       renderMineruAccounts(data, document.getElementById('mineru-config-status'));
-      if (restoreFocus) {
-        var buttons = list.querySelectorAll('.mineru-remove-btn');
-        var next = buttons[rowIndex] || buttons[rowIndex - 1] || document.getElementById('mineru-account-name');
-        next.focus({preventScroll:true});
+      if (wasModal) {
+        if (!returnFromMineruModalToChain()) closeMineruAccountDialog(true);
       }
+      var addBtn = document.getElementById('mineru-add-account');
+      if (addBtn) addBtn.focus({preventScroll:true});
       showToast('已删除「' + item.display_name + '」', 'success');
     } catch (e) {
       showToast('删除 MinerU 账号失败：' + e.message, 'danger');
     } finally {
-      list.removeAttribute('aria-busy');
-      button.removeAttribute('aria-disabled');
-      button.textContent = '删除';
+      if (list) list.removeAttribute('aria-busy');
+      if (document.body.contains(button)) {
+        button.removeAttribute('aria-disabled');
+        button.textContent = '删除账号';
+      }
     }
   }
 
   async function testMineruConnection(accountId, button) {
     if (!accountId) return;
     var status = document.getElementById('mineru-config-status');
-    if (button) { button.disabled = true; }
+    var prevText = button ? button.textContent : '检测';
+    if (button) { button.disabled = true; button.textContent = '检测中…'; }
     if (status) { status.className = 'settings-subhead-meta'; status.textContent = '测试连接中…'; }
     try {
       var resp = await MEFinderApi.fetch('/api/mineru-accounts/test', {
@@ -932,19 +1210,24 @@
       if (status) { status.className = 'settings-subhead-meta is-ready'; status.textContent = '连接正常 · ' + data.latency_ms + ' ms'; }
       parserStore.mineruProbeResults[accountId] = 'ok';
       renderMineruAccountList();
+      global.MEFinder.visionProviders?.renderActiveChain?.();
+      showToast('MinerU 连接正常 · ' + data.latency_ms + ' ms', 'success');
     } catch (e) {
       if (status) { status.className = 'settings-subhead-meta is-warning'; status.textContent = '连接失败'; }
       parserStore.mineruProbeResults[accountId] = 'failed';
       renderMineruAccountList();
+      global.MEFinder.visionProviders?.renderActiveChain?.();
       showToast('MinerU 连接失败：' + e.message, 'danger');
     } finally {
-      if (button) button.disabled = false;
+      if (button && document.body.contains(button)) {
+        button.disabled = false;
+        button.textContent = prevText;
+      }
     }
   }
 
   function bindMineruAccountDialogDismissal() {
-    // The MinerU editor is inline now (no modal). Kept as a no-op so the
-    // existing init call site stays valid.
+    // Modal host #api-config-modal dismissal is handled centrally via 10-shell.js & 71-vision-providers.js.
   }
 
   // -- 通用本地模型：引用自定义 API 的视觉用途，不复制密钥 --
@@ -1090,6 +1373,7 @@
     cancelEditMineruService: cancelEditMineruService,
     loadGeneralModelConfig: loadGeneralModelConfig,
     loadMineruConfig: loadMineruConfig,
+    openMineruAccountModal: openMineruAccountModal,
     bindMineruAccountDialogDismissal: bindMineruAccountDialogDismissal
   };
   global.MEFinder = global.MEFinder || {};

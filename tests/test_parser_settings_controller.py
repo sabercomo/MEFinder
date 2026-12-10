@@ -691,6 +691,35 @@ class ParserSettingsControllerTests(unittest.TestCase):
             (400, {"error": "provider test failed"}),
         )
 
+    def test_draft_mineru_and_vision_provider_probes(self) -> None:
+        controller = self._controller()
+        self.assertEqual(
+            controller.test_mineru_account(
+                {"token": "draft-tok", "api_base": "https://mineru.net"}
+            ),
+            (200, {"ok": True}),
+        )
+        self.test_credential.assert_called_once_with(
+            "draft-tok",
+            api_base="https://mineru.net",
+        )
+        with patch(
+            "src.me_finder.parser_settings_controller.test_vision_provider_draft",
+            return_value={"ok": True, "latency_ms": 15},
+        ) as draft_probe:
+            status, payload = controller.test_vision_provider(
+                {
+                    "provider": {
+                        "name": "Draft",
+                        "api_base": "http://127.0.0.1:8000/v1",
+                        "model": "qwen-vl",
+                    }
+                }
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True, "latency_ms": 15})
+        draft_probe.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

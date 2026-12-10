@@ -541,10 +541,21 @@ class ImportParserExecutor:
     def _configured_providers(
         summary: Mapping[str, object],
     ) -> list[Mapping[str, object]]:
-        return [
+        preferred = str(
+            summary.get("selected_provider_id")
+            or summary.get("default_provider_id")
+            or ""
+        ).strip()
+        configured = [
             item
             for item in summary.get("providers", [])
             if isinstance(item, dict)
             and item.get("enabled")
             and item.get("configured")
         ]
+        if not preferred:
+            return configured
+        return sorted(
+            configured,
+            key=lambda item: str(item.get("id") or "") != preferred,
+        )

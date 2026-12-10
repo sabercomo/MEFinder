@@ -1154,8 +1154,9 @@ var libraryStore = {
   documentGroups:[], detailLoaded:{}, detailPending:{}, deleteSelection:new Set()
 };
 var parserStore = {
-  visionConfig:{providers:[], default_provider_id:null, auto_fallback_from_mineru:false},
+  visionConfig:{providers:[], default_provider_id:null, selected_provider_id:null, auto_fallback_from_mineru:false},
   visionTestResults:{},
+  visionModelCatalogs:{},
   mineruAccounts:[], mineruStatistics:{}, parserStatistics:{},
   mineruSelectedAccountId:'', localOCRConfig:null, localOCRPollTimer:null,
   managedMineruPollTimer:null, managedMineruWasBusy:false, mineruLocalConfig:{}
@@ -1664,57 +1665,34 @@ function mkActive() {
 
 
 @unittest.skipUnless(NODE, "node 不可用，跳过纯逻辑执行测试")
-class VisionPopVisibilityTests(unittest.TestCase):
-    """视觉 API 两套下拉（base/model）的弹层可见性样板抽成 hide/revealVisionPop
-    共用助手（Phase 4 步骤3）。两套 render 各自的分组、头像与 visionModelFlat
-    填充保持两份不动；这里只验证抽出的可见性助手契约。"""
+class VisionRouteLogicTests(unittest.TestCase):
+    """分层路由与选型纯逻辑契约（回环识别、模型合并过滤、默认名称推导）。"""
 
-    def test_hide_clears_and_collapses(self):
-        tail = _VISION_POP_STUB + r"""
-        var pop = mkPop();
-        var input = mkInput();
-        module.exports.hideVisionPop(pop, input);
-        return {hidden: pop.hidden, children: pop.children, aria: input._attrs['aria-expanded']};
-        """
-        self.assertEqual(_vision_eval(tail),
-                         {"hidden": True, "children": [], "aria": "false"})
-
-    def test_hide_tolerates_missing_input(self):
-        tail = _VISION_POP_STUB + r"""
-        var pop = mkPop();
-        module.exports.hideVisionPop(pop, null);
-        return {hidden: pop.hidden, children: pop.children};
-        """
-        self.assertEqual(_vision_eval(tail), {"hidden": True, "children": []})
-
-    def test_reveal_shows_and_scrolls_active_into_view(self):
-        tail = _VISION_POP_STUB + r"""
-        var active = mkActive();
-        var pop = mkPop(active);
-        var input = mkInput();
-        module.exports.revealVisionPop(pop, input);
+    def test_loopback_and_provider_model_filtering(self):
+        tail = r"""
+        parserStore.visionModelCatalogs = {
+          p1: {
+            sig: 'http://127.0.0.1:8000/v1',
+            models: [
+              {id: 'txt-only', supports_images: false},
+              {id: 'vl-ok', supports_images: true}
+            ]
+          }
+        };
+        var p = {id: 'p1', api_base: 'http://127.0.0.1:8000/v1', model: 'vl-saved', text_model: 'txt-only', custom_models: ['manual-v']};
         return {
-          hidden: pop.hidden,
-          aria: input._attrs['aria-expanded'],
-          selector: pop._lastSelector,
-          scrolled: active._scrolled
+          loopback: module.exports.isLoopbackBase('http://127.0.0.1:8000/v1'),
+          remote: module.exports.isLoopbackBase('https://api.openai.com/v1'),
+          vision: module.exports.collectProviderModels(p, 'vision').map(function(m) { return [m.id, m.tag]; }),
+          trans: module.exports.collectProviderModels(p, 'translation').map(function(m) { return [m.id, m.tag]; })
         };
         """
         self.assertEqual(_vision_eval(tail), {
-            "hidden": False,
-            "aria": "true",
-            "selector": ".vision-model-item.active",
-            "scrolled": {"block": "nearest"},
+            "loopback": True,
+            "remote": False,
+            "vision": [["vl-saved", "当前"], ["manual-v", ""], ["vl-ok", ""]],
+            "trans": [["txt-only", "当前"], ["manual-v", ""], ["vl-ok", ""]],
         })
-
-    def test_reveal_without_active_does_not_throw(self):
-        tail = _VISION_POP_STUB + r"""
-        var pop = mkPop(null);
-        module.exports.revealVisionPop(pop, null);
-        return {hidden: pop.hidden, selector: pop._lastSelector};
-        """
-        self.assertEqual(_vision_eval(tail),
-                         {"hidden": False, "selector": ".vision-model-item.active"})
 
 
 @unittest.skipUnless(NODE, "node 不可用，跳过纯逻辑执行测试")
@@ -1840,36 +1818,15 @@ class MineruLocalDisplayTests(unittest.TestCase):
 
     def test_shared_endpoint_name_does_not_include_its_vision_model(self):
         tail = r"""
-        var fields = {
-          'vision-provider-id':{value:''},
-          'vision-provider-name':{value:''},
-          'vision-api-base':{value:'https://dashscope.aliyuncs.com/compatible-mode/v1'},
-          'vision-model':{value:'qwen-vl-ocr'},
-          'vision-text-model':{value:''},
-          'vision-api-key':{value:'secret'},
-          'vision-save-hint':{textContent:''},
-          'vision-editor-card':{inert:false, hidden:false, contains:function() { return false; }}
-        };
-        globalThis.document = {
-          getElementById:function(id) { return fields[id] || null; }
-        };
-        var savedNames = [];
-        globalThis.fetch = function(url, options) {
-          savedNames.push(JSON.parse(options.body).provider.name);
-          return Promise.resolve({ok:false, json:async function() { return {error:'save refused'}; }});
-        };
-        globalThis.showToast = function() {};
-        return (async function() {
-          await saveVisionProvider();
-          fields['vision-provider-name'].value = '通义千问';
-          module.exports.setVisionNameAutoValue('通义千问');
-          await saveVisionProvider();
-          return savedNames;
-        })();
+        return [
+          module.exports.defaultVisionProviderName('https://dashscope.aliyuncs.com/compatible-mode/v1', '', ''),
+          module.exports.defaultVisionProviderName('https://dashscope.aliyuncs.com/compatible-mode/v1', '通义千问', '通义千问'),
+          module.exports.defaultVisionProviderName('https://dashscope.aliyuncs.com/compatible-mode/v1', '我的工作接口', '通义千问')
+        ];
         """
         self.assertEqual(
             _vision_eval(tail),
-            ["通义千问", "通义千问"],
+            ["通义千问", "通义千问", "我的工作接口"],
         )
 
     def test_vlm_option_is_hidden_only_when_hardware_is_not_qualified(self):

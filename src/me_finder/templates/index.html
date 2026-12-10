@@ -738,167 +738,67 @@
             <div class="settings-section-head">
               <span class="settings-section-heading-copy">
                 <span class="settings-section-title">解析接口</span>
-                <span class="settings-section-note">按导入顺序使用：原生快速解析 → MinerU 云解析 → 自定义接口（可选）</span>
+                <span class="settings-section-note">管理导入 PDF / Word / EPUB 时使用的解析与文本翻译服务，配置只保存在本机</span>
               </span>
               <span class="settings-status" id="api-settings-status" role="status">读取中…</span>
             </div>
             <div class="settings-collapse-body" id="api-settings-body">
 
+              <div class="chain-card" id="active-chain-card"></div>
+
               <div class="settings-subhead-row">
                 <div class="settings-subhead">
-                  <span class="settings-section-title" id="mineru-block-title">MinerU 云解析</span>
-                  <span class="settings-section-note">官方在线服务；文字层不可靠时使用，按账号分配任务</span>
+                  <div class="subhead-title-group">
+                    <span class="settings-section-title" id="mineru-block-title">MinerU 云解析</span>
+                    <span class="tier-badge is-free">免费</span>
+                    <span class="settings-subhead-meta" id="mineru-config-status" role="status">读取中…</span>
+                  </div>
+                  <span class="settings-section-note">官方在线服务，也可填写自部署地址；按账号轮流分配任务</span>
                 </div>
                 <div class="settings-subhead-actions">
-                  <span class="settings-subhead-meta" id="mineru-config-status" role="status">读取中…</span>
-                  <button class="action-btn quiet mineru-add-account" id="mineru-add-account" type="button" data-action="templateClick102"><span>添加账号</span></button>
+                  <button class="action-btn link-quiet" id="mineru-open-stats" type="button" data-action="templateClick077">查看解析统计</button>
+                  <button class="action-btn sm mineru-add-account" id="mineru-add-account" type="button" data-action="templateClick102">+ 添加账号</button>
                 </div>
               </div>
 
-              <section class="settings-merge-block" id="mineru-api-settings" aria-labelledby="mineru-block-title">
+              <section class="settings-merge-block ledger-card" id="mineru-api-settings" aria-labelledby="mineru-block-title">
                 <section class="mineru-service-settings" aria-labelledby="mineru-service-title">
                   <div class="mineru-service-copy">
                     <strong id="mineru-service-title">服务地址</strong>
-                    <small>MinerU 官方服务，也可填写自部署地址</small>
+                    <div class="service-url-display" id="mineru-service-display">
+                      <code id="mineru-service-address" class="settings-mono">https://mineru.net</code>
+                      <button id="mineru-service-edit" class="action-btn sm quiet" type="button" data-action="templateClick103">修改</button>
+                    </div>
                   </div>
-                  <span class="settings-row-control">
-                    <code id="mineru-service-address" class="settings-mono">https://mineru.net</code>
-                    <button id="mineru-service-edit" class="action-btn quiet" type="button" data-action="templateClick103">修改</button>
-                  </span>
                   <div class="mineru-service-control" id="mineru-service-control" hidden>
                     <label class="visually-hidden" for="mineru-api-base">MinerU API 地址</label>
-                    <input id="mineru-api-base" class="settings-input settings-input-address" type="url" value="https://mineru.net" spellcheck="false">
-                    <button id="mineru-service-save" class="action-btn primary" type="button" data-action="templateClick104">保存地址</button>
-                    <button class="action-btn" type="button" data-action="templateClick105">取消</button>
+                    <input id="mineru-api-base" class="settings-input settings-input--mono" type="url" value="https://mineru.net" spellcheck="false">
+                    <button id="mineru-service-save" class="action-btn sm primary" type="button" data-action="templateClick104">保存</button>
+                    <button id="mineru-service-cancel" class="action-btn sm" type="button" data-action="templateClick105">取消</button>
                   </div>
                 </section>
                 <section class="mineru-account-management">
                   <div id="mineru-account-list" class="mineru-account-list" aria-live="polite"></div>
-                  <div class="settings-editor mineru-editor-card" id="mineru-editor-card" hidden>
-                      <div class="settings-editor-head">
-                        <strong id="mineru-editor-title">添加账号</strong>
-                      </div>
-                      <div class="settings-form settings-editor-form">
-                        <input id="mineru-account-id" type="hidden">
-                        <div class="settings-field">
-                          <label for="mineru-account-name">账号名称</label>
-                          <input id="mineru-account-name" class="settings-input settings-input--sm" type="text" maxlength="120" autocomplete="off" placeholder="例如：工作账号">
-                        </div>
-                        <div class="settings-field">
-                          <label for="mineru-token">API Token</label>
-                          <div class="settings-secret">
-                            <input id="mineru-token" class="settings-input settings-input--mono" type="password" autocomplete="new-password" spellcheck="false" placeholder="粘贴 MinerU API Token">
-                            <button id="mineru-token-toggle" class="settings-secret-toggle" type="button" aria-label="显示" data-action="templateClick106"><svg class="icon-eye" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10Z"/><circle cx="10" cy="10" r="2.3"/></svg><svg class="icon-eye-off" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.2 5.2A7 7 0 0 1 10 5c5 0 8 5 8 5a13 13 0 0 1-2.3 2.7M5.2 6.4A13 13 0 0 0 2 10s3 5 8 5c1.1 0 2.1-.2 3-.6M3 3l14 14"/></svg></button>
-                          </div>
-                          <div class="settings-field-aside">
-                            <a id="mineru-token-link" class="settings-field-link" href="javascript:void(0)" data-action="templateClick107">前往 MinerU 获取 Token</a>
-                            <small id="mineru-token-help">可粘贴原始 Token 或完整 Bearer 值，只保存在本机</small>
-                          </div>
-                        </div>
-                        <div class="settings-field">
-                          <label for="mineru-expires-at">到期日期 <span class="settings-field-optional">（可选）</span></label>
-                          <input id="mineru-expires-at" class="settings-input settings-input-date" type="date">
-                        </div>
-                        <div class="settings-editor-actions">
-                          <span id="mineru-dialog-error" class="settings-hint" role="alert" aria-live="polite" hidden></span>
-                          <button id="mineru-account-test" class="action-btn" type="button" hidden data-action="templateClick109">测试连接</button>
-                          <button id="mineru-account-cancel" class="action-btn" type="button" data-action="templateClick110">取消</button>
-                          <button id="mineru-account-save" class="action-btn primary" type="button" data-action="templateClick111">保存账号</button>
-                        </div>
-                      </div>
-                    </div>
                 </section>
               </section>
 
-              <label class="setting-switch-row settings-fallback-row" id="fallback-row">
-                <span class="setting-switch-copy">
-                  <strong>MinerU 失败后自动切换</strong>
-                  <small id="vision-fallback-summary">仅切换到已启用「PDF 视觉解析」的接口</small>
-                </span>
-                <input id="vision-auto-fallback" class="setting-switch-input" type="checkbox" aria-describedby="vision-fallback-summary" data-action-change="templateChange148">
-                <span class="setting-switch-track"><span class="setting-switch-thumb"></span></span>
-                <span class="setting-switch-state" id="vision-fallback-state">关闭</span>
-              </label>
-
-              <div class="settings-merge-block" id="vision-api-settings" aria-labelledby="custom-api-block-title">
-                <div class="settings-subhead-row">
-                  <div class="settings-subhead">
-                    <span class="settings-section-title" id="custom-api-block-title">自定义接口</span>
-                    <span class="settings-section-note">OpenAI 兼容；可用于 PDF 视觉解析或文本翻译</span>
-                  </div>
-                  <div class="settings-subhead-actions">
+              <div class="settings-subhead-row">
+                <div class="settings-subhead">
+                  <div class="subhead-title-group">
+                    <span class="settings-section-title" id="custom-api-block-title">OpenAI 兼容接口</span>
                     <span class="settings-subhead-meta" id="vision-provider-count" role="status"></span>
                     <span class="settings-subhead-meta" id="vision-config-status" role="status"></span>
-                    <button class="action-btn quiet" id="vision-add-provider" type="button" data-action="templateClick143" aria-controls="vision-editor-card" aria-expanded="false"><span>添加接口</span></button>
                   </div>
+                  <span class="settings-section-note">可同时或分别绑定「PDF 视觉解析」与「文本翻译」，支持云端服务商与本机网关</span>
                 </div>
-
-                <div id="vision-provider-list" class="vision-provider-list"></div>
-                <div class="settings-editor vision-editor-card settings-api-editor" id="vision-editor-card" hidden aria-labelledby="vision-editor-title">
-                  <div class="settings-editor-head">
-                    <strong id="vision-editor-title">添加接口</strong>
-                  </div>
-                  <div class="settings-form settings-editor-form vision-editor-form">
-                    <input id="vision-provider-id" type="hidden">
-                    <p class="a2-managed" id="vision-managed" hidden>接入来源：Magpie → Agents → MEFinder</p>
-                    <div class="settings-field">
-                      <label for="vision-api-base">API 地址</label>
-                      <div class="vision-model-combo vision-base-combo">
-                        <input id="vision-api-base" class="settings-input settings-input--mono" type="url" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="vision-base-pop" placeholder="选择服务商，或粘贴接口地址">
-                        <button id="vision-base-toggle" class="combo-toggle" type="button" tabindex="-1" aria-label="API 地址预设" title="API 地址预设" aria-controls="vision-base-pop" aria-haspopup="listbox" aria-expanded="false" data-action="templateClick144"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
-                        <div id="vision-base-pop" class="vision-model-pop" role="listbox" aria-label="API 地址预设" hidden></div>
-                      </div>
-                    </div>
-                    <div class="settings-field">
-                      <label for="vision-api-key">API Key</label>
-                      <div class="settings-secret">
-                        <input id="vision-api-key" class="settings-input settings-input--mono" type="password" autocomplete="off" spellcheck="false" placeholder="输入 API Key">
-                        <button id="vision-key-toggle" class="settings-secret-toggle" type="button" aria-label="显示" data-action="templateClick145"><svg class="icon-eye" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10Z"/><circle cx="10" cy="10" r="2.3"/></svg><svg class="icon-eye-off" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.2 5.2A7 7 0 0 1 10 5c5 0 8 5 8 5a13 13 0 0 1-2.3 2.7M5.2 6.4A13 13 0 0 0 2 10s3 5 8 5c1.1 0 2.1-.2 3-.6M3 3l14 14"/></svg></button>
-                      </div>
-                    </div>
-                    <div class="settings-field">
-                      <label for="vision-provider-name">显示名称 <span class="settings-field-optional">（可选）</span></label>
-                      <input id="vision-provider-name" class="settings-input settings-input--sm" type="text" maxlength="80" placeholder="按地址自动生成">
-                    </div>
-                    <div class="settings-field">
-                      <label>用途与模型</label>
-                      <div class="settings-role-list">
-                        <div class="settings-role-row" data-model-role="vision">
-                          <span class="settings-role-name">PDF 视觉解析</span>
-                          <div class="settings-role-control">
-                            <div class="vision-model-combo">
-                              <input aria-label="PDF 视觉解析模型" id="vision-model" class="settings-input" type="text" maxlength="160" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="vision-model-pop" aria-describedby="vision-model-hint" placeholder="选择或输入视觉模型">
-                              <button type="button" class="combo-toggle" aria-label="选择 PDF 视觉解析模型" aria-controls="vision-model-pop" aria-haspopup="listbox" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
-                              <div role="listbox" aria-label="PDF 视觉解析模型" id="vision-model-pop" class="vision-model-pop" hidden></div>
-                            </div>
-                            <button id="vision-model-refresh" class="action-btn quiet settings-model-fetch" type="button"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h9M8 10h9M8 14h9M3.5 6h.01M3.5 10h.01M3.5 14h.01"/></svg><span class="settings-model-fetch-label">获取模型</span></button>
-                          </div>
-                          <small id="vision-model-hint" class="vision-model-hint settings-role-hint" role="status"></small>
-                        </div>
-                        <div class="settings-role-row" data-model-role="translation">
-                          <span class="settings-role-name">文本翻译</span>
-                          <div class="settings-role-control">
-                            <div class="vision-model-combo">
-                              <input aria-label="文本翻译模型" id="vision-text-model" class="settings-input" type="text" maxlength="160" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="vision-text-options" aria-describedby="vision-text-hint" placeholder="选择或输入翻译模型">
-                              <button type="button" class="combo-toggle" aria-label="选择文本翻译模型" aria-controls="vision-text-options" aria-haspopup="listbox" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
-                              <div role="listbox" aria-label="文本翻译模型" id="vision-text-options" class="vision-model-pop" hidden></div>
-                            </div>
-                            <button id="vision-fetch-text" class="action-btn quiet settings-model-fetch" type="button"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h9M8 10h9M8 14h9M3.5 6h.01M3.5 10h.01M3.5 14h.01"/></svg><span class="settings-model-fetch-label">获取模型</span></button>
-                          </div>
-                          <small id="vision-text-hint" class="vision-model-hint settings-role-hint" role="status"></small>
-                        </div>
-                      </div>
-                      <small class="settings-role-hint">填入模型即启用该用途；留空表示不使用</small>
-                    </div>
-                  </div>
-                  <div class="settings-editor-actions">
-                    <span id="vision-save-hint" class="settings-hint" role="status"></span>
-                    <button class="action-btn" id="vision-cancel-edit" type="button" data-action="closeVisionProviderEditor">取消</button>
-                    <button class="action-btn primary" id="vision-save-provider" type="button" data-action="templateClick147">保存接口</button>
-                  </div>
+                <div class="settings-subhead-actions">
+                  <button class="action-btn sm" id="vision-add-provider" type="button" data-action="templateClick143">+ 添加接口</button>
                 </div>
+              </div>
 
-                <p class="settings-footnote settings-api-note">文本翻译只使用配置了翻译模型的接口；默认接口在「文本翻译」设置里选择。<span id="api-translation-current" class="settings-api-current"></span><button class="settings-field-link settings-merge-link" id="merge-translation-link" type="button">查看文本翻译设置 →</button></p>
+              <div class="settings-merge-block" id="vision-api-settings" aria-labelledby="custom-api-block-title">
+                <div id="vision-provider-list" class="vision-provider-list ledger-card"></div>
+                <p class="settings-footnote settings-api-note">支持文本翻译的接口与模型可在上方「当前生效链路」或「文本翻译」中切换。<span id="api-translation-current" class="settings-api-current"></span><button class="settings-field-link settings-merge-link" id="merge-translation-link" type="button">去文本翻译设置 →</button></p>
               </div>
             </div>
           </section>
@@ -1107,64 +1007,95 @@
           <section class="settings-section" id="text-translation-settings" role="tabpanel" aria-labelledby="translation-settings-tab">
             <div class="settings-section-head">
               <span class="settings-section-heading-copy"><span class="settings-section-title">文本翻译</span><span class="settings-section-note">在素材库或检索详情点击「翻译」后，才会发送当前摘录</span></span>
+              <span class="settings-status" id="tr-status" role="status"></span>
             </div>
-            <div class="settings-collapse-body">
+            <div class="settings-collapse-body" id="text-translation-body">
               <div class="settings-editor translation-config">
-                <label class="setting-switch-row">
-                  <span class="setting-switch-copy"><strong id="tr-enabled-name">启用翻译</strong><small id="tr-enabled-note">译文显示在原文下方，不改动原句或页码</small></span>
-                  <input id="tr-enabled" type="checkbox" class="setting-switch-input" role="switch" aria-labelledby="tr-enabled-name" aria-describedby="tr-enabled-note" disabled>
-                  <span class="setting-switch-track" aria-hidden="true"><span class="setting-switch-thumb"></span></span>
-                  <span id="tr-enabled-label" class="setting-switch-state" aria-hidden="true">关闭</span>
-                </label>
-                <p class="settings-hint translation-feedback" id="tr-switch-status" role="status"></p>
-                <form id="tr-config" hidden>
-                  <div class="translation-fields">
-                    <div class="settings-field translation-wide" id="tr-reuse-fields">
-                      <label id="tr-provider-label">当前翻译接口</label>
-                      <div class="translation-form-row" id="tr-provider-row" role="group" aria-labelledby="tr-provider-label">
-                        <div id="tr-provider-current" class="tr-provider-current"></div>
-                        <button class="action-btn" id="tr-goto-parser" type="button">管理自定义 API</button>
+                <div class="ledger-card tr-ledger-card">
+                  <div class="tr-row tr-switch-host">
+                    <label class="setting-switch-row" for="tr-enabled">
+                      <span class="setting-switch-copy"><strong id="tr-enabled-name">启用文本翻译</strong><small id="tr-enabled-note">开启后会在文献详情与素材详情左下角显示「翻译」按钮</small></span>
+                      <input id="tr-enabled" type="checkbox" class="setting-switch-input" role="switch" aria-labelledby="tr-enabled-name" aria-describedby="tr-enabled-note" disabled>
+                      <span class="setting-switch-track" aria-hidden="true"><span class="setting-switch-thumb"></span></span>
+                      <span id="tr-enabled-label" class="setting-switch-state" aria-hidden="true">关闭</span>
+                    </label>
+                  </div>
+                  <p class="settings-hint translation-feedback" id="tr-switch-status" role="status"></p>
+                  <form id="tr-config" hidden>
+                    <div class="tr-row" id="tr-reuse-fields">
+                      <div class="tr-copy">
+                        <strong id="tr-provider-label">翻译接口</strong>
                       </div>
-                      <div class="translation-form-row" id="tr-provider-empty" hidden>
-                        <small>暂无已启用的翻译接口</small>
-                        <button class="action-btn" id="tr-switch-custom" type="button">前往添加接口</button>
+                      <div class="tr-control">
+                        <div class="tr-provider-control" id="tr-provider-row" role="group" aria-labelledby="tr-provider-label">
+                          <div class="app-select tr-provider-select" id="tr-provider-picker" data-value="">
+                            <button class="app-select-trigger" id="tr-provider-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="tr-provider-options">
+                              <span class="app-select-value" id="tr-provider-current"></span>
+                              <svg class="caret" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg>
+                            </button>
+                            <div class="app-select-menu" id="tr-provider-options" role="listbox" aria-label="翻译接口"></div>
+                          </div>
+                          <button class="action-btn form-match" id="tr-goto-parser" type="button">管理接口</button>
+                        </div>
+                        <div class="tr-provider-empty" id="tr-provider-empty" hidden>
+                          <small>暂无已启用的翻译接口</small>
+                          <button class="action-btn form-match primary" id="tr-switch-custom" type="button">添加翻译接口</button>
+                        </div>
+                        <small class="tr-field-hint" id="tr-provider-hint"></small>
                       </div>
-                      <small id="tr-provider-hint"></small>
                     </div>
-                    <div class="settings-field">
-                      <label for="tr-lang-trigger">默认目标语言</label>
-                      <div class="app-select translation-select" id="tr-lang" data-value="zh-CN">
-                        <button class="app-select-trigger" id="tr-lang-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="tr-lang-options">
-                          <span class="app-select-value">简体中文</span>
-                          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg>
-                        </button>
-                        <div class="app-select-menu" id="tr-lang-options" role="listbox" aria-label="默认目标语言">
-                          <button class="app-select-option is-selected" type="button" data-value="zh-CN">简体中文</button>
-                          <button class="app-select-option" type="button" data-value="zh-TW">繁體中文</button>
-                          <button class="app-select-option" type="button" data-value="en">English</button>
-                          <button class="app-select-option" type="button" data-value="ja">日本語</button>
-                          <button class="app-select-option" type="button" data-value="de">Deutsch</button>
+                    <div class="tr-row is-top" id="tr-model-row">
+                      <div class="tr-copy">
+                        <strong id="tr-model-label">翻译模型</strong>
+                      </div>
+                      <div class="tr-control">
+                        <div id="tr-model-picker" class="tr-model-picker" role="group" aria-labelledby="tr-model-label"></div>
+                      </div>
+                    </div>
+                    <div class="tr-row">
+                      <div class="tr-copy">
+                        <strong id="tr-lang-label">默认目标语言</strong>
+                      </div>
+                      <div class="tr-control">
+                        <div class="app-select translation-select" id="tr-lang" data-value="zh-CN">
+                          <button class="app-select-trigger is-lang" id="tr-lang-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="tr-lang-options">
+                            <span class="app-select-value">简体中文</span>
+                            <svg class="caret" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg>
+                          </button>
+                          <div class="app-select-menu" id="tr-lang-options" role="listbox" aria-label="默认目标语言">
+                            <button class="app-select-option is-selected" type="button" data-value="zh-CN">简体中文</button>
+                            <button class="app-select-option" type="button" data-value="zh-TW">繁體中文</button>
+                            <button class="app-select-option" type="button" data-value="en">English</button>
+                            <button class="app-select-option" type="button" data-value="ja">日本語</button>
+                            <button class="app-select-option" type="button" data-value="de">Deutsch</button>
+                          </div>
                         </div>
                       </div>
                     </div>
-                    <fieldset class="translation-slots">
-                      <legend>显示入口</legend>
-                      <label><input type="checkbox" id="tr-slot-materials"> 素材库详情左下角</label>
-                      <label><input type="checkbox" id="tr-slot-search"> 文献检索详情左下角</label>
-                    </fieldset>
-                  </div>
-                  <details class="translation-advanced settings-advanced">
-                    <summary><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg>高级：翻译提示词与本机缓存</summary>
-                    <label class="settings-field">系统提示词<textarea class="settings-input" id="tr-prompt" maxlength="4000" rows="4"></textarea></label>
-                    <div class="translation-form-row">
-                      <button class="action-btn" id="tr-clear-cache" type="button">清空译文缓存</button>
-                      <small id="tr-cache-count">本次会话已缓存 0 条译文</small>
+                    <div class="tr-row">
+                      <div class="tr-copy">
+                        <strong>显示入口</strong>
+                      </div>
+                      <div class="tr-control">
+                        <fieldset class="translation-slots">
+                          <legend class="visually-hidden">显示入口</legend>
+                          <label><input type="checkbox" id="tr-slot-materials"> 素材库详情</label>
+                          <label><input type="checkbox" id="tr-slot-search"> 文献检索详情</label>
+                        </fieldset>
+                      </div>
                     </div>
-                  </details>
-                  <div class="settings-editor-actions">
-                    <p class="settings-hint translation-feedback" id="tr-status" role="status"></p>
-                  </div>
-                </form>
+                    <details class="translation-advanced settings-advanced tr-adv-row">
+                      <summary><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg>系统提示词与缓存</summary>
+                      <div class="tr-adv-body">
+                        <label class="settings-field"><span class="visually-hidden">系统提示词</span><textarea class="settings-input" id="tr-prompt" maxlength="4000" rows="4"></textarea></label>
+                        <div class="tr-cache-row">
+                          <button class="action-btn sm" id="tr-clear-cache" type="button">清空译文缓存</button>
+                          <small id="tr-cache-count">已缓存 0 条</small>
+                        </div>
+                      </div>
+                    </details>
+                  </form>
+                </div>
               </div>
             </div>
           </section>
@@ -1424,6 +1355,7 @@
   </form>
 </dialog>
 <div id="toast-stack" class="toast-stack" role="status" aria-live="polite" aria-atomic="false"></div>
+<div id="api-config-modal" class="sheet-backdrop" hidden></div>
 <div id="app-dialog-backdrop" class="app-dialog-backdrop" aria-hidden="true" data-action="templateClick179">
   <div class="app-dialog" id="app-dialog" role="dialog" aria-modal="true" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-message" data-tone="info">
     <div class="app-dialog-heading">

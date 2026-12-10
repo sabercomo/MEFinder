@@ -186,6 +186,17 @@
       settleAppDialog(false);
       return;
     }
+    // 3.5 解析接口 / MinerU 统一模态框。
+    var apiModal = document.getElementById('api-config-modal');
+    if (apiModal && !apiModal.hidden) {
+      event.preventDefault();
+      if (global.MEFinder && global.MEFinder.visionProviders && typeof global.MEFinder.visionProviders.handleModalEscape === 'function') {
+        global.MEFinder.visionProviders.handleModalEscape();
+      } else {
+        apiModal.hidden = true;
+      }
+      return;
+    }
     // 4. 移除确认弹窗（移除进行中不响应 Esc，避免中止事务）。
     var removeModal = document.getElementById('remove-document-modal');
     if (removeModal && removeModal.classList.contains('open')) {

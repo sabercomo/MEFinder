@@ -57,6 +57,7 @@ from .parsers.vision_api import (
     resolve_vision_config_path,
     save_vision_policy,
     save_vision_provider,
+    test_vision_provider_draft,
     vision_config_summary,
 )
 
@@ -440,22 +441,39 @@ class ParserSettingsController:
             return 400, {"error": "MinerU 连接测试请求必须是 JSON 对象。"}
         try:
             account_id = str(payload.get("account_id") or "").strip()
+            raw_token = str(payload.get("token") or "").strip()
+            raw_api_base = str(payload.get("api_base") or "").strip()
+            if raw_api_base:
+                parsed_base = urlparse(raw_api_base)
+                if (
+                    parsed_base.scheme not in {"http", "https"}
+                    or not parsed_base.netloc
+                ):
+                    raise UserFacingError(
+                        "API 地址必须是以 http:// 或 https:// 开头的网址。"
+                    )
+            global_config = self._read_mineru_config(
+                self._resolve_mineru_config(self._paths.runtime_root)
+            )
+            api_base = raw_api_base or str(
+                global_config.get("api_base") or DEFAULT_MINERU_API_BASE
+            )
+            if raw_token:
+                token = self._normalize_mineru(raw_token)
+                result = self._test_mineru_credential(token, api_base=api_base)
+                if account_id:
+                    result["account_id"] = account_id
+                return 200, result
             if not account_id:
                 raise UserFacingError("请选择要测试的 MinerU 账号。")
             record = self._mineru_account_service.get_account(account_id)
             if not record.configured:
                 raise UserFacingError("该 MinerU 账号尚未保存有效 Token。")
-            global_config = self._read_mineru_config(
-                self._resolve_mineru_config(self._paths.runtime_root)
-            )
             result = self._test_mineru_credential(
                 self._mineru_account_service.resolve_secret(
                     f"mineru-account:{account_id}"
                 ),
-                api_base=str(
-                    global_config.get("api_base")
-                    or DEFAULT_MINERU_API_BASE
-                ),
+                api_base=api_base,
             )
             result["account_id"] = account_id
         except (UserFacingError, KeyError) as exc:
@@ -700,12 +718,14 @@ class ParserSettingsController:
         self,
         payload: Mapping[str, object],
     ) -> ParserSettingsResponse:
+        config_path = self._resolve_vision_config(self._paths.runtime_root)
         provider_id = str(payload.get("provider_id") or "").strip()
+        provider_draft = payload.get("provider")
         try:
-            result = self._test_vision_provider(
-                provider_id,
-                self._resolve_vision_config(self._paths.runtime_root),
-            )
+            if not provider_id and isinstance(provider_draft, dict):
+                result = test_vision_provider_draft(provider_draft, config_path)
+            else:
+                result = self._test_vision_provider(provider_id, config_path)
         except VisionAPIError as exc:
             return 400, {"error": str(exc)}
         return (200 if result["ok"] else 400), result

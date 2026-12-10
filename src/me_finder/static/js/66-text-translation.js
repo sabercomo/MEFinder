@@ -24,8 +24,26 @@
     return img;
   }
 
+  let draftProviderId = '';
+
+  function availableProviders() {
+    const vpList = (typeof parserStore !== 'undefined' && Array.isArray(parserStore.visionConfig?.providers))
+      ? parserStore.visionConfig.providers.filter(p => p.enabled && (p.api_base || p.managed))
+      : [];
+    const seen = new Set(vpList.map(p => p.id));
+    const extras = (saved?.providers || []).filter(p => p && !seen.has(p.id));
+    return vpList.concat(extras);
+  }
+
+  function fullProviderOf(id) {
+    if (!id) return null;
+    const all = typeof parserStore !== 'undefined' ? (parserStore.visionConfig?.providers || []) : [];
+    return all.find(p => p.id === id) || saved?.providers?.find(p => p.id === id) || null;
+  }
+
   function setPickerValue(id, value) {
     const picker = byId(id);
+    if (!picker) return;
     let selected;
     for (const option of picker.querySelectorAll('.app-select-option')) {
       const matches = option.dataset.value === value;
@@ -38,18 +56,121 @@
     if (label && selected) label.textContent = selected.textContent;
   }
 
+  async function applyTranslationModel(provider, modelId) {
+    if (!provider || !modelId || busy) return;
+    const targetId = provider.id;
+    busy = true;
+    status('正在更新翻译模型…');
+    try {
+      const mergedCustom = [...(provider.custom_models || [])];
+      if (!provider.managed && !mergedCustom.includes(modelId)) mergedCustom.push(modelId);
+      const payloadProvider = {
+        id: provider.id,
+        name: provider.name,
+        api_base: provider.api_base || '',
+        model: provider.model || '',
+        text_model: modelId,
+        api_key: '',
+        enabled: true
+      };
+      if (!provider.managed) payloadProvider.custom_models = mergedCustom;
+      const vpData = await postJSON('/api/vision-providers', {action: 'save_provider', provider: payloadProvider});
+      if (typeof parserStore !== 'undefined') parserStore.visionConfig = vpData;
+      const config = await postJSON(endpoint, {mode: 'bound', provider_id: targetId});
+      draftProviderId = '';
+      accept(config, !dirty);
+      global.MEFinder.visionProviders?.render?.();
+      status('已保存');
+    } catch (failure) {
+      status(failure.message, true);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function renderModelPicker(activeProv) {
+    const host = byId('model-picker');
+    const row = byId('model-row');
+    if (!host || !row) return;
+    if (!activeProv) {
+      row.hidden = true;
+      host.replaceChildren();
+      return;
+    }
+    row.hidden = false;
+    const vp = global.MEFinder.visionProviders;
+    if (vp?.ensureProviderCatalog && activeProv.api_base) {
+      vp.ensureProviderCatalog(activeProv, () => {
+        const stillCur = fullProviderOf(draftProviderId || saved?.provider_id || '');
+        if (stillCur && stillCur.id === activeProv.id) renderModelPicker(stillCur);
+      });
+    }
+    const cat = vp?.catalogCacheEntry?.(activeProv.id, activeProv.api_base);
+    const models = vp?.collectProviderModels
+      ? vp.collectProviderModels(activeProv, 'translation')
+      : (activeProv.text_model || activeProv.model ? [{id: activeProv.text_model || activeProv.model, tag: '当前'}] : []);
+    const selectedModel = activeProv.text_model || (saved?.provider_id === activeProv.id ? (saved?.model || '') : '') || '';
+
+    if (vp?.buildPickList) {
+      host.replaceChildren(vp.buildPickList({
+        ariaLabel: '选择翻译模型',
+        models,
+        selected: selectedModel,
+        savedRoleModel: activeProv.text_model || '',
+        allowManual: !activeProv.managed,
+        loading: !!cat?.loading,
+        fetchError: cat?.error || '',
+        emptyText: activeProv.managed ? 'Magpie 暂未返回可用模型，请确认服务或插件已开启' : '暂无已保存模型，可在下方手动输入模型名',
+        onSelect: id => applyTranslationModel(activeProv, id),
+        onApplyManual: id => applyTranslationModel(activeProv, id)
+      }));
+    } else {
+      host.replaceChildren(node('div', 'pick-empty', selectedModel || '请先前往「解析接口」加载模型'));
+    }
+  }
+
   function renderCurrentProvider() {
     if (!saved) return;
-    const provider = saved.providers.find(item => item.id === saved.provider_id);
+    const list = availableProviders();
+    const activeId = draftProviderId || saved.provider_id || '';
+    const activeProv = fullProviderOf(activeId) || (list.length ? fullProviderOf(list[0].id) : null);
     const configured = saved.configured;
-    const name = configured ? (provider?.name || '独立翻译接口')
-      : saved.provider_id ? '默认翻译接口不可用' : '未指定默认翻译接口';
-    const icon = configured && provider ? makeBrandIcon(provider.id) : null;
+    const optionsHost = byId('provider-options');
+    if (optionsHost) {
+      optionsHost.replaceChildren(...list.map(p => {
+        const sel = p.id === (activeProv?.id || '');
+        const vp = global.MEFinder.visionProviders;
+        const icon = vp?.brandAvatarNode ? vp.brandAvatarNode(p, true) : makeBrandIcon(p.id);
+        const btn = node('button', 'app-select-option' + (sel ? ' is-selected' : ''));
+        btn.type = 'button';
+        btn.dataset.value = p.id;
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(sel));
+        if (icon) btn.append(icon);
+        btn.append(node('span', '', p.name));
+        return btn;
+      }));
+      const picker = byId('provider-picker');
+      if (picker) picker.dataset.value = activeProv?.id || '';
+    }
+
+    const name = activeProv ? activeProv.name
+      : saved.provider_id ? '默认翻译接口不可用' : '选择翻译接口';
+    const vp = global.MEFinder.visionProviders;
+    const icon = activeProv ? (vp?.brandAvatarNode ? vp.brandAvatarNode(activeProv, true) : makeBrandIcon(activeProv.id)) : null;
     byId('provider-current').replaceChildren(...(icon ? [icon] : []), node('span', '', name));
-    const noProvider = !configured && !saved.providers.length;
+
+    const noProvider = !configured && !list.length;
     byId('provider-row').hidden = noProvider;
     byId('provider-empty').hidden = !noProvider;
-    byId('provider-hint').textContent = !configured && !noProvider ? '请在自定义 API 里指定一个已启用的翻译接口。' : '';
+    if (draftProviderId && activeProv && !activeProv.text_configured) {
+      byId('provider-hint').textContent = '请在下方选择一个模型作为此接口的翻译模型。';
+    } else if (!configured && !noProvider) {
+      byId('provider-hint').textContent = '请选择已绑定的翻译接口，或在下方选择一个翻译模型。';
+    } else {
+      byId('provider-hint').textContent = '';
+    }
+    renderModelPicker(noProvider ? null : activeProv);
   }
 
   function clearEntries() {
@@ -194,6 +315,20 @@
     saveChain = task.catch(() => {});
     return task;
   }
+  bindPicker('provider-picker', providerId => {
+    const prov = fullProviderOf(providerId);
+    if (!prov) return;
+    if (prov.text_configured) {
+      draftProviderId = '';
+      status('正在切换接口…');
+      setDefaultProvider(providerId)
+        .then(() => { status('已保存'); global.MEFinder.visionProviders?.render?.(); })
+        .catch(err => status(err.message, true));
+    } else {
+      draftProviderId = providerId;
+      renderCurrentProvider();
+    }
+  });
   bindPicker('lang', value => {
     setPickerValue('lang', value);
     saveDraft();
@@ -388,6 +523,15 @@
     renderCurrentProvider,
     currentProvider: () => saved?.enabled && saved.configured ? saved.provider_id : '',
     binding: () => saved && {mode: saved.mode, id: saved.provider_id, configured: saved.configured},
+    summary: () => saved ? {
+      enabled: !!saved.enabled,
+      configured: !!saved.configured,
+      mode: saved.mode || 'bound',
+      provider_id: saved.provider_id || '',
+      model: saved.model || '',
+      target_lang: saved.target_lang || 'zh-CN',
+      providers: saved.providers || []
+    } : null,
     setDefaultProvider,
   });
   load();

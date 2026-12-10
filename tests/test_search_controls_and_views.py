@@ -421,12 +421,13 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertNotIn("failed.forEach(function(err) { console.warn('import-local failed:', err.path, err.error); });\n    await runDirectoryScan();", HTML)
 
     def test_explicit_save_settings_show_unsaved_hint(self) -> None:
-        """C-02：需显式保存的设置区块（MinerU / 视觉接口）改动即提示尚未保存。"""
+        """C-02：需显式保存的设置区块（MinerU 服务地址 / 弹窗配置）改动或确认后生效。"""
 
         self.assertIn("function markSettingsSectionDirty(hintId)", HTML)
         self.assertIn("有未保存的修改，记得点保存", HTML)
         self.assertIn("mineruStatus.textContent = '有未保存的修改'", HTML)
-        self.assertIn("t.closest('#vision-editor-card')) markSettingsSectionDirty('vision-save-hint')", HTML)
+        self.assertIn("vision-save-provider", HTML)
+        self.assertIn("mineru-account-save", HTML)
 
     def test_parse_modes_sit_above_dropzone_with_progressive_failure_recovery(self) -> None:
         """恢复 0.3.8 层级，并只在失败后渐进显示视觉 API 恢复区。"""
@@ -451,13 +452,16 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("扫描只列出文件、不直接导入", HTML)
 
     def test_optional_vision_api_and_mineru_fallback_are_wired(self) -> None:
+        chain_card = HTML.index('id="active-chain-card"')
         mineru_section = HTML.index('<span class="settings-section-title" id="mineru-block-title">MinerU 云解析</span>')
-        vision_section = HTML.index('<span class="settings-section-title" id="custom-api-block-title">自定义接口</span>')
+        vision_section = HTML.index('<span class="settings-section-title" id="custom-api-block-title">OpenAI 兼容接口</span>')
+        self.assertLess(chain_card, mineru_section)
         self.assertLess(mineru_section, vision_section)
         self.assertIn('id="import-vision-provider"', HTML)
         self.assertIn('id="import-vision-provider-options"', HTML)
-        self.assertIn('id="vision-auto-fallback"', HTML)
+        self.assertIn("vision-auto-fallback", HTML)
         self.assertIn("function loadVisionProviders()", HTML)
+        self.assertIn("function renderActiveChain()", HTML)
         self.assertIn("function retryImportWithVision(id)", HTML)
         self.assertIn("function visionRetryProviderFor(q)", HTML)
         self.assertIn("var provider = host.retryProvider(Object.assign({}, q));", HTML)
@@ -471,7 +475,7 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("mineruFailed: !!job.mineru_failed", HTML)
         render_start = HTML.index("function renderVisionProviders()")
         render_end = HTML.index("async function loadVisionProviders()", render_start)
-        self.assertIn("global.MEFinder.imports.renderQueue();", HTML[render_start:render_end])
+        self.assertIn("global.MEFinder.imports?.renderQueue?.();", HTML[render_start:render_end])
         self.assertIn("fetch('/api/import-retry'", HTML)
         self.assertIn('"X-Vision-Provider-ID"', WEB_SOURCE)
         self.assertIn('"/api/vision-providers"', WEB_SOURCE)
@@ -491,19 +495,23 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         )
 
     def test_mineru_settings_support_independent_token_accounts(self) -> None:
-        self.assertIn('id="mineru-token"', HTML)
+        self.assertIn("mineru-token", HTML)
         self.assertIn('id="mineru-account-list"', HTML)
-        self.assertIn('id="mineru-account-name"', HTML)
-        self.assertIn('id="mineru-editor-card"', HTML)
-        # 账号列表 0.5.4 由表格改为行式布局（DESIGN.md §6 的行式状态呈现）
+        self.assertIn("mineru-account-name", HTML)
+        self.assertIn("mineru-expires-at", HTML)
+        self.assertIn("default90DaysIso()", HTML)
+        self.assertIn('id="api-config-modal"', HTML)
+        self.assertNotIn('id="mineru-editor-card"', HTML)
         self.assertIn("mineru-account-row", HTML)
-        self.assertIn("function showMineruEditor()", HTML)
-        self.assertIn("function hideMineruEditor()", HTML)
+        self.assertIn("function openMineruAccountModal(", HTML)
         self.assertIn('id="mineru-add-account"', HTML)
-        self.assertIn("addButton.hidden = !parserStore.mineruAccounts.length", HTML)
-        self.assertIn("if (!parserStore.mineruAccounts.length) startAddMineruAccount(false);", HTML)
-        self.assertIn("'mineru-editor-title').textContent = '添加账号'", HTML)
-        self.assertIn("document.getElementById('mineru-account-cancel').hidden = firstAccount", HTML)
+        self.assertIn("addButton.hidden = false", HTML)
+        self.assertIn("添加 MinerU 账号", HTML)
+        self.assertIn("mineru-modal-test-pill", HTML)
+        self.assertIn("mineru-account-cancel", HTML)
+        self.assertIn("mineru-modal-delete", HTML)
+        self.assertIn("mineru-remove-btn", HTML)
+        self.assertNotIn('id="mineru-account-remove"', HTML)
         self.assertIn('id="parser-provider-list"', HTML)
         self.assertIn('id="parser-stat-books"', HTML)
         self.assertIn('data-target="statistics-settings"', HTML)
@@ -523,8 +531,6 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("fetch('/api/mineru-accounts'", HTML)
         self.assertIn("fetch('/api/mineru-accounts/service'", HTML)
         self.assertIn("fetch('/api/mineru-accounts/test'", HTML)
-        self.assertIn("['删除', 'deleteMineruAccount', 'action-btn mineru-remove-btn']", HTML)
-        self.assertNotIn('id="mineru-account-remove"', HTML)
         self.assertIn('id="mineru-local-settings"', HTML)
         self.assertIn(
             '<section class="mineru-local-settings" id="mineru-local-settings">',
@@ -565,12 +571,12 @@ class SearchControlsAndViewsTests(unittest.TestCase):
             HTML.count('class="settings-control settings-actions settings-save-row"'),
             2,
         )
-        # 三处编辑卡操作条：MinerU 账号卡 + 通用本地模型卡 + 其他解析 API 卡（同一范式）。
-        parser_settings = HTML[
-            HTML.index('id="api-settings" role="tabpanel"'):
-            HTML.index('id="citation-format-settings" role="tabpanel"')
+        # 通用本地模型保留独立的卡内保存条；MinerU 账号与解析接口改用统一居中弹窗。
+        local_settings = HTML[
+            HTML.index('id="local-ocr-settings"'):
+            HTML.index('id="statistics-settings"')
         ]
-        self.assertEqual(parser_settings.count('class="settings-editor-actions"'), 3)
+        self.assertEqual(local_settings.count('class="settings-editor-actions"'), 1)
         self.assertIn(".settings-save-row > .action-btn.primary", HTML)
         self.assertIn(".settings-editor-actions > .action-btn.primary", HTML)
         self.assertIn('"/api/local-ocr"', WEB_SOURCE)
@@ -596,16 +602,14 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn('id="api-settings" role="tabpanel"', HTML)
         self.assertIn('data-target="api-settings"', HTML)
         self.assertIn("showSettingsCategory('api-settings')", HTML)
-        # MinerU 与自定义接口仍保留各自的内部 id（查找、脏标记和滚动定位依赖它们），
-        # 但已不是独立的一级设置页。
+        self.assertIn('id="active-chain-card"', HTML)
         self.assertIn('id="mineru-api-settings"', HTML)
         self.assertIn('id="vision-api-settings"', HTML)
         self.assertNotIn('data-target="mineru-api-settings"', HTML)
         self.assertNotIn('data-target="vision-api-settings"', HTML)
         self.assertIn("function showSettingsCategory(sectionId)", HTML)
-        self.assertIn('class="setting-switch-row settings-fallback-row"', HTML)
-        self.assertIn('id="vision-fallback-summary"', HTML)
-        self.assertIn('data-action-change="templateChange148"', HTML)
+        self.assertIn("'chain-row'", HTML)
+        self.assertIn("actionChange: 'toggleHeroFallback'", HTML)
         self.assertIn("function setVisionAutoFallback(enabled)", HTML)
         self.assertNotIn('id="vision-default-provider"', HTML)
         self.assertNotIn('class="vision-default-select-wrap"', HTML)
@@ -615,18 +619,20 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         policy_end = HTML.index("/* ═══ Import ═══ */", policy_start)
         policy_script = HTML[policy_start:policy_end]
         self.assertNotIn("default_provider_id", policy_script)
-        self.assertIn("toggle.disabled = true", policy_script)
-        self.assertIn("toggle.checked = previous", policy_script)
+        self.assertIn("if (toggle) toggle.disabled = true;", policy_script)
+        self.assertIn("toggle.checked = previous;", policy_script)
 
     def test_vision_models_can_be_discovered_or_entered_manually(self) -> None:
-        self.assertIn('id="vision-model"', HTML)
-        self.assertIn('id="vision-model-pop"', HTML)
-        self.assertIn('id="vision-model-refresh"', HTML)
-        self.assertIn('data-model-role="vision"', HTML)
-        self.assertIn('data-model-role="translation"', HTML)
-        self.assertIn('class="settings-role-row" data-model-role="vision"', HTML)
-        self.assertIn('class="settings-role-row" data-model-role="translation"', HTML)
-        self.assertIn('填入模型即启用该用途；留空表示不使用', HTML)
+        self.assertIn("id: 'vision-model'", HTML)
+        self.assertIn("id: 'vision-model-pop'", HTML)
+        self.assertIn("id: 'vision-model-refresh'", HTML)
+        self.assertIn("id: 'vision-text-options'", HTML)
+        self.assertIn("id: 'vision-fetch-text'", HTML)
+        self.assertIn("data: {modelRole: 'vision'}", HTML)
+        self.assertIn("data: {modelRole: 'translation'}", HTML)
+        self.assertIn("id: 'role-vision-enabled'", HTML)
+        self.assertIn("id: 'role-translation-enabled'", HTML)
+        self.assertIn("function buildPickList(cfg)", HTML)
         self.assertNotIn('id="use-vision"', HTML)
         self.assertNotIn('id="use-translation"', HTML)
         self.assertNotIn('id="vision-provider-enabled"', HTML)

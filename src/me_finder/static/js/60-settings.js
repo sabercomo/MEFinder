@@ -857,6 +857,9 @@
     global.renderAlignmentEmbeddingModel();
     global.renderAlignmentModelComponent(settingsStore.alignmentModelComponent);
     global.MEFinder.imports.renderPdfParseMode();
+    if (global.MEFinder.visionProviders && typeof global.MEFinder.visionProviders.renderActiveChain === 'function') {
+      global.MEFinder.visionProviders.renderActiveChain();
+    }
     renderDocumentExportMode();
     renderCitationStylePreferences();
     settingsStore.scanDirectories = Array.isArray(data.scan_directories) ? data.scan_directories : [];
@@ -1071,6 +1074,9 @@
     renderPdfOpenMode();
     renderReaderLineMode();
     global.MEFinder.imports.renderPdfParseMode();
+    if (global.MEFinder.visionProviders && typeof global.MEFinder.visionProviders.renderActiveChain === 'function') {
+      global.MEFinder.visionProviders.renderActiveChain();
+    }
     renderDocumentExportMode();
     renderCitationStylePreferences();
     global.MEFinder.imports.syncOnlineAutoMatchControl();

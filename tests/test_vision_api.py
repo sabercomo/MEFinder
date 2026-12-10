@@ -998,6 +998,95 @@ class VisionAPIParserTests(unittest.TestCase):
                 json.dumps(public_summary, ensure_ascii=False),
             )
 
+    def test_custom_models_and_selected_provider_priority_persist(self) -> None:
+        from src.me_finder.parsers.vision_api import test_vision_provider_draft
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = root / "config" / "vision_api.local.json"
+            save_vision_provider(
+                {
+                    "id": "p1",
+                    "name": "First",
+                    "api_base": "http://127.0.0.1:8000/v1",
+                    "model": "vl-one",
+                    "custom_models": ["vl-one", "custom-alpha", "vl-one", " "],
+                },
+                config_path,
+            )
+            save_vision_provider(
+                {
+                    "id": "p2",
+                    "name": "Second",
+                    "api_base": "http://127.0.0.1:8001/v1",
+                    "model": "vl-two",
+                },
+                config_path,
+            )
+            policy_summary = save_vision_policy(
+                {"auto_fallback_from_mineru": True, "provider_id": "p2"},
+                config_path,
+            )
+            self.assertEqual(policy_summary["selected_provider_id"], "p2")
+            self.assertEqual(policy_summary["default_provider_id"], "p1")
+            loaded = load_vision_provider(None, config_path)
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded.provider_id, "p2")
+
+            first = next(
+                item for item in policy_summary["providers"] if item["id"] == "p1"
+            )
+            self.assertEqual(first["custom_models"], ["vl-one", "custom-alpha"])
+
+            # Managed Magpie provider must not accept arbitrary custom_models.
+            bridge = root / "magpie.json"
+            bridge.write_text(
+                json.dumps(
+                    {
+                        "base_url": "http://127.0.0.1:3425/v1",
+                        "api_key": "mkey",
+                        "models": [{"id": "auto/vl", "images": True}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(
+                os.environ, {"ME_FINDER_MAGPIE_CONNECTION": str(bridge)}
+            ):
+                managed_summary = save_vision_provider(
+                    {
+                        "id": "magpie-agent",
+                        "name": "Magpie",
+                        "model": "auto/vl",
+                        "custom_models": ["unauthorized-manual-model"],
+                    },
+                    config_path,
+                )
+            magpie_row = next(
+                item
+                for item in managed_summary["providers"]
+                if item["id"] == "magpie-agent"
+            )
+            self.assertEqual(magpie_row["custom_models"], [])
+
+            # Draft test validates unsaved config without mutating persisted config.
+            with patch(
+                "src.me_finder.parsers.vision_api.OpenAICompatibleVisionClient",
+            ) as client_cls:
+                client_cls.return_value.test_connection.return_value = "OK"
+                res = test_vision_provider_draft(
+                    {
+                        "name": "Unsaved",
+                        "api_base": "https://example.com/v1",
+                        "api_key": "draft-secret",
+                        "model": "qwen-vl-max",
+                    },
+                    config_path,
+                )
+            client_cls.return_value.test_connection.assert_called_once()
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["checks"]["vision"]["model"], "qwen-vl-max")
+
 
 if __name__ == "__main__":
     unittest.main()

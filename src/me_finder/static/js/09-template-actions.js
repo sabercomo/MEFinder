@@ -100,11 +100,6 @@
   MEFinderActions.registerInline('templateClick103', function(event, target) { MEFinder.parserRuntime.startEditMineruService(); });
   MEFinderActions.registerInline('templateClick104', function(event, target) { saveMineruServiceAddress(); });
   MEFinderActions.registerInline('templateClick105', function(event, target) { MEFinder.parserRuntime.cancelEditMineruService(); });
-  MEFinderActions.registerInline('templateClick106', function(event, target) { toggleMineruSecret('mineru-token','mineru-token-toggle'); });
-  MEFinderActions.registerInline('templateClick107', function(event, target) { openMineruTokenPage(); });
-  MEFinderActions.registerInline('templateClick109', function(event, target) { testMineruConnection(document.getElementById('mineru-account-id').value, this); });
-  MEFinderActions.registerInline('templateClick110', function(event, target) { closeMineruAccountDialog(); });
-  MEFinderActions.registerInline('templateClick111', function(event, target) { saveMineruConfig(event); });
   MEFinderActions.registerInline('templateClick112', function(event, target) { loadLocalOCRConfig(); });
   MEFinderActions.registerInline('templateClick113', function(event, target) { manageLocalOCRComponent('ndlocr-lite','install',this); });
   MEFinderActions.registerInline('templateClick114', function(event, target) { manageLocalOCRComponent('ndlocr-lite','validate',this); });
@@ -121,10 +116,6 @@
   MEFinderActions.registerInline('templateClick141', function(event, target) { saveGeneralModel(); });
   MEFinderActions.registerInline('templateClick142', function(event, target) { loadParserStatistics(); });
   MEFinderActions.registerInline('templateClick143', function(event, target) { startAddVisionProvider(); });
-  MEFinderActions.registerInline('templateClick144', function(event, target) { toggleVisionBaseList(event); });
-  MEFinderActions.registerInline('templateClick145', function(event, target) { toggleMineruSecret('vision-api-key','vision-key-toggle'); });
-  MEFinderActions.registerInline('templateClick147', function(event, target) { saveVisionProvider(); });
-  MEFinderActions.registerInline('templateChange148', function(event, target) { setVisionAutoFallback(this.checked); });
   MEFinderActions.registerInline('templateChange149', function(event, target) { setCitationStyleEnabled(this.value,this.checked); });
   MEFinderActions.registerInline('templateInput150', function(event, target) { setOnlineAutoMatchThreshold(this.value); });
   MEFinderActions.registerInline('templateClick151', function(event, target) { setLibDefaultLanguage(this); });

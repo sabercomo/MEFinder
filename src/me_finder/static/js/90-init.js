@@ -42,33 +42,12 @@ document.addEventListener('input', function(event) {
       mineruStatus.className = 'settings-subhead-meta is-warning';
       mineruStatus.textContent = '有未保存的修改';
     }
-  } else if (t.closest('#vision-editor-card')) markSettingsSectionDirty('vision-save-hint');
+  }
 });
 (function initVisionEditor() {
   var visionProviders = MEFinder.visionProviders;
   visionProviders.initGatewayPresets();
   MEFinder.parserRuntime.initGeneralModelGatewayPicker();
-  var base = document.getElementById('vision-api-base');
-  var key = document.getElementById('vision-api-key');
-  var name = document.getElementById('vision-provider-name');
-  var basePop = document.getElementById('vision-base-pop');
-  if (base) {
-    base.addEventListener('change', visionProviders.invalidateModels);
-    base.addEventListener('input', visionProviders.handleBaseInput);
-    base.addEventListener('focus', visionProviders.openBasePopup);
-    base.addEventListener('keydown', visionProviders.baseKeydown);
-  }
-  if (basePop) basePop.addEventListener('mousedown', function(event) {
-    event.preventDefault();
-    var item = event.target.closest('.vision-base-item');
-    if (item) visionProviders.pickBase(item.getAttribute('data-base'));
-  });
-  if (key) key.addEventListener('change', visionProviders.invalidateModels);
-  if (name) name.addEventListener('input', visionProviders.updateEditorHead);
-  document.addEventListener('click', function(event) {
-    var combo = event.target.closest('.vision-model-combo');
-    if (!combo || !combo.querySelector('#vision-api-base')) visionProviders.closeBasePopup();
-  });
 })();
 (function initImportVisionMenuPositioning() {
   var scroller = document.querySelector('#page-import .import-content');

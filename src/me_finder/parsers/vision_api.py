@@ -6,8 +6,6 @@ public summary helpers never return API keys.
 
 from __future__ import annotations
 
-import json
-import os
 import re
 import time
 import uuid
@@ -43,15 +41,25 @@ from .openai_compatible import (
 )
 
 
+from .vision_work_manifest import (
+    VISION_PARSER_VERSION,
+    VISION_RENDER_LONGEST_EDGE,
+    VISION_RENDER_MAX_SCALE,
+    VISION_RENDER_MIN_SCALE,
+    atomic_write_json_list,
+    load_valid_vision_page_checkpoint,
+    new_vision_work_manifest,
+    normalize_vision_work_pages,
+    relative_to_root,
+    vision_parse_options,
+    vision_progress_payload,
+)
+
+
 DEFAULT_VISION_CONFIG_PATH = Path("config/vision_api.local.json")
 DEFAULT_VISION_RESULT_DIR = Path("corpus/processed/vision/results")
 DEFAULT_VISION_MANIFEST_DIR = Path("corpus/processed/vision/manifests")
 DEFAULT_VISION_WORK_MANIFEST_DIR = DEFAULT_VISION_MANIFEST_DIR / "work"
-VISION_PARSER_VERSION = "openai-compatible-vision-v2"
-VISION_PROMPT_VERSION = "literal-transcription-v1"
-VISION_RENDER_LONGEST_EDGE = 1800
-VISION_RENDER_MIN_SCALE = 1.0
-VISION_RENDER_MAX_SCALE = 2.0
 MAX_PROVIDER_COUNT = 12
 ProgressCallback = Callable[[Dict[str, object]], None]
 
@@ -60,20 +68,45 @@ def read_vision_config_data(path: Path = DEFAULT_VISION_CONFIG_PATH) -> Dict[str
     return registry_data(Path(path))
 
 
+def _normalize_custom_models(raw_models: object, *extra_models: object) -> list[str]:
+    """Return unique printable custom model IDs in insertion order."""
+    candidates: list[object] = list(raw_models) if isinstance(raw_models, list) else []
+    candidates.extend(extra_models)
+    seen: set[str] = set()
+    normalized: list[str] = []
+    for item in candidates:
+        if not isinstance(item, str):
+            continue
+        model_id = item.strip()
+        if not model_id or len(model_id) > 160 or not model_id.isprintable() or model_id in seen:
+            continue
+        seen.add(model_id)
+        normalized.append(model_id)
+        if len(normalized) >= 100:
+            break
+    return normalized
+
+
 def _provider_summary(provider: Mapping[str, object]) -> Dict[str, object]:
     api_key = str(provider.get("api_key") or "").strip()
+    managed = provider.get("managed") == "magpie"
+    model = str(provider.get("model") or "")
+    text_model = str(provider.get("text_model") or "")
     return {
         "id": str(provider.get("id") or ""),
         "name": str(provider.get("name") or "未命名接口"),
         "api_type": "openai_compatible",
         "api_base": str(provider.get("api_base") or ""),
-        "model": str(provider.get("model") or ""),
+        "model": model,
         "enabled": bool(provider.get("enabled", True)),
-        "managed": provider.get("managed") == "magpie",
-        "text_model": str(provider.get("text_model") or ""),
+        "managed": managed,
+        "text_model": text_model,
         "text_configured": role_available(provider, translation=True),
         "configured": role_available(provider),
         "has_api_key": bool(api_key),
+        "custom_models": [] if managed else _normalize_custom_models(
+            provider.get("custom_models"), model, text_model
+        ),
     }
 
 
@@ -91,10 +124,15 @@ def vision_config_summary(
         for item in providers
         if item.get("configured") and item.get("enabled")
     ]
+    saved_selected = str(data.get("selected_provider_id") or "").strip()
     default_provider_id = configured_ids[0] if configured_ids else ""
+    selected_provider_id = (
+        saved_selected if saved_selected in configured_ids else default_provider_id
+    )
     return {
         "providers": providers,
         "default_provider_id": default_provider_id or None,
+        "selected_provider_id": selected_provider_id or None,
         "auto_fallback_from_mineru": bool(
             data.get("auto_fallback_from_mineru") and default_provider_id
         ),
@@ -177,13 +215,21 @@ def save_vision_provider(
             if field == "model" and not catalog[choice]:
                 raise VisionAPIError(f"{choice} 不支持图像输入，不能用于 PDF 视觉解析。")
         existing.pop("_discovered", None)
+        existing.pop("custom_models", None)
         data.pop("magpie_hidden", None)
     else:
         api_base = validated_url(updates.get("api_base"))
         api_key = api_key or stored_key_for_base(existing, api_base)
         if len(api_key) > 8192:
             raise VisionAPIError("API Key 过长。")
-        existing.update(api_base=api_base, api_key=api_key)
+        if "custom_models" in updates and not isinstance(updates.get("custom_models"), list):
+            raise VisionAPIError("自定义模型列表无效。")
+        base_custom = updates["custom_models"] if "custom_models" in updates else existing.get("custom_models", [])
+        existing.update(
+            api_base=api_base,
+            api_key=api_key,
+            custom_models=_normalize_custom_models(base_custom, model, text_model),
+        )
     existing.update(
         {
             "id": provider_id,
@@ -198,6 +244,9 @@ def save_vision_provider(
     data["providers"] = providers
     eligible_ids = _eligible_provider_ids(providers)
     data["default_provider_id"] = eligible_ids[0] if eligible_ids else None
+    saved_selected = str(data.get("selected_provider_id") or "").strip()
+    if saved_selected and saved_selected not in eligible_ids:
+        data.pop("selected_provider_id", None)
     if not eligible_ids or not previously_eligible_ids:
         data["auto_fallback_from_mineru"] = False
     write_registry(Path(path), data)
@@ -223,6 +272,9 @@ def delete_vision_provider(
     data["providers"] = providers
     eligible_ids = _eligible_provider_ids(providers)
     data["default_provider_id"] = eligible_ids[0] if eligible_ids else None
+    saved_selected = str(data.get("selected_provider_id") or "").strip()
+    if saved_selected and saved_selected not in eligible_ids:
+        data.pop("selected_provider_id", None)
     if not eligible_ids:
         data["auto_fallback_from_mineru"] = False
     write_registry(Path(path), data)
@@ -234,16 +286,35 @@ def save_vision_policy(
     path: Path = DEFAULT_VISION_CONFIG_PATH,
 ) -> Dict[str, object]:
     data = read_vision_config_data(path)
-    raw_auto_fallback = updates.get("auto_fallback_from_mineru")
-    if not isinstance(raw_auto_fallback, bool):
+    if "auto_fallback_from_mineru" in updates:
+        raw_auto_fallback = updates.get("auto_fallback_from_mineru")
+        if not isinstance(raw_auto_fallback, bool):
+            raise VisionAPIError("自动切换设置必须是布尔值。")
+        auto_fallback = raw_auto_fallback
+    elif "provider_id" in updates:
+        auto_fallback = bool(data.get("auto_fallback_from_mineru"))
+    else:
         raise VisionAPIError("自动切换设置必须是布尔值。")
-    auto_fallback = raw_auto_fallback
+
     provider_ids = _eligible_provider_ids(data.get("providers"))
     provider_id = provider_ids[0] if provider_ids else ""
+    if "provider_id" in updates:
+        requested = str(updates.get("provider_id") or "").strip()
+        if requested:
+            _validated_provider_id(requested)
+            if requested not in provider_ids:
+                raise VisionAPIError("所选视觉接口不可用或尚未配置。")
+            data["selected_provider_id"] = requested
+        else:
+            data.pop("selected_provider_id", None)
+    else:
+        saved_selected = str(data.get("selected_provider_id") or "").strip()
+        if saved_selected and saved_selected not in provider_ids:
+            data.pop("selected_provider_id", None)
     if auto_fallback and not provider_id:
         raise VisionAPIError("开启自动切换前，请先添加并启用一个解析接口。")
     data["default_provider_id"] = provider_id or None
-    data["auto_fallback_from_mineru"] = auto_fallback
+    data["auto_fallback_from_mineru"] = bool(auto_fallback and provider_id)
     write_registry(Path(path), data)
     return vision_config_summary(Path(path))
 
@@ -259,7 +330,12 @@ def load_vision_provider(
     ]
     if not requested:
         eligible_ids = _eligible_provider_ids(providers)
-        requested = eligible_ids[0] if eligible_ids else ""
+        saved_selected = str(data.get("selected_provider_id") or "").strip()
+        requested = (
+            saved_selected
+            if saved_selected in eligible_ids
+            else (eligible_ids[0] if eligible_ids else "")
+        )
     # The general local model keeps its own one-record config beside this file;
     # route the reserved id there so the whole downstream vision path is shared.
     if requested == GENERAL_MODEL_PROVIDER_ID:
@@ -299,36 +375,52 @@ def default_fallback_provider(
         return None
 
 
+def _lookup_existing_provider(
+    provider_id: str, config_path: Path
+) -> Mapping[str, object]:
+    if not provider_id:
+        return {}
+    data = read_vision_config_data(config_path)
+    return next(
+        (
+            item
+            for item in data.get("providers", [])
+            if isinstance(item, dict) and str(item.get("id") or "") == provider_id
+        ),
+        {},
+    )
+
+
+def _resolve_draft_connection(
+    provider: Mapping[str, object],
+    config_path: Path,
+    *,
+    default_name: str,
+    missing_key_message: str,
+) -> tuple[str, Mapping[str, object], str, str, str, bool]:
+    provider_id = _validated_provider_id(provider.get("id"), allow_empty=True)
+    existing = _lookup_existing_provider(provider_id, config_path)
+    api_base = validated_url(provider.get("api_base") or existing.get("api_base"))
+    api_key = str(provider.get("api_key") or "").strip() or stored_key_for_base(existing, api_base)
+    name = str(provider.get("name") or existing.get("name") or default_name).strip()[:80] or default_name
+    if not credential_ready(api_base, api_key):
+        raise VisionAPIError(missing_key_message)
+    if len(api_key) > 8192:
+        raise VisionAPIError("API Key 过长。")
+    return provider_id, existing, api_base, api_key, name, bool(existing.get("use_env_proxy"))
+
+
 def _model_discovery_credentials(
     provider: Mapping[str, object],
     config_path: Path,
 ) -> tuple[str, str, str, bool]:
-    provider_id = _validated_provider_id(provider.get("id"), allow_empty=True)
-    existing: Mapping[str, object] = {}
-    if provider_id:
-        data = read_vision_config_data(config_path)
-        existing = next(
-            (
-                item
-                for item in data.get("providers", [])
-                if isinstance(item, dict)
-                and str(item.get("id") or "") == provider_id
-            ),
-            {},
-        )
-    api_base = validated_url(provider.get("api_base") or existing.get("api_base"))
-    api_key = str(provider.get("api_key") or "").strip() or stored_key_for_base(existing, api_base)
-    name = str(provider.get("name") or existing.get("name") or "该接口").strip()
-    if not credential_ready(api_base, api_key):
-        raise VisionAPIError("请先填写 API Key，再获取模型列表。")
-    if len(api_key) > 8192:
-        raise VisionAPIError("API Key 过长。")
-    return (
-        api_base,
-        api_key,
-        name[:80] or "该接口",
-        bool(existing.get("use_env_proxy")),
+    _pid, _existing, api_base, api_key, name, use_env_proxy = _resolve_draft_connection(
+        provider,
+        config_path,
+        default_name="该接口",
+        missing_key_message="请先填写 API Key，再获取模型列表。",
     )
+    return api_base, api_key, name, use_env_proxy
 
 
 def discover_vision_models(
@@ -360,6 +452,49 @@ def discover_vision_models(
     )
 
 
+def _probe_role_configs(
+    provider_id: str,
+    provider_name: str,
+    roles: Sequence[tuple[str, str, str, VisionProviderConfig | None, str | None]],
+) -> Dict[str, object]:
+    """Run non-redirecting probes for one or both bound provider roles."""
+    started = time.monotonic()
+    checks: Dict[str, Dict[str, object]] = {}
+    failures: list[str] = []
+    for role, model, label, config, resolution_error in roles:
+        result: Dict[str, object] = {"model": model}
+        if resolution_error is not None or config is None:
+            result.update(ok=False, error=resolution_error or "所选接口尚未配置此用途。")
+            failures.append(f"{label}：{result['error']}")
+            checks[role] = result
+            continue
+        try:
+            result["model"] = config.model
+            client = OpenAICompatibleVisionClient(config, allow_redirects=False)
+            reply = (
+                client.test_connection()
+                if role == "vision"
+                else client.complete_text("Reply OK.", "Connection test.")
+            )
+            result.update(ok=True, response_preview=reply[:80])
+        except VisionAPIError as exc:
+            result.update(ok=False, error=str(exc))
+            failures.append(f"{label}：{exc}")
+        checks[role] = result
+
+    primary = next(iter(checks.values()))
+    return {
+        "ok": not failures,
+        "provider_id": provider_id,
+        "provider_name": provider_name,
+        "model": primary["model"],
+        "response_preview": primary.get("response_preview", ""),
+        "checks": checks,
+        "latency_ms": round((time.monotonic() - started) * 1000),
+        **({"error": "；".join(failures)} if failures else {}),
+    }
+
+
 def test_vision_provider(
     provider_id: str,
     config_path: Path = DEFAULT_VISION_CONFIG_PATH,
@@ -368,225 +503,65 @@ def test_vision_provider(
     row = next((p for p in vision_config_summary(config_path)["providers"] if p["id"] == provider_id), None)
     if not row or not row["enabled"] or not (row["model"] or row["text_model"]):
         raise VisionAPIError("请先启用接口并绑定要检测的模型。")
-    started = time.monotonic()
-    checks = {}
-    failures = []
+    roles = []
     for role, model, label in (("vision", row["model"], "视觉解析"), ("translation", row["text_model"], "文本翻译")):
         if not model:
             continue
-        result = {"model": model}
         try:
             config = bound_provider(config_path, provider_id, translation=role == "translation")
-            result["model"] = config.model
-            client = OpenAICompatibleVisionClient(config, allow_redirects=False)
-            reply = client.test_connection() if role == "vision" else client.complete_text("Reply OK.", "Connection test.")
-            result.update(ok=True, response_preview=reply[:80])
+            roles.append((role, model, label, config, None))
         except VisionAPIError as exc:
-            result.update(ok=False, error=str(exc))
-            failures.append(f"{label}：{exc}")
-        checks[role] = result
-
-    # Legacy single-model callers keep their model/preview; A2 consumes checks.
-    primary = next(iter(checks.values()))
-    return {
-        "ok": not failures, "provider_id": row["id"], "provider_name": row["name"],
-        "model": primary["model"], "response_preview": primary.get("response_preview", ""),
-        "checks": checks, "latency_ms": round((time.monotonic() - started) * 1000),
-        **({"error": "；".join(failures)} if failures else {}),
-    }
+            roles.append((role, model, label, None, str(exc)))
+    return _probe_role_configs(str(row["id"]), str(row["name"]), roles)
 
 
-def _atomic_write_json_list(path: Path, payload: Sequence[Mapping[str, object]]) -> Path:
-    """Atomically publish the list format consumed by ``pdf_extractors``."""
-
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-            encoder = json.JSONEncoder(
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            handle.write("[")
-            for index, item in enumerate(payload):
-                if index:
-                    handle.write(",")
-                for chunk in encoder.iterencode(item):
-                    handle.write(chunk)
-            handle.write("]\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(path)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
-    return path
-
-
-def _vision_parse_options(provider: VisionProviderConfig) -> Dict[str, object]:
-    """Options whose changes make old page checkpoints unsafe to reuse."""
-
-    return {
-        "provider_id": provider.provider_id,
-        "api_base": provider.api_base,
-        "model": provider.model,
-        "parser_version": VISION_PARSER_VERSION,
-        "prompt_version": VISION_PROMPT_VERSION,
-        "render_longest_edge": VISION_RENDER_LONGEST_EDGE,
-        "render_min_scale": VISION_RENDER_MIN_SCALE,
-        "render_max_scale": VISION_RENDER_MAX_SCALE,
-    }
-
-
-def _relative_to_root(path: Path, root: Path) -> str:
-    try:
-        return str(Path(path).resolve().relative_to(Path(root).resolve()))
-    except ValueError:
-        return str(Path(path).resolve())
-
-
-def _new_vision_work_manifest(
-    *,
-    root: Path,
-    pdf_path: Path,
-    source_file_id: str,
-    provider: VisionProviderConfig,
-    file_hash: str,
-    total_pages: int,
-    parse_options: Mapping[str, object],
-    parse_options_fingerprint: str,
-    task_id: str,
-    result_dir: Path,
+def test_vision_provider_draft(
+    provider: Mapping[str, object],
+    config_path: Path = DEFAULT_VISION_CONFIG_PATH,
 ) -> Dict[str, object]:
-    pages: list[Dict[str, object]] = []
-    for page_idx in range(total_pages):
-        pages.append(
-            {
-                "page_number": page_idx + 1,
-                "page_idx": page_idx,
-                "status": "pending",
-                "attempts": 0,
-                "checkpoint": _relative_to_root(
-                    result_dir / "pages" / f"page-{page_idx + 1:06d}.json",
-                    root,
-                ),
-            }
+    """Probe unsaved/edited provider draft credentials without persisting changes."""
+    provider_id = _validated_provider_id(provider.get("id"), allow_empty=True)
+    existing = _lookup_existing_provider(provider_id, config_path)
+    managed = existing.get("managed") == "magpie" or provider_id == MAGPIE_ID
+    name = str(provider.get("name") or existing.get("name") or "未命名接口").strip()[:80] or "未命名接口"
+    model = str(provider.get("model") or "").strip()
+    text_model = str(provider.get("text_model") or "").strip()
+    if len(model) > 160 or (model and not model.isprintable()):
+        raise VisionAPIError("视觉模型名称无效。")
+    if len(text_model) > 160 or (text_model and not text_model.isprintable()):
+        raise VisionAPIError("翻译模型名称无效。")
+    if not model and not text_model:
+        raise VisionAPIError("请至少填写视觉解析模型或文本翻译模型。")
+    if managed:
+        if not existing.get("api_base"):
+            raise VisionAPIError("Magpie 已断开，请重新接入后再检测。")
+        api_base = validated_url(existing.get("api_base"))
+        api_key = str(existing.get("api_key") or "")
+        catalog = existing.get("available_models", {})
+        use_env_proxy = bool(existing.get("use_env_proxy"))
+    else:
+        _pid, existing, api_base, api_key, name, use_env_proxy = _resolve_draft_connection(
+            provider, config_path, default_name="未命名接口", missing_key_message="请先填写 API Key。"
         )
-    manifest: Dict[str, object] = {
-        "api": "openai_compatible_vision",
-        "parser": "openai_compatible",
-        "parser_version": VISION_PARSER_VERSION,
-        "pdf_path": str(pdf_path),
-        "file_name": pdf_path.name,
-        "file_hash": file_hash,
-        "data_id_prefix": source_file_id,
-        "total_pages": total_pages,
-        "provider_id": provider.provider_id,
-        "provider_name": provider.name,
-        "model": provider.model,
-        "parse_options": dict(parse_options),
-        "parse_options_fingerprint": parse_options_fingerprint,
-        "task_id": task_id,
-        "result_dir": _relative_to_root(result_dir, root),
-        "created_at": utc_now_iso(),
-        "resume_count": 0,
-        "pages": pages,
-    }
-    return refresh_manifest_progress(manifest, units=pages)
+        catalog = {}
 
-
-def _normalize_vision_work_pages(
-    manifest: Dict[str, object],
-    *,
-    root: Path,
-    result_dir: Path,
-    total_pages: int,
-) -> list[Dict[str, object]]:
-    existing = {
-        int(item.get("page_idx")): dict(item)
-        for item in manifest.get("pages", [])
-        if isinstance(item, dict)
-        and isinstance(item.get("page_idx"), int)
-        and 0 <= int(item["page_idx"]) < total_pages
-    }
-    pages: list[Dict[str, object]] = []
-    for page_idx in range(total_pages):
-        item = existing.get(page_idx, {})
-        status = str(item.get("status") or "pending").lower()
-        if status == "running":
-            status = "interrupted"
-        try:
-            attempts = max(0, int(item.get("attempts") or 0))
-        except (TypeError, ValueError):
-            attempts = 0
-        normalized: Dict[str, object] = {
-            **item,
-            "page_number": page_idx + 1,
-            "page_idx": page_idx,
-            "status": status,
-            "attempts": attempts,
-            "checkpoint": _relative_to_root(
-                result_dir / "pages" / f"page-{page_idx + 1:06d}.json",
-                root,
-            ),
-        }
-        pages.append(normalized)
-    manifest["pages"] = pages
-    return pages
-
-
-def _load_valid_vision_page_checkpoint(
-    path: Path,
-    *,
-    page_idx: int,
-    file_hash: str,
-    provider: VisionProviderConfig,
-    parse_options_fingerprint: str,
-) -> Optional[Dict[str, object]]:
-    try:
-        checkpoint = load_json_object(path)
-    except Exception:
-        return None
-    if checkpoint is None:
-        return None
-    if not (
-        checkpoint.get("type") == "text"
-        and isinstance(checkpoint.get("text"), str)
-        and checkpoint.get("parser") == "openai_compatible"
-        and checkpoint.get("page_idx") == page_idx
-        and checkpoint.get("file_hash") == file_hash
-        and checkpoint.get("provider_id") == provider.provider_id
-        and checkpoint.get("model") == provider.model
-        and checkpoint.get("parse_options_fingerprint")
-        == parse_options_fingerprint
-    ):
-        return None
-    return checkpoint
-
-
-def _vision_progress_payload(
-    manifest: Mapping[str, object],
-    *,
-    provider: VisionProviderConfig,
-    page: Optional[int] = None,
-    page_status: Optional[str] = None,
-) -> Dict[str, object]:
-    summary = resume_summary(manifest)
-    payload: Dict[str, object] = {
-        "phase": "vision_processing",
-        "completed": summary["completed_page_count"],
-        "total": summary["total_pages"],
-        "provider_id": provider.provider_id,
-        "provider_name": provider.name,
-        "resume": summary,
-    }
-    if page is not None:
-        payload["page"] = page
-    if page_status:
-        payload["page_status"] = page_status
-    return payload
+    roles = []
+    for role, chosen_model, label in (("vision", model, "视觉解析"), ("translation", text_model, "文本翻译")):
+        if not chosen_model:
+            continue
+        if managed and (chosen_model not in catalog or (role == "vision" and not catalog[chosen_model])):
+            err = (
+                f"Magpie 未向 MEFinder 开放模型 {chosen_model}。"
+                if chosen_model not in catalog
+                else f"{chosen_model} 不支持图像输入，不能用于 PDF 视觉解析。"
+            )
+            roles.append((role, chosen_model, label, None, err))
+            continue
+        config = VisionProviderConfig(
+            provider_id or "draft", name, api_base, api_key, chosen_model, use_env_proxy=use_env_proxy
+        )
+        roles.append((role, chosen_model, label, config, None))
+    return _probe_role_configs(provider_id or "draft", name, roles)
 
 
 def parse_pdf_with_vision_provider(
@@ -609,7 +584,7 @@ def parse_pdf_with_vision_provider(
     provider = load_vision_provider(provider_id, config_path)
     client = OpenAICompatibleVisionClient(provider)
     file_hash = sha256_file(pdf_path)
-    parse_options = _vision_parse_options(provider)
+    parse_options = vision_parse_options(provider)
     parse_fingerprint = options_fingerprint(parse_options)
     task_id = (
         f"{file_hash[:16]}-{provider.provider_id}-{parse_fingerprint}"
@@ -666,7 +641,7 @@ def parse_pdf_with_vision_provider(
             quarantine_corrupt_manifest(work_manifest_path)
             manifest = None
         if manifest is None:
-            manifest = _new_vision_work_manifest(
+            manifest = new_vision_work_manifest(
                 root=root,
                 pdf_path=pdf_path,
                 source_file_id=source_file_id,
@@ -682,7 +657,7 @@ def parse_pdf_with_vision_provider(
             manifest["resume_count"] = int(manifest.get("resume_count") or 0) + 1
             manifest.pop("halt_reason", None)
 
-        pages = _normalize_vision_work_pages(
+        pages = normalize_vision_work_pages(
             manifest,
             root=root,
             result_dir=result_dir,
@@ -692,7 +667,7 @@ def parse_pdf_with_vision_provider(
         for item in pages:
             page_idx = int(item["page_idx"])
             checkpoint_path = page_dir / f"page-{page_idx + 1:06d}.json"
-            checkpoint = _load_valid_vision_page_checkpoint(
+            checkpoint = load_valid_vision_page_checkpoint(
                 checkpoint_path,
                 page_idx=page_idx,
                 file_hash=file_hash,
@@ -703,7 +678,7 @@ def parse_pdf_with_vision_provider(
                 checkpoints[page_idx] = checkpoint
                 item["status"] = "completed"
                 item.pop("error", None)
-                item["checkpoint"] = _relative_to_root(checkpoint_path, root)
+                item["checkpoint"] = relative_to_root(checkpoint_path, root)
             elif str(item.get("status") or "").lower() == "completed":
                 item["status"] = "interrupted"
                 item["error"] = "页面检查点缺失或损坏，需要重新解析。"
@@ -711,7 +686,7 @@ def parse_pdf_with_vision_provider(
         refresh_manifest_progress(manifest, units=pages)
         atomic_write_json(work_manifest_path, manifest)
         if on_progress:
-            on_progress(_vision_progress_payload(manifest, provider=provider))
+            on_progress(vision_progress_payload(manifest, provider=provider))
 
         fatal_page_error: Optional[str] = None
         for page_index in range(total):
@@ -725,7 +700,7 @@ def parse_pdf_with_vision_provider(
             atomic_write_json(work_manifest_path, manifest)
             if on_progress:
                 on_progress(
-                    _vision_progress_payload(
+                    vision_progress_payload(
                         manifest,
                         provider=provider,
                         page=page_index + 1,
@@ -763,7 +738,7 @@ def parse_pdf_with_vision_provider(
                 atomic_write_json(checkpoint_path, checkpoint)
                 checkpoints[page_index] = checkpoint
                 item["status"] = "completed"
-                item["checkpoint"] = _relative_to_root(checkpoint_path, root)
+                item["checkpoint"] = relative_to_root(checkpoint_path, root)
                 item.pop("error", None)
             except Exception as exc:
                 item["status"] = "failed"
@@ -778,7 +753,7 @@ def parse_pdf_with_vision_provider(
             atomic_write_json(work_manifest_path, manifest)
             if on_progress:
                 on_progress(
-                    _vision_progress_payload(
+                    vision_progress_payload(
                         manifest,
                         provider=provider,
                         page=page_index + 1,
@@ -807,7 +782,7 @@ def parse_pdf_with_vision_provider(
         )
 
     content = [checkpoints[index] for index in range(int(manifest["total_pages"]))]
-    _atomic_write_json_list(result_dir / "content_list.json", content)
+    atomic_write_json_list(result_dir / "content_list.json", content)
     atomic_write_json(
         result_dir / "layout.json",
         {
@@ -835,7 +810,7 @@ def parse_pdf_with_vision_provider(
         "parser": "openai_compatible",
         "parser_version": VISION_PARSER_VERSION,
         "parse_options_fingerprint": parse_fingerprint,
-        "work_manifest": _relative_to_root(work_manifest_path, root),
+        "work_manifest": relative_to_root(work_manifest_path, root),
         **resume_summary(manifest, manifest_path=work_manifest_path),
         "segments": [
             {

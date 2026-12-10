@@ -100,8 +100,9 @@ let appDialogPreviousFocus = null;
 const parserStore = {
   mineruConfigLoaded: false,
   visionConfigLoaded: false,
-  visionConfig: {providers: [], default_provider_id: null, auto_fallback_from_mineru: false},
+  visionConfig: {providers: [], default_provider_id: null, selected_provider_id: null, auto_fallback_from_mineru: false},
   visionTestResults: {},
+  visionModelCatalogs: {},
   mineruAccounts: [],
   // 本会话内「测试连接」的结果（account_id -> 'ok' | 'failed'）。后端账号摘要
   // 不带 last_checked_at，跨会话无从判断，因此只在本会话陈述刚测到的结论。

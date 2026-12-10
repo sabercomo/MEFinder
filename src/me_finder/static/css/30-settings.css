@@ -1613,6 +1613,7 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
   gap: 12px;
   margin-top: 6px;
 }
+.settings-editor-form .settings-field > .settings-field-aside[hidden] { display: none; }
 .settings-editor-form .settings-field > .settings-field-aside > small { margin: 0; }
 .settings-field-link {
   color: var(--accent);

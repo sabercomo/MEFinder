@@ -28,7 +28,7 @@
     ['glm', 'zhipu-color.svg'], ['gpt', 'openai.svg'], ['gemini', 'gemini-color.svg'],
     ['claude', 'claude-color.svg'], ['grok', 'grok.svg'], ['groq', 'groq.svg']
   ];
-  const MONO_DARK = {'openai.svg': 'a2-mono-dark', 'grok.svg': 'a2-mono-dark', 'groq.svg': 'a2-mono-dark'};
+  const MONO_DARK = {'openai.svg': 'a2-mono-dark', 'grok.svg': 'a2-mono-dark', 'groq.svg': 'a2-mono-dark', 'mineru.svg': 'a2-mono-dark'};
   const AVATAR_CLS = {...MONO_DARK, 'magpie.png': 'a2-magpie'};
   const BADGE_CLS = {...MONO_DARK, 'kimi-color.svg': 'a2-kimi', 'openrouter-color.svg': 'a2-openrouter'};
   const ROLE_LABELS = {vision: '视觉解析', translation: '文本翻译'};
@@ -36,6 +36,12 @@
   const basePop = {open: false, active: -1, flat: [], showAll: false};
   const rolePickers = [];
   let gatewayRules = [], importQuery = '', writePending = false, writeRevision = 0, visionNameAutoValue = '';
+  let activeModalCancel = null;
+  let activeModalBack = null;
+  let activeModalEnter = null;
+  let activeModalRestoreFocus = null;
+  let activePopoverClose = null;
+  let activeChainSerial = 0;
 
   const byId = id => document.getElementById(id);
   const valOf = id => byId(id).value.trim();
@@ -98,7 +104,9 @@
   }
 
   function applyAvatar(node, provider, iconClsMap) {
-    const brand = visionBrandFromBase(provider.api_base);
+    const brand = provider.managed
+      ? {name: provider.name || 'Magpie', icon: 'magpie.png'}
+      : visionBrandFromBase(provider.api_base);
     if (brand?.icon) {
       node.classList.add('has-icon');
       node.style.background = brand.iconBg || '';
@@ -123,106 +131,359 @@
     return icon ? {src: '/static/brands/' + icon, cls: BADGE_CLS[icon] || ''} : null;
   }
 
-  /* ── Base URL 常见服务商下拉 ── */
-  function hideVisionPop(pop, input) {
-    pop.hidden = true;
-    pop.replaceChildren();
-    if (input) input.setAttribute('aria-expanded', 'false');
+  function isLoopbackBase(apiBase) {
+    try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(apiBase).hostname); } catch { return false; }
   }
 
-  function revealVisionPop(pop, input) {
-    pop.hidden = false;
-    if (input) input.setAttribute('aria-expanded', 'true');
-    pop.querySelector('.vision-model-item.active')?.scrollIntoView({block: 'nearest'});
+  function defaultVisionProviderName(apiBase, currentName, autoNameValue) {
+    const clean = String(currentName || '').trim();
+    if (clean && clean !== autoNameValue) return clean;
+    return visionBrandFromBase(apiBase)?.name || visionHostLabel(apiBase) || '自定义接口';
   }
 
-  function renderVisionBasePop() {
-    const pop = byId('vision-base-pop'), input = byId('vision-api-base'), toggle = byId('vision-base-toggle');
-    if (!pop) return;
-    const q = input ? input.value.trim().toLowerCase() : '';
-    const presets = gatewayRules.concat(VISION_BRAND_RULES.filter(r => r.base));
-    basePop.flat = (!q || basePop.showAll || presets.some(r => r.base.toLowerCase() === q))
-      ? presets : presets.filter(r => r.name.toLowerCase().includes(q) || r.base.toLowerCase().includes(q));
-    if (!basePop.open || !basePop.flat.length) {
-      hideVisionPop(pop, input);
-      input?.removeAttribute('aria-activedescendant');
-      return setToggle(toggle, false);
+  function brandAvatarNode(provider, small = false) {
+    if (provider && provider.isMineru) {
+      return el('span', small ? 'mini-brand' : 'brand-avatar', null, null, brandImg('mineru.svg', 'a2-mono-dark'));
     }
-    setToggle(toggle, true);
-    pop.replaceChildren();
-    let group;
-    const current = input.value.trim();
-    basePop.flat.forEach((rule, i) => {
-      const label = rule.gateway ? '本机网关' : '常见服务商';
-      if (!group || group.getAttribute('aria-label') !== label) {
-        group = el('div', '', null, {attrs: {role: 'group', 'aria-label': label}},
-          el('div', 'vision-model-group', label, {attrs: {'aria-hidden': 'true'}}));
-        pop.appendChild(group);
+    const managed = !!(provider && provider.managed);
+    const brand = managed
+      ? {name: provider.name || 'Magpie', icon: 'magpie.png', iconBg: ''}
+      : visionBrandFromBase(provider?.api_base || '');
+    if (small) {
+      if (brand?.icon) {
+        const extra = BADGE_CLS[brand.icon] ? ' ' + BADGE_CLS[brand.icon] : '';
+        return el('span', 'mini-brand' + extra, null, null, brandImg(brand.icon, BADGE_CLS[brand.icon] || ''));
       }
-      const cls = `vision-model-item vision-base-item${i === basePop.active ? ' active' : ''}${rule.gateway ? ' vision-gateway-item' : ''}`;
-      group.appendChild(el('div', cls, null, {
-        id: 'vision-base-option-' + i, data: {base: rule.base},
-        attrs: {role: 'option', 'aria-selected': rule.base === current}
-      },
-        (!rule.gateway || rule.icon) && visionAvatarNode({api_base: rule.base, name: rule.name}, 'vision-avatar-sm'),
-        el('span', 'vision-base-name', rule.name),
-        el('span', 'vision-base-url', rule.gateway ? rule.base : stripScheme(rule.base))));
+      const ch = ((provider?.name || brand?.name || '?').trim()[0] || '?').toUpperCase();
+      return el('span', 'mini-brand', ch, {style: `background:${brand?.color || colorOf(ch)};color:var(--accent-contrast);font-size:10px;font-weight:700`});
+    }
+    if (brand?.icon) {
+      const darkPlate = brand.iconBg ? ' is-dark-plate' : '';
+      return el('span', 'brand-avatar' + darkPlate, null, brand.iconBg ? {style: `background:${brand.iconBg}`} : null,
+        brandImg(brand.icon, AVATAR_CLS[brand.icon] || ''));
+    }
+    const name = (provider?.name || brand?.name || '').trim();
+    const ch = (name[0] || '?').toUpperCase();
+    return el('span', 'brand-avatar', ch, {style: `background:${brand?.color || colorOf(name || '?')};color:var(--accent-contrast)`});
+  }
+
+  function statusPillNode(label, tone = '') {
+    return el('span', 'status-pill' + (tone ? ' ' + tone : ''), null, null,
+      el('span', 'status-dot', null, {attrs: {'aria-hidden': 'true'}}),
+      label);
+  }
+
+  function eyeToggleButton(inputId, btnId) {
+    const eyeOn = svgEl([
+      'M1.5 10s3.2-5 8.5-5 8.5 5 8.5 5-3.2 5-8.5 5-8.5-5-8.5-5Z',
+      'M10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z'
+    ], 'icon-eye');
+    const eyeOff = svgEl([
+      'm3 3 14 14',
+      'M8.5 5.2A8.8 8.8 0 0 1 10 5c5.3 0 8.5 5 8.5 5a14.4 14.4 0 0 1-3 3.4',
+      'M6.2 6.5C3.5 8 1.5 10 1.5 10s3.2 5 8.5 5c1.5 0 2.9-.3 4-.9'
+    ], 'icon-eye-off');
+    const btn = el('button', 'action-btn sm settings-secret-toggle', null, {
+      id: btnId, type: 'button', attrs: {'aria-label': '显示'}
+    }, eyeOn, eyeOff);
+    btn.addEventListener('click', () => {
+      const inp = byId(inputId);
+      if (!inp) return;
+      const visible = inp.type === 'text';
+      inp.type = visible ? 'password' : 'text';
+      btn.classList.toggle('is-visible', !visible);
+      btn.setAttribute('aria-label', visible ? '显示' : '隐藏');
     });
-    if (basePop.active >= 0) input.setAttribute('aria-activedescendant', 'vision-base-option-' + basePop.active);
-    else input.removeAttribute('aria-activedescendant');
-    revealVisionPop(pop, input);
+    return btn;
   }
 
-  function openVisionBasePop() {
-    if (byId('vision-api-base').readOnly) return;
-    rolePickers.forEach(p => p.close());
-    basePop.open = true;
-    renderVisionBasePop();
+  /* ── Shared Modal Host (#api-config-modal) & Radio Pick-List ── */
+  function openSheetModal(options) {
+    const modal = byId('api-config-modal');
+    if (!modal) return null;
+    const wasHidden = modal.hidden !== false;
+    if (wasHidden) {
+      activeModalRestoreFocus = options.restoreFocus !== undefined ? options.restoreFocus : document.activeElement;
+      modal.classList.add('is-entering');
+    } else {
+      modal.classList.remove('is-entering');
+    }
+    activeModalCancel = options.onClose || null;
+    activeModalBack = options.onBack || null;
+    activeModalEnter = options.onEnter || null;
+    activePopoverClose = options.closePopovers || null;
+
+    const titleId = options.titleId || 'api-modal-title';
+    const backBtn = options.onBack
+      ? el('button', 'sheet-back-btn', null, {id: 'p-ed-back', type: 'button', attrs: {'aria-label': '返回上一步'}},
+          svgEl(['m12 5-5 5 5 5', 'M7 10h8']))
+      : null;
+    if (backBtn) backBtn.addEventListener('click', () => { if (!writePending) options.onBack(); });
+
+    const closeBtn = el('button', 'sheet-close', null, {type: 'button', attrs: {'aria-label': '关闭'}},
+      svgEl(['m5 5 10 10', 'M15 5 5 15']));
+    closeBtn.addEventListener('click', () => { if (!writePending && options.onClose) options.onClose(); });
+
+    const titleRow = el('div', 'sheet-head-title-row', null, null,
+      el('strong', '', options.title || '', {id: titleId}),
+      options.badge && el('span', options.badge.cls || 'tier-badge', options.badge.text));
+
+    const headCopy = el('div', 'entity-copy', null, null,
+      titleRow,
+      options.subtitle && el('div', 'entity-meta-line', options.subtitle));
+
+    const head = el('div', 'sheet-head', null, null,
+      el('div', 'sheet-head-id', null, null, backBtn, options.avatar, headCopy),
+      closeBtn);
+
+    const body = el('div', 'sheet-body', null, null, ...(options.bodyNodes || []).filter(Boolean));
+    const hasFooter = (options.footerLeft && options.footerLeft.length) || (options.footerRight && options.footerRight.length);
+    const footer = hasFooter
+      ? el('div', 'sheet-footer', null, null,
+          el('div', 'sheet-footer-left', null, null, ...(options.footerLeft || []).filter(Boolean)),
+          el('div', 'sheet-footer-right', null, null, ...(options.footerRight || []).filter(Boolean)))
+      : null;
+
+    const box = el('div', 'sheet-box' + (options.compact ? ' is-compact' : ''), null, {
+      attrs: {role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId}
+    }, head, body, footer);
+
+    modal.replaceChildren(box);
+    modal.hidden = false;
+    if (options.initialFocus) setTimeout(() => focusQuiet(options.initialFocus), 0);
+    return box;
   }
 
-  function closeVisionBasePop() {
-    if (!basePop.open) return;
-    Object.assign(basePop, {open: false, active: -1, showAll: false});
-    renderVisionBasePop();
+  function closeSheetModal(options = {}) {
+    activeChainSerial += 1;
+    const modal = byId('api-config-modal');
+    if (modal) {
+      modal.hidden = true;
+      modal.classList.remove('is-entering');
+      modal.replaceChildren();
+    }
+    const target = activeModalRestoreFocus;
+    activeModalCancel = null;
+    activeModalBack = null;
+    activeModalEnter = null;
+    activeModalRestoreFocus = null;
+    activePopoverClose = null;
+    if (options.restoreFocus !== false && target && document.body.contains(target)) {
+      focusQuiet(target);
+    }
+  }
+
+  function handleModalEscape() {
+    if (activePopoverClose && activePopoverClose()) return true;
+    if (writePending) return true;
+    if (activeModalBack) { activeModalBack(); return true; }
+    if (activeModalCancel) { activeModalCancel(); return true; }
+    closeSheetModal({restoreFocus: true});
+    return true;
+  }
+
+  const modalHostEl = typeof document !== 'undefined' ? byId('api-config-modal') : null;
+  if (modalHostEl) {
+    modalHostEl.addEventListener('click', e => {
+      if (e.target === modalHostEl && !writePending) {
+        if (activePopoverClose && activePopoverClose()) return;
+        handleModalEscape();
+        return;
+      }
+      if (!e.target.closest('.preset-wrap, #chain-provider-select, .vision-model-combo')) {
+        if (activePopoverClose) activePopoverClose();
+      }
+    });
+    modalHostEl.addEventListener('keydown', e => {
+      if (e.isComposing || e.defaultPrevented) return;
+      if (e.key === 'Enter' && activeModalEnter) activeModalEnter(e);
+    });
+  }
+
+  function catalogCacheEntry(providerId, apiBase) {
+    const cache = parserStore.visionModelCatalogs || (parserStore.visionModelCatalogs = {});
+    const entry = cache[providerId];
+    const sig = trimSlash(apiBase || '');
+    return entry && entry.sig === sig ? entry : null;
+  }
+
+  async function ensureProviderCatalog(p, onUpdated) {
+    if (!p || !p.id || !p.api_base) return null;
+    if (!p.managed && !isLoopbackBase(p.api_base)) return null;
+    const sig = trimSlash(p.api_base);
+    const cache = parserStore.visionModelCatalogs || (parserStore.visionModelCatalogs = {});
+    const existing = cache[p.id];
+    if (existing && existing.sig === sig && (existing.loading || existing.fetchedOnce)) return existing;
+    const entry = {sig, models: existing?.sig === sig ? existing.models : [], loading: true, error: '', fetchedOnce: false};
+    cache[p.id] = entry;
+    try {
+      const resp = await MEFinderApi.fetch('/api/vision-providers/models', jsonPost({
+        provider: {id: p.id, name: p.name, api_base: p.api_base}
+      }));
+      const data = await resp.json();
+      if (!resp.ok || data.error) throw new Error(data.error || '读取模型失败');
+      entry.models = (data.models || []).filter(m => m && typeof m.id === 'string' && m.id.trim())
+        .sort((a, b) => a.id.localeCompare(b.id, undefined, {sensitivity: 'base'}));
+      entry.error = '';
+    } catch (err) {
+      entry.error = err.message || '读取失败';
+    } finally {
+      entry.loading = false;
+      entry.fetchedOnce = true;
+      if (typeof onUpdated === 'function') onUpdated(entry);
+    }
+    return entry;
+  }
+
+  function collectProviderModels(p, role, extraCustomModels = []) {
+    if (!p) return [];
+    const seen = new Set();
+    const out = [];
+    const primarySaved = role === 'vision' ? (p.model || '') : (p.text_model || '');
+    const catalog = catalogCacheEntry(p.id, p.api_base);
+    const catMap = new Map((catalog?.models || []).map(m => [m.id, m]));
+
+    const pushId = (id, tagOverride) => {
+      const clean = String(id || '').trim();
+      if (!clean || seen.has(clean)) return;
+      const meta = catMap.get(clean);
+      if (role === 'vision' && meta && meta.supports_images === false) return;
+      seen.add(clean);
+      let tag = tagOverride || '';
+      if (!tag && clean === primarySaved) tag = '当前';
+      if (!tag && role === 'translation' && meta && meta.supports_images === false) tag = '仅文本';
+      out.push({id: clean, tag, supports_images: meta ? meta.supports_images : undefined});
+    };
+
+    if (primarySaved) pushId(primarySaved, '当前');
+    if (Array.isArray(p.custom_models)) p.custom_models.forEach(m => pushId(m));
+    if (Array.isArray(extraCustomModels)) extraCustomModels.forEach(m => pushId(m));
+    if (catalog?.models) catalog.models.forEach(m => pushId(m.id));
+    return out;
+  }
+
+  function buildPickList(cfg) {
+    const wrap = el('div', 'pick-wrap');
+    const items = Array.isArray(cfg.models) ? cfg.models : [];
+    const list = el('div', 'pick-list', null, {attrs: {role: 'radiogroup', 'aria-label': cfg.ariaLabel || '模型列表'}});
+    if (!items.length) {
+      const msg = cfg.loading ? '正在读取可用模型…'
+        : cfg.fetchError ? `未能读取模型列表（${cfg.fetchError}）`
+        : (cfg.emptyText || '暂无可选模型');
+      list.appendChild(el('div', 'pick-empty', msg));
+    } else {
+      items.forEach(item => {
+        const selected = item.id === cfg.selected;
+        const opt = el('button', 'pick-option' + (selected ? ' is-selected' : ''), null, {
+          type: 'button',
+          data: {model: item.id},
+          attrs: {role: 'radio', 'aria-checked': String(selected)}
+        },
+          el('span', 'pick-radio', null, {attrs: {'aria-hidden': 'true'}}),
+          el('span', 'pick-name', item.id),
+          item.tag && el('span', 'pick-tag', item.tag));
+        opt.addEventListener('click', () => cfg.onSelect && cfg.onSelect(item.id));
+        opt.addEventListener('keydown', e => {
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+          e.preventDefault();
+          const all = Array.from(list.querySelectorAll('.pick-option'));
+          const idx = all.indexOf(opt);
+          const next = all[wrapIndex(idx, e.key === 'ArrowDown' ? 1 : -1, all.length)];
+          if (next) {
+            focusQuiet(next);
+            cfg.onSelect && cfg.onSelect(next.dataset.model);
+          }
+        });
+        list.appendChild(opt);
+      });
+    }
+    wrap.appendChild(list);
+
+    if (cfg.allowManual !== false) {
+      const bar = el('div', 'pick-manual-bar');
+      let manualOpen = !!cfg.manualOpen;
+      const toggle = el('button', 'pick-manual-toggle', manualOpen ? '收起手动输入' : '手动输入模型名', {type: 'button'});
+      const row = el('div', 'pick-manual', null, {hidden: !manualOpen});
+      const input = el('input', 'settings-input settings-input--mono', null, {
+        type: 'text', placeholder: cfg.manualPlaceholder || '输入模型 ID（如 qwen-vl-max / gpt-4o）',
+        attrs: {spellcheck: 'false', 'aria-label': '手动输入模型名'}
+      });
+      const applyBtn = el('button', 'action-btn sm', '应用', {type: 'button'});
+      const submitManual = () => {
+        const v = input.value.trim();
+        if (!v) { focusQuiet(input); return; }
+        input.value = '';
+        manualOpen = false;
+        row.hidden = true;
+        toggle.textContent = '手动输入模型名';
+        if (cfg.onApplyManual) cfg.onApplyManual(v);
+      };
+      toggle.addEventListener('click', () => {
+        manualOpen = !manualOpen;
+        row.hidden = !manualOpen;
+        toggle.textContent = manualOpen ? '收起手动输入' : '手动输入模型名';
+        if (manualOpen) focusQuiet(input);
+      });
+      applyBtn.addEventListener('click', submitManual);
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); submitManual(); }
+      });
+      row.append(input, applyBtn);
+      bar.append(toggle, row);
+      wrap.appendChild(bar);
+    }
+    return wrap;
+  }
+
+  /* ── Layer 2 Base URL 常见服务商悬浮层 ── */
+  function presetItemIcon(rule) {
+    if (rule.gateway && !rule.icon) {
+      return el('span', 'brand-avatar', 'CC', {style: 'font-size:11px'});
+    }
+    return brandAvatarNode({name: rule.name, api_base: rule.base, managed: rule.icon === 'magpie.png'});
+  }
+
+  function renderPresetPopover(pop, input, onPick) {
+    const q = (input.value || '').trim().toLowerCase();
+    const presets = gatewayRules.concat(VISION_BRAND_RULES.filter(r => r.base));
+    pop.replaceChildren();
+    let curGroup = '';
+    presets.forEach(rule => {
+      const label = rule.gateway ? '本机网关' : '常见服务商';
+      if (label !== curGroup) {
+        curGroup = label;
+        pop.appendChild(el('div', 'preset-group-label', label));
+      }
+      const btn = el('button', 'preset-option' + (trimSlash(rule.base).toLowerCase() === q ? ' is-selected' : ''), null, {
+        type: 'button', data: {base: rule.base}, attrs: {role: 'option'}
+      },
+        presetItemIcon(rule),
+        el('span', 'preset-name', rule.name),
+        el('span', 'preset-url', rule.gateway ? rule.base : stripScheme(rule.base)));
+      btn.addEventListener('click', () => onPick(rule.base));
+      pop.appendChild(btn);
+    });
   }
 
   function toggleVisionBaseList(event) {
     event?.stopPropagation();
-    if (basePop.open && basePop.showAll) return closeVisionBasePop();
-    Object.assign(basePop, {showAll: true, active: -1});
-    openVisionBasePop();
-    byId('vision-api-base')?.focus();
+    const toggle = byId('vision-base-toggle'), pop = byId('vision-base-pop'), input = byId('vision-api-base');
+    if (!toggle || !pop || !input || input.readOnly) return;
+    const willOpen = pop.hidden;
+    if (willOpen) renderPresetPopover(pop, input, base => {
+      input.value = base || '';
+      pop.hidden = true;
+      setToggle(toggle, false);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      input.dispatchEvent(new Event('change', {bubbles: true}));
+      focusQuiet(input);
+    });
+    pop.hidden = !willOpen;
+    setToggle(toggle, willOpen);
   }
 
-  function pickVisionBase(base) {
-    const input = byId('vision-api-base');
-    if (input) input.value = base || '';
-    closeVisionBasePop();
-    invalidateVisionModels();
-    markSettingsSectionDirty('vision-save-hint');
-    input?.focus();
-  }
-
-  function visionBaseKeydown(event) {
-    if (event.key === 'Escape' && basePop.open) { event.preventDefault(); return closeVisionBasePop(); }
-    if (byId('vision-api-base').readOnly) return;
-    if (!basePop.open) {
-      if (event.key === 'ArrowDown') { event.preventDefault(); openVisionBasePop(); }
-      return;
-    }
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (!basePop.flat.length) return;
-      basePop.active = wrapIndex(basePop.active, event.key === 'ArrowDown' ? 1 : -1, basePop.flat.length);
-      renderVisionBasePop();
-    } else if (event.key === 'Enter' && basePop.active >= 0 && basePop.active < basePop.flat.length) {
-      event.preventDefault();
-      pickVisionBase(basePop.flat[basePop.active].base);
-    }
-  }
-
-  /* ── 角色模型选择器（视觉解析 / 文本翻译） ── */
-  function bindRoleModelPicker(fields) {
+  /* ── Layer 2 角色模型选择器（视觉解析 / 文本翻译） ── */
+  function bindRoleModelPicker(fields, getDraftProvider, onDirty) {
     const visual = fields.dataset.modelRole === 'vision';
     const roleLabel = visual ? ROLE_LABELS.vision : ROLE_LABELS.translation;
     const input = fields.querySelector('[role=combobox]');
@@ -233,17 +494,23 @@
     const hint = fields.querySelector('[role=status]');
     let catalog = [], matches = [], active = -1, serial = 0, wantsMenu = false;
 
-    const feedback = (msg, tone = '') => { hint.textContent = msg; hint.className = 'vision-model-hint settings-role-hint' + (tone ? ' ' + tone : ''); };
+    const existingCached = (() => {
+      const draft = getDraftProvider();
+      return draft.id ? catalogCacheEntry(draft.id, draft.api_base) : null;
+    })();
+    if (existingCached?.models?.length) catalog = existingCached.models.slice();
+
+    const feedback = (msg, tone = '') => { hint.textContent = msg; hint.className = 'vision-model-hint' + (tone ? ' ' + tone : ''); };
     const setOpen = open => { menu.hidden = !open; input.setAttribute('aria-expanded', String(open)); setToggle(arrow, open); };
     const setBusy = busy => { refresh.disabled = busy; refreshLabel.textContent = busy ? '获取中…' : '获取模型'; };
     const close = () => { wantsMenu = false; active = -1; setOpen(false); input.removeAttribute('aria-activedescendant'); menu.replaceChildren(); };
-    const pick = id => { input.value = id; focusQuiet(input); close(); markSettingsSectionDirty('vision-save-hint'); };
+    const pick = id => { input.value = id; focusQuiet(input); close(); if (onDirty) onDirty(); };
     const reset = msg => { ++serial; catalog = []; close(); setBusy(false); feedback(msg); };
-    const ensureFetch = () => { if (!refresh.disabled) fetchModels(); };
 
     function render(query = '') {
       if (fields.hidden) return;
-      closeVisionBasePop();
+      const basePopEl = byId('vision-base-pop'), baseToggle = byId('vision-base-toggle');
+      if (basePopEl && !basePopEl.hidden) { basePopEl.hidden = true; setToggle(baseToggle, false); }
       wantsMenu = true;
       active = -1;
       input.removeAttribute('aria-activedescendant');
@@ -268,18 +535,18 @@
     }
 
     async function fetchModels() {
-      const provider = {id: valOf('vision-provider-id'), name: valOf('vision-provider-name'), api_base: valOf('vision-api-base'), api_key: valOf('vision-api-key')};
-      const managed = byId('vision-api-base').readOnly;
+      const provider = getDraftProvider();
+      const managed = !!provider.managed;
       reset('');
       if (managed && !provider.api_base) return feedback('Magpie 已断开，请重新接入后再获取模型', 'is-error');
       if (!provider.api_base || !visionDraftHasUsableKey(provider)) {
         return feedback(!provider.api_base ? '请先填写 API 地址' : '请先填写 API Key', 'is-error');
       }
       const req = serial;
-      focusQuiet(input); // Disabling a focused refresh button would blur the picker.
+      focusQuiet(input);
       wantsMenu = true;
       setBusy(true);
-      feedback('正在读取接口可用模型…', 'is-loading');
+      feedback('正在读取接口可用模型…');
       try {
         const resp = await MEFinderApi.fetch('/api/vision-providers/models', jsonPost({provider}));
         const data = await resp.json();
@@ -287,7 +554,11 @@
         if (!resp.ok || data.error) throw new Error(data.error || '获取模型失败');
         catalog = (data.models || []).filter(m => m && typeof m.id === 'string' && m.id.trim())
           .sort((a, b) => a.id.localeCompare(b.id, undefined, {sensitivity: 'base'}));
-        feedback(catalog.length ? `已获取 ${catalog.length} 个模型` : '接口未返回模型，请手动填写模型名');
+        if (provider.id) {
+          const cache = parserStore.visionModelCatalogs || (parserStore.visionModelCatalogs = {});
+          cache[provider.id] = {sig: trimSlash(provider.api_base), models: catalog.slice(), loading: false, error: '', fetchedOnce: true};
+        }
+        feedback(catalog.length ? `已获取 ${catalog.length} 个模型` : '接口未返回模型，可手动填写模型名');
         if (wantsMenu && catalog.length && !fields.hidden) { focusQuiet(input); render(); }
       } catch (err) {
         if (req === serial) feedback(err.message + '；仍可手动填写模型名称', 'is-error');
@@ -300,7 +571,7 @@
     arrow.addEventListener('mousedown', e => e.preventDefault());
     arrow.addEventListener('click', () => {
       if (!menu.hidden) return close();
-      if (!catalog.length) return ensureFetch();
+      if (!catalog.length) { if (!refresh.disabled) fetchModels(); return; }
       focusQuiet(input);
       render();
     });
@@ -308,11 +579,11 @@
     input.addEventListener('input', () => render(input.value));
     input.addEventListener('keydown', e => {
       if (e.isComposing) return;
-      if (e.key === 'Escape' && wantsMenu) { e.preventDefault(); return close(); }
-      if (e.key === 'Enter' && !menu.hidden) { e.preventDefault(); return active !== -1 ? pick(matches[active].id) : close(); }
+      if (e.key === 'Escape' && wantsMenu) { e.preventDefault(); e.stopPropagation(); return close(); }
+      if (e.key === 'Enter' && !menu.hidden) { e.preventDefault(); e.stopPropagation(); return active !== -1 ? pick(matches[active].id) : close(); }
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       e.preventDefault();
-      if (!catalog.length) return ensureFetch();
+      if (!catalog.length) { if (!refresh.disabled) fetchModels(); return; }
       if (menu.hidden) render();
       if (!matches.length) return;
       if (active !== -1) menu.children[active].classList.remove('active');
@@ -323,17 +594,13 @@
       input.setAttribute('aria-activedescendant', opt.id);
       opt.scrollIntoView({block: 'nearest'});
     });
-    menu.addEventListener('mousedown', e => e.preventDefault()); // WKWebView: keep input focus until click.
+    menu.addEventListener('mousedown', e => e.preventDefault());
     menu.addEventListener('click', e => { const opt = e.target.closest('[role=option]'); if (opt) pick(opt.dataset.model); });
-    document.addEventListener('pointerdown', e => !fields.contains(e.target) && close());
-    fields.addEventListener('focusout', e => !fields.contains(e.relatedTarget) && close());
-    return {reset, close};
+    return {reset, close, isOpen: () => !menu.hidden};
   }
 
-  const invalidateVisionModels = () => rolePickers.forEach(p => p.reset(''));
-
   function visionDraftHasUsableKey(provider) {
-    try { if (['localhost', '127.0.0.1', '[::1]'].includes(new URL(provider.api_base).hostname)) return true; } catch {}
+    if (isLoopbackBase(provider.api_base)) return true;
     if (provider.api_key) return true;
     const saved = provider.id && findProvider(provider.id);
     return !!(saved?.has_api_key && saved.api_base === trimSlash(provider.api_base));
@@ -415,7 +682,7 @@
     const preferFailed = !!(panel && !panel.hidden && container.dataset.userSelected !== 'true');
     syncProviderSelect(
       RECOVERY_SELECT, configuredVisionProviders(),
-      job?.retryProviderId || parserStore.visionConfig.default_provider_id || '',
+      job?.retryProviderId || parserStore.visionConfig.selected_provider_id || parserStore.visionConfig.default_provider_id || '',
       preferFailed, renderImportRecoveryProviderOptions
     );
   }
@@ -460,7 +727,7 @@
     container.hidden = providers.length === 0;
     if (configLink) configLink.hidden = providers.length > 0;
     syncProviderSelect(
-      VISION_SELECT, providers, parserStore.visionConfig.default_provider_id || '',
+      VISION_SELECT, providers, parserStore.visionConfig.selected_provider_id || parserStore.visionConfig.default_provider_id || '',
       false, renderImportVisionProviderOptions
     );
     syncImportRecoveryProvider();
@@ -561,7 +828,15 @@
     if (!p.configured && !p.text_configured) return {label: '待配置', tone: ' is-warning'};
     const res = parserStore.visionTestResults[p.id];
     if (!res || res.sig !== providerSig(p)) return {label: '连接未检测', tone: ''};
-    return res.ok ? {label: '已连通', tone: ' is-ready'} : {label: '连接失败', tone: ' is-warning'};
+    return res.ok ? {label: '已连通', tone: ' is-ready'} : {label: '连接失败', tone: ' is-danger'};
+  }
+
+  function preferredVisionProvider() {
+    const configured = configuredVisionProviders();
+    if (!configured.length) return null;
+    const cfg = parserStore.visionConfig || {};
+    const wanted = cfg.selected_provider_id || cfg['default' + '_provider_id'] || '';
+    return configured.find(p => p.id === wanted) || configured[0];
   }
 
   async function saveVisionConfiguration(payload) {
@@ -577,6 +852,9 @@
       if (tested && (!current || payload.provider?.api_key || tested.sig !== providerSig(current))) {
         delete parserStore.visionTestResults[id];
       }
+      if (payload.action === 'delete_provider' && id && parserStore.visionModelCatalogs) {
+        delete parserStore.visionModelCatalogs[id];
+      }
       await global.MEFinder.textTranslation.load();
       await global.MEFinder.parserRuntime.loadGeneralModelConfig();
     } finally {
@@ -585,20 +863,15 @@
   }
 
   function syncTranslationBadge() {
+    renderActiveChain();
     const translation = global.MEFinder.textTranslation;
-    const selected = translation?.currentProvider();
+    const selected = translation?.currentProvider?.() || '';
     document.querySelectorAll('#vision-provider-list [data-translation-provider]').forEach(chip => {
       const current = chip.dataset.translationProvider === selected;
       chip.classList.toggle('is-current', current);
-      chip.querySelector('[data-current-label]').hidden = !current;
+      const badge = chip.querySelector('[data-current-label]');
+      if (badge) badge.hidden = !current;
     });
-    const binding = translation?.binding?.();
-    const options = document.querySelectorAll('#vision-provider-list [data-action="setDefaultTranslationProvider"]');
-    for (const button of options) {
-      button.hidden = !binding || (binding.mode === 'bound' && (
-        (binding.configured && binding.id === button.dataset.providerId) || (options.length === 1 && !binding.id)
-      ));
-    }
     const current = byId('api-translation-current');
     if (current) {
       const provider = selected ? findProvider(selected) : null;
@@ -608,120 +881,957 @@
     }
   }
 
-  async function setDefaultTranslationProvider(button) {
-    if (writePending || button.disabled) return;
-    const p = findProvider(button.dataset.providerId);
-    if (!p?.enabled || !p.text_configured) return;
-    button.disabled = true;
-    try {
-      await global.MEFinder.textTranslation.setDefaultProvider(p.id);
-      if (button.hidden) focusQuiet(findProviderBtn(p.id, 'editVisionProvider'));
-      showToast('已将「' + p.name + '」设为默认翻译接口', 'success');
-    } catch (err) {
-      showToast('默认翻译接口保存失败：' + err.message, 'danger');
-    } finally {
-      button.disabled = false;
+  /* ── Active Pipeline Hero Card (当前生效链路) ── */
+  function renderActiveChain() {
+    const card = byId('active-chain-card');
+    if (!card) return;
+    const pdfMode = typeof settingsStore !== 'undefined' ? settingsStore.currentPdfParseMode : 'auto';
+    const mineruReady = (parserStore.mineruAccounts || []).filter(a => a.enabled && a.configured);
+    const configuredVis = configuredVisionProviders();
+    const visionProv = preferredVisionProvider();
+    const fallbackProv = visionProv || configuredVis[0] || null;
+    const fallbackEnabled = !!(parserStore.visionConfig.auto_fallback_from_mineru && fallbackProv);
+    const tr = global.MEFinder.textTranslation?.summary?.() || {
+      enabled: false, configured: false, mode: 'bound',
+      provider_id: global.MEFinder.textTranslation?.currentProvider?.() || ''
+    };
+    const trProv = tr.provider_id ? findProvider(tr.provider_id) : null;
+    const pdfIsCustom = pdfMode === 'vision' && !!visionProv;
+    const pdfIsLocal = ['mineru-local', 'paddleocr-local', 'general-local-model'].includes(pdfMode);
+    const chainReady = pdfIsCustom ? true : pdfIsLocal ? true : mineruReady.length > 0;
+
+    // Head
+    const head = el('div', 'chain-head', null, null,
+      el('span', 'chain-head-title', '当前生效链路'),
+      statusPillNode(chainReady ? '链路就绪' : '待配置解析服务', chainReady ? 'is-ready' : 'is-warning'));
+
+    // 3-step pipeline bar
+    const step1 = el('div', 'chain-step', null, null,
+      el('span', 'chain-node-icon is-active', '1'),
+      el('div', 'chain-step-copy', null, null,
+        el('div', 'chain-step-title', '原生快速解析'),
+        el('div', 'chain-step-sub', null, null, el('span', '', '本机完成，不上传'))));
+
+    let step2Cls = '';
+    let step2TitleKids = [];
+    let step2SubKids = [];
+    if (pdfIsCustom) {
+      step2Cls = ' is-ready-accent';
+      step2TitleKids = [el('span', '', visionProv.name)];
+      step2SubKids = [brandAvatarNode(visionProv, true), el('span', '', visionProv.model || stripScheme(visionProv.api_base))];
+    } else if (pdfIsLocal) {
+      step2Cls = ' is-ready-accent';
+      const localName = pdfMode === 'mineru-local' ? 'MinerU 本地部署' : pdfMode === 'paddleocr-local' ? 'PaddleOCR 本地' : '通用本地模型';
+      step2TitleKids = [el('span', '', localName)];
+      step2SubKids = [el('span', '', '已设为导入默认')];
+    } else {
+      if (mineruReady.length) step2Cls = ' is-ready-accent';
+      step2TitleKids = [el('span', '', 'MinerU 云解析'), el('span', 'tier-badge is-free', '免费')];
+      step2SubKids = [el('span', '', mineruReady.length ? `${mineruReady.length} 个账号已启用` : '未配置账号')];
     }
+    const step2 = el('div', 'chain-step', null, null,
+      el('span', 'chain-node-icon' + step2Cls, '2'),
+      el('div', 'chain-step-copy', null, null,
+        el('div', 'chain-step-title', null, null, ...step2TitleKids),
+        el('div', 'chain-step-sub', null, null, ...step2SubKids)));
+
+    const step3 = el('div', 'chain-step', null, null,
+      el('span', 'chain-node-icon' + (fallbackEnabled ? ' is-ready-accent' : ''), '3'),
+      el('div', 'chain-step-copy', null, null,
+        el('div', 'chain-step-title', fallbackEnabled ? fallbackProv.name : '视觉兜底'),
+        el('div', 'chain-step-sub', null, null, ...(fallbackEnabled
+          ? [brandAvatarNode(fallbackProv, true), el('span', '', fallbackProv.model || stripScheme(fallbackProv.api_base))]
+          : [el('span', '', configuredVis.length ? '自动切换已关闭' : '未配置视觉接口')]))));
+
+    const stepsBar = el('div', 'chain-steps', null, null,
+      step1, el('div', 'chain-connector', null, {attrs: {'aria-hidden': 'true'}}),
+      step2, el('div', 'chain-connector', null, {attrs: {'aria-hidden': 'true'}}),
+      step3);
+
+    // Route Rows
+    const pdfValNodes = pdfIsCustom
+      ? [
+          brandAvatarNode(visionProv, true),
+          el('strong', '', visionProv.name),
+          visionProv.model && el('code', '', visionProv.model),
+          el('span', 'chain-host', stripScheme(visionProv.api_base))
+        ]
+      : mineruReady.length
+      ? [
+          brandAvatarNode({isMineru: true}, true),
+          el('strong', '', 'MinerU 云解析'),
+          el('span', 'tier-badge is-free', '免费'),
+          el('span', 'chain-host', `${mineruReady.length} 个账号可用 · 默认优先`)
+        ]
+      : configuredVis.length
+      ? [
+          brandAvatarNode({isMineru: true}, true),
+          el('strong', '', 'MinerU 云解析'),
+          el('span', 'tier-badge is-free', '免费'),
+          statusPillNode('尚未配置 MinerU 账号', 'is-warning')
+        ]
+      : [statusPillNode('未配置视觉模型或 MinerU 账号', 'is-warning')];
+
+    const pdfBtn = el('button', 'chain-link-btn', (mineruReady.length || configuredVis.length) ? '更改' : '去配置', {
+      type: 'button', attrs: {'aria-label': '更改 PDF 视觉解析'}
+    });
+    pdfBtn.addEventListener('click', () => openChainModal('pdf', null, pdfBtn));
+
+    const trReady = !!(trProv && trProv.enabled && trProv.text_configured);
+    const trValNodes = trReady
+      ? [
+          brandAvatarNode(trProv, true),
+          el('strong', '', trProv.name),
+          trProv.text_model && el('code', '', trProv.text_model),
+          el('span', 'chain-host', stripScheme(trProv.api_base)),
+          !tr.enabled && statusPillNode('已关闭开关', '')
+        ]
+      : trProv && !trProv.enabled
+      ? [statusPillNode(`${trProv.name} 已停用`, 'is-warning')]
+      : [statusPillNode('未配置翻译模型', 'is-warning')];
+
+    const trBtn = el('button', 'chain-link-btn', trReady ? '更改' : '去配置', {
+      type: 'button', attrs: {'aria-label': '更改文本翻译接口与模型'}
+    });
+    trBtn.addEventListener('click', () => openChainModal('translation', null, trBtn));
+
+    const fbValNodes = !configuredVis.length
+      ? [statusPillNode('未配置视觉接口', '')]
+      : fallbackEnabled
+      ? [
+          brandAvatarNode(fallbackProv, true),
+          el('strong', '', fallbackProv.name),
+          fallbackProv.model && el('code', '', fallbackProv.model),
+          el('span', 'chain-host', 'MinerU 失败后自动切换')
+        ]
+      : [statusPillNode('已关闭（可在右侧快速开启）', '')];
+
+    const fbBtn = el('button', 'chain-link-btn', configuredVis.length ? '更改' : '去配置', {
+      type: 'button', attrs: {'aria-label': '更改失败后自动切换'}
+    });
+    fbBtn.addEventListener('click', () => openChainModal('fallback', null, fbBtn));
+
+    const fbSwitch = el('label', 'ui-switch', null, {title: fallbackEnabled ? '关闭自动切换' : '开启自动切换'},
+      el('input', '', null, {
+        id: 'vision-auto-fallback', type: 'checkbox', checked: !!parserStore.visionConfig.auto_fallback_from_mineru && !!configuredVis.length,
+        disabled: !configuredVis.length,
+        data: {actionChange: 'toggleHeroFallback'},
+        attrs: {role: 'switch', 'aria-label': 'MinerU 失败后自动切换视觉接口'}
+      }),
+      el('span', 'ui-switch-track', null, {attrs: {'aria-hidden': 'true'}}));
+
+    const rows = el('div', 'chain-rows', null, null,
+      el('div', 'chain-row', null, null,
+        el('div', 'chain-row-label', 'PDF 视觉解析'),
+        el('div', 'chain-row-val', null, null, ...pdfValNodes.filter(Boolean)),
+        el('div', 'chain-row-action', null, null, pdfBtn)),
+      el('div', 'chain-row', null, null,
+        el('div', 'chain-row-label', '文本翻译'),
+        el('div', 'chain-row-val', null, null, ...trValNodes.filter(Boolean)),
+        el('div', 'chain-row-action', null, null, trBtn)),
+      el('div', 'chain-row', null, null,
+        el('div', 'chain-row-label', '失败后自动切换'),
+        el('div', 'chain-row-val', null, null, ...fbValNodes.filter(Boolean)),
+        el('div', 'chain-row-action chain-action-row', null, null, fbBtn, fbSwitch)));
+
+    card.replaceChildren(head, stepsBar, rows);
   }
 
-  /* ── 设置页列表渲染与加载 ── */
-  function renderProviderRow(p, card, editingId) {
-    const conn = visionProviderStatus(p), editing = !card.hidden && editingId === p.id;
+  /* ── Custom Select Widget inside Route Modal (pure DOM) ── */
+  function buildChainProviderSelect(providers, selectedId, onChange) {
+    const cur = providers.find(p => p.id === selectedId) || providers[0] || null;
+    let open = false;
+    const host = el('div', 'app-select', null, {id: 'chain-provider-select', data: {value: cur ? cur.id : ''}});
+    const valKids = cur
+      ? [brandAvatarNode(cur, true), el('span', 'app-select-opt-name', cur.name), el('code', '', stripScheme(cur.api_base))]
+      : [el('span', '', '暂无可用接口')];
+    const trigger = el('button', 'app-select-trigger', null, {
+      id: 'chain-provider-trigger', type: 'button', disabled: !providers.length,
+      attrs: {'aria-haspopup': 'listbox', 'aria-expanded': 'false'}
+    },
+      el('span', 'app-select-value', null, null, ...valKids),
+      svgEl(['m6 8 4 4 4-4'], 'caret'));
+
+    const menu = el('div', 'app-select-menu', null, {attrs: {role: 'listbox', 'aria-label': '选择接口'}});
+    providers.forEach(p => {
+      const sel = !!(cur && cur.id === p.id);
+      const opt = el('button', 'app-select-option' + (sel ? ' is-selected' : ''), null, {
+        type: 'button', data: {value: p.id}, attrs: {role: 'option', 'aria-selected': String(sel)}
+      },
+        brandAvatarNode(p, true),
+        el('span', 'app-select-opt-name', p.name),
+        el('span', 'app-select-opt-url', stripScheme(p.api_base)));
+      opt.addEventListener('click', () => {
+        setMenuOpen(false);
+        if (onChange && p.id !== cur?.id) onChange(p.id);
+      });
+      menu.appendChild(opt);
+    });
+
+    const setMenuOpen = next => {
+      open = next;
+      host.classList.toggle('is-open', next);
+      trigger.setAttribute('aria-expanded', String(next));
+    };
+
+    trigger.addEventListener('click', e => {
+      e.stopPropagation();
+      setMenuOpen(!open);
+    });
+    trigger.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setMenuOpen(false); }
+    });
+    host.append(trigger, menu);
+    return {
+      node: host,
+      isOpen: () => open,
+      close: () => { if (open) { setMenuOpen(false); return true; } return false; }
+    };
+  }
+
+  /* ── Layer 1 Route Modals ("只选不编" — radio pick-list + jump links) ── */
+  function openChainModal(kind, restoreDraft, triggerEl) {
+    if (writePending) return;
+    const serial = ++activeChainSerial;
+    const mineruReady = (parserStore.mineruAccounts || []).filter(a => a.enabled && a.configured);
+    const providers = allProviders();
+    const usableProviders = providers.filter(p => p.enabled && (p.api_base || p.managed));
+    const currentVision = preferredVisionProvider() || configuredVisionProviders()[0] || usableProviders[0] || providers[0] || null;
+    const tr = global.MEFinder.textTranslation?.summary?.() || {};
+    const pdfModePref = typeof settingsStore !== 'undefined' ? settingsStore.currentPdfParseMode : 'auto';
+
+    let draft;
+    if (restoreDraft && restoreDraft.kind === kind) {
+      draft = {
+        kind,
+        pdfMode: restoreDraft.pdfMode || (pdfModePref === 'vision' ? 'vision' : 'mineru'),
+        providerId: restoreDraft.providerId || '',
+        model: restoreDraft.model || '',
+        fallbackEnabled: restoreDraft.fallbackEnabled !== undefined ? !!restoreDraft.fallbackEnabled : !!parserStore.visionConfig.auto_fallback_from_mineru,
+        addedCustomModels: Array.isArray(restoreDraft.addedCustomModels) ? restoreDraft.addedCustomModels.slice() : [],
+        error: ''
+      };
+    } else if (kind === 'pdf') {
+      const defP = pdfModePref === 'vision' ? (currentVision || usableProviders[0]) : (currentVision || usableProviders[0] || null);
+      draft = {
+        kind: 'pdf',
+        pdfMode: pdfModePref === 'vision' && defP ? 'vision' : 'mineru',
+        providerId: defP?.id || '',
+        model: defP?.model || '',
+        addedCustomModels: [],
+        error: ''
+      };
+    } else if (kind === 'translation') {
+      const defP = (tr.provider_id && findProvider(tr.provider_id))
+        || usableProviders.find(p => p.text_configured) || usableProviders[0] || providers[0] || null;
+      draft = {
+        kind: 'translation',
+        providerId: defP?.id || '',
+        model: defP?.text_model || '',
+        addedCustomModels: [],
+        error: ''
+      };
+    } else {
+      const defP = currentVision || usableProviders[0] || providers[0] || null;
+      draft = {
+        kind: 'fallback',
+        providerId: defP?.id || '',
+        model: defP?.model || '',
+        fallbackEnabled: !!parserStore.visionConfig.auto_fallback_from_mineru,
+        addedCustomModels: [],
+        error: ''
+      };
+    }
+
+    const selectChoices = usableProviders.length ? usableProviders : providers;
+    if (draft.providerId && !selectChoices.some(p => p.id === draft.providerId)) {
+      draft.providerId = selectChoices[0]?.id || '';
+    }
+    if (!draft.providerId && selectChoices.length) draft.providerId = selectChoices[0].id;
+
+    const triggerCatalogFetch = () => {
+      const sp = findProvider(draft.providerId);
+      if (!sp) return;
+      ensureProviderCatalog(sp, () => {
+        if (serial !== activeChainSerial) return;
+        const models = collectProviderModels(sp, kind === 'translation' ? 'translation' : 'vision', draft.addedCustomModels);
+        if (!draft.model && models.length) draft.model = models[0].id;
+        renderModal();
+      });
+    };
+
+    const snapshotDraft = () => ({
+      kind: draft.kind,
+      pdfMode: draft.pdfMode,
+      providerId: draft.providerId,
+      model: draft.model,
+      fallbackEnabled: draft.fallbackEnabled,
+      addedCustomModels: draft.addedCustomModels.slice()
+    });
+
+    const openEmptyOrEditProvider = (pid) => {
+      openProviderModal(pid, {pendingChain: snapshotDraft(), restoreFocus: triggerEl});
+    };
+
+    const openAddAccountFromChain = () => {
+      global.MEFinder.parserRuntime?.openMineruAccountModal?.(null, {pendingChain: snapshotDraft(), focusName: true});
+    };
+
+    let activeSelect = null;
+
+    function renderModal() {
+      const sp = draft.providerId ? findProvider(draft.providerId) : null;
+      const role = kind === 'translation' ? 'translation' : 'vision';
+      const bodyNodes = [];
+      let title = '切换 PDF 视觉解析';
+      let subtitle = '选择优先使用的解析服务与模型';
+      let avatar = brandAvatarNode(draft.pdfMode === 'mineru' ? {isMineru: true} : (sp || {isMineru: true}));
+
+      const renderProviderSection = sectionLabel => {
+        const providerField = el('div', 'field-group');
+        const addBtn = el('button', 'field-link', '+ 添加新接口', {type: 'button'});
+        addBtn.addEventListener('click', () => openEmptyOrEditProvider(''));
+        providerField.appendChild(el('div', 'field-label', null, null,
+          el('span', 'field-label-left', sectionLabel),
+          addBtn));
+
+        if (!selectChoices.length) {
+          providerField.appendChild(el('div', 'ledger-card', null, null,
+            el('div', 'ledger-empty', null, null,
+              el('div', 'ledger-empty-copy', null, null,
+                el('strong', '', '尚未添加可用接口'),
+                el('small', '', '先添加一个云端或本机 OpenAI 兼容接口')),
+              (() => {
+                const b = el('button', 'action-btn sm primary', '+ 添加新接口', {type: 'button'});
+                b.addEventListener('click', () => openEmptyOrEditProvider(''));
+                return b;
+              })())));
+          return [providerField];
+        }
+
+        activeSelect = buildChainProviderSelect(selectChoices, sp?.id || '', nextId => {
+          draft.providerId = nextId;
+          const np = findProvider(nextId);
+          draft.model = np ? (role === 'translation' ? (np.text_model || '') : (np.model || '')) : '';
+          draft.addedCustomModels = [];
+          draft.error = '';
+          renderModal();
+          triggerCatalogFetch();
+        });
+        providerField.appendChild(activeSelect.node);
+
+        const nodes = [providerField];
+        if (sp) {
+          const cat = catalogCacheEntry(sp.id, sp.api_base);
+          const models = collectProviderModels(sp, role, draft.addedCustomModels);
+          if (!draft.model && models.length) draft.model = models[0].id;
+          const savedRoleModel = role === 'translation' ? (sp.text_model || '') : (sp.model || '');
+
+          const modelField = el('div', 'field-group');
+          modelField.appendChild(el('div', 'field-label', null, null,
+            el('span', 'field-label-left', role === 'translation' ? '翻译模型' : '视觉模型')));
+          modelField.appendChild(buildPickList({
+            ariaLabel: role === 'translation' ? '选择翻译模型' : '选择视觉模型',
+            models,
+            selected: draft.model,
+            savedRoleModel,
+            allowManual: !sp.managed,
+            loading: !!cat?.loading,
+            fetchError: cat?.error || '',
+            emptyText: sp.managed ? 'Magpie 暂未返回可用模型，请确认服务或插件已开启' : '暂无已记录模型，可在下方手动输入模型名',
+            onSelect: id => { draft.model = id; draft.error = ''; renderModal(); },
+            onApplyManual: id => {
+              if (!draft.addedCustomModels.includes(id)) draft.addedCustomModels.push(id);
+              draft.model = id;
+              draft.error = '';
+              renderModal();
+            }
+          }));
+          nodes.push(modelField);
+
+          const st = visionProviderStatus(sp);
+          const editLink = el('button', 'field-link', '编辑此接口 ↗', {type: 'button'});
+          editLink.addEventListener('click', () => openEmptyOrEditProvider(sp.id));
+          nodes.push(el('div', 'modal-test-row', null, null,
+            el('div', 'modal-test-copy', null, null,
+              el('span', 'modal-test-title', '连接状态'),
+              statusPillNode(st.label, st.tone)),
+            editLink));
+        }
+        return nodes;
+      };
+
+      if (kind === 'pdf') {
+        title = '切换 PDF 视觉解析';
+        subtitle = '默认推荐免费的 MinerU 云解析；也可切换为自定义视觉接口';
+        const mineruCardAside = !mineruReady.length
+          ? (() => {
+              const btn = el('button', 'action-btn sm', '添加账号', {type: 'button'});
+              btn.addEventListener('click', e => { e.stopPropagation(); openAddAccountFromChain(); });
+              return el('div', 'choice-card-aside', null, null, btn);
+            })()
+          : null;
+
+        const c1 = el('div', 'choice-card' + (draft.pdfMode === 'mineru' ? ' is-selected' : ''), null, {
+          attrs: {role: 'radio', tabindex: '0', 'aria-checked': String(draft.pdfMode === 'mineru')}
+        },
+          el('div', 'choice-card-main', null, null,
+            el('span', 'choice-radio', null, {attrs: {'aria-hidden': 'true'}}),
+            brandAvatarNode({isMineru: true}, true),
+            el('div', 'choice-card-copy', null, null,
+              el('div', 'choice-card-title', null, null, 'MinerU 云解析', el('span', 'tier-badge is-free', '免费')),
+              el('div', 'choice-card-sub', null, null,
+                el('span', '', mineruReady.length ? `${mineruReady.length} 个账号已启用（免费高性价比，优先推荐）` : '尚未配置可用 MinerU 账号，可点击右侧添加')))),
+          mineruCardAside);
+
+        const c2 = el('div', 'choice-card' + (draft.pdfMode === 'vision' ? ' is-selected' : ''), null, {
+          attrs: {role: 'radio', tabindex: '0', 'aria-checked': String(draft.pdfMode === 'vision')}
+        },
+          el('div', 'choice-card-main', null, null,
+            el('span', 'choice-radio', null, {attrs: {'aria-hidden': 'true'}}),
+            sp ? brandAvatarNode(sp, true) : null,
+            el('div', 'choice-card-copy', null, null,
+              el('div', 'choice-card-title', '自定义 OpenAI 兼容接口'),
+              el('div', 'choice-card-sub', null, null,
+                el('span', '', sp ? `${sp.name}${sp.model ? ' · ' + sp.model : ''}` : '调用云端或本机多模态网关逐页转写')))));
+
+        const pickMode = m => { draft.pdfMode = m; draft.error = ''; renderModal(); if (m === 'vision') triggerCatalogFetch(); };
+        c1.addEventListener('click', () => pickMode('mineru'));
+        c2.addEventListener('click', () => pickMode('vision'));
+        c1.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickMode('mineru'); } });
+        c2.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickMode('vision'); } });
+
+        bodyNodes.push(el('div', 'choice-list', null, {attrs: {role: 'radiogroup', 'aria-label': 'PDF 视觉解析方式'}}, c1, c2));
+        if (draft.pdfMode === 'vision') {
+          bodyNodes.push(el('div', 'chain-flat-stack', null, null, ...renderProviderSection('视觉解析接口')));
+        }
+      } else if (kind === 'translation') {
+        title = '切换文本翻译接口';
+        subtitle = '选定后会同步更新「文本翻译」页面的默认接口与模型';
+        avatar = sp ? brandAvatarNode(sp) : brandAvatarNode({name: '译', api_base: ''});
+        bodyNodes.push(...renderProviderSection('翻译接口'));
+      } else {
+        title = '设置视觉兜底';
+        subtitle = '当 MinerU 云解析连续失败或不可用时，自动切换至指定视觉接口';
+        avatar = sp ? brandAvatarNode(sp) : brandAvatarNode({name: '兜', api_base: ''});
+        const toggleInput = el('input', '', null, {type: 'checkbox', checked: !!draft.fallbackEnabled, attrs: {role: 'switch'}});
+        toggleInput.addEventListener('change', () => { draft.fallbackEnabled = toggleInput.checked; });
+        const toggleBar = el('label', 'modal-toggle-bar', null, null,
+          el('div', 'entity-copy', null, null,
+            el('strong', '', 'MinerU 失败后自动切换'),
+            el('div', 'entity-meta-line', '无需手动干预，失败时自动接管剩余页面')),
+          el('label', 'ui-switch', null, null,
+            toggleInput,
+            el('span', 'ui-switch-track', null, {attrs: {'aria-hidden': 'true'}})));
+        bodyNodes.push(toggleBar, el('div', 'chain-flat-stack', null, null, ...renderProviderSection('兜底视觉接口')));
+      }
+
+      if (draft.error) {
+        bodyNodes.push(el('div', 'field-hint is-error', draft.error, {attrs: {role: 'alert'}}));
+      }
+
+      const cancelBtn = el('button', 'action-btn sm', '取消', {type: 'button'});
+      cancelBtn.addEventListener('click', () => closeSheetModal({restoreFocus: true}));
+
+      const saveBtn = el('button', 'action-btn sm primary', '应用设置', {id: 'chain-modal-save', type: 'button'});
+      saveBtn.addEventListener('click', async () => {
+        if (writePending) return;
+        draft.error = '';
+        if (kind === 'pdf' && draft.pdfMode === 'mineru') {
+          saveBtn.disabled = true; saveBtn.textContent = '应用中…';
+          try {
+            await MEFinderApi.postJSON('/api/preferences', {pdf_parse_mode: 'auto'});
+            if (typeof settingsStore !== 'undefined') settingsStore.currentPdfParseMode = 'auto';
+            global.MEFinder.imports?.renderPdfParseMode?.();
+            renderVisionProviders();
+            closeSheetModal({restoreFocus: true});
+            showToast('已将 PDF 解析切回 MinerU 云解析', 'success');
+          } catch (err) {
+            draft.error = err.message;
+            renderModal();
+          }
+          return;
+        }
+
+        const spNow = draft.providerId ? findProvider(draft.providerId) : null;
+        if (!spNow) {
+          if (kind === 'fallback' && !draft.fallbackEnabled) {
+            await saveVisionConfiguration({action: 'save_policy', auto_fallback_from_mineru: false});
+            renderVisionProviders();
+            closeSheetModal({restoreFocus: true});
+            return;
+          }
+          draft.error = '请先添加并选择一个接口';
+          renderModal();
+          return;
+        }
+        const needModel = kind !== 'fallback' || draft.fallbackEnabled;
+        if (needModel && !draft.model) {
+          draft.error = kind === 'translation' ? '请选择或手动输入翻译模型' : '请选择或手动输入视觉模型';
+          renderModal();
+          return;
+        }
+
+        saveBtn.disabled = true; saveBtn.textContent = '保存中…';
+        try {
+          const roleKey = kind === 'translation' ? 'text_model' : 'model';
+          const currentSavedModel = roleKey === 'text_model' ? (spNow.text_model || '') : (spNow.model || '');
+          const modelChanged = draft.model && draft.model !== currentSavedModel;
+          const hasNewCustom = !spNow.managed && draft.addedCustomModels.length > 0;
+          if (modelChanged || hasNewCustom || !spNow.enabled) {
+            const payloadProvider = {
+              id: spNow.id, name: spNow.name, api_base: spNow.api_base, api_key: '',
+              model: roleKey === 'model' ? draft.model : (spNow.model || ''),
+              text_model: roleKey === 'text_model' ? draft.model : (spNow.text_model || ''),
+              enabled: true
+            };
+            if (!spNow.managed) {
+              const merged = [...(spNow.custom_models || []), ...draft.addedCustomModels];
+              if (draft.model && !merged.includes(draft.model)) merged.push(draft.model);
+              payloadProvider.custom_models = merged;
+            }
+            await saveVisionConfiguration({action: 'save_provider', provider: payloadProvider});
+          }
+
+          if (kind === 'pdf') {
+            await saveVisionConfiguration({action: 'save_policy', provider_id: spNow.id});
+            await MEFinderApi.postJSON('/api/preferences', {pdf_parse_mode: 'vision'});
+            if (typeof settingsStore !== 'undefined') settingsStore.currentPdfParseMode = 'vision';
+            global.MEFinder.imports?.renderPdfParseMode?.();
+            showToast(`已将「${spNow.name}」设为默认 PDF 视觉解析`, 'success');
+          } else if (kind === 'translation') {
+            await MEFinderApi.postJSON('/api/text-translation', {enabled: true, mode: 'bound', provider_id: spNow.id});
+            await global.MEFinder.textTranslation?.load?.();
+            showToast(`已将「${spNow.name}」设为文本翻译接口`, 'success');
+          } else {
+            await saveVisionConfiguration({
+              action: 'save_policy',
+              auto_fallback_from_mineru: !!draft.fallbackEnabled,
+              provider_id: spNow.id
+            });
+            showToast(draft.fallbackEnabled ? `已开启失败自动切换 → ${spNow.name}` : '已关闭自动切换', 'success');
+          }
+          renderVisionProviders();
+          closeSheetModal({restoreFocus: true});
+        } catch (err) {
+          draft.error = err.message || '保存失败';
+          renderModal();
+        }
+      });
+
+      openSheetModal({
+        compact: true,
+        avatar,
+        title,
+        titleId: 'chain-modal-title',
+        subtitle,
+        restoreFocus: triggerEl || document.activeElement,
+        onClose: () => closeSheetModal({restoreFocus: true}),
+        closePopovers: () => activeSelect ? activeSelect.close() : false,
+        bodyNodes,
+        footerLeft: [],
+        footerRight: [cancelBtn, saveBtn]
+      });
+    }
+
+    renderModal();
+    triggerCatalogFetch();
+  }
+
+  /* ── Layer 2 Connection Modal (Spacious 1-col form + Test above Footer) ── */
+  function openProviderModal(providerId, options = {}) {
+    if (writePending) return;
+    const p = providerId ? findProvider(providerId) : null;
+    const editing = !!p;
+    const managed = !!p?.managed;
+    const pendingChain = options.pendingChain || null;
+    visionNameAutoValue = '';
+
+    const returnOrClose = (savedProvider) => {
+      if (pendingChain) {
+        const nextChain = {...pendingChain};
+        if (savedProvider) {
+          nextChain.providerId = savedProvider.id;
+          const m = nextChain.kind === 'translation' ? savedProvider.text_model : savedProvider.model;
+          if (m) nextChain.model = m;
+        }
+        openChainModal(nextChain.kind, nextChain, options.restoreFocus);
+        return true;
+      }
+      closeSheetModal({restoreFocus: true});
+      return false;
+    };
+
+    const hiddenId = el('input', '', null, {id: 'vision-provider-id', type: 'hidden', value: p?.id || ''});
+    const baseInput = el('input', 'settings-input settings-input--mono', null, {
+      id: 'vision-api-base', type: 'url', value: p?.api_base || '',
+      readOnly: managed, placeholder: 'https://api.example.com/v1',
+      attrs: {spellcheck: 'false', autocomplete: 'off'}
+    });
+    const baseToggle = el('button', 'field-link', '常用服务商 ▾', {
+      id: 'vision-base-toggle', type: 'button', hidden: managed,
+      attrs: {'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': '常用服务商预设'}
+    });
+    const basePopEl = el('div', 'preset-pop', null, {id: 'vision-base-pop', hidden: true, attrs: {role: 'listbox'}});
+    baseToggle.addEventListener('click', toggleVisionBaseList);
+
+    const managedHint = el('div', 'field-hint', '由本机 Magpie 托管接入；API 地址与密钥由 Magpie 统一管理', {
+      id: 'vision-managed', hidden: !managed
+    });
+
+    const baseGroup = el('div', 'field-group', null, null,
+      el('div', 'field-label', null, null,
+        el('span', 'field-label-left', 'API 地址', el('span', 'field-req', '*')),
+        el('div', 'preset-wrap', null, null, baseToggle, basePopEl)),
+      baseInput,
+      managedHint);
+
+    const nameInput = el('input', 'settings-input', null, {
+      id: 'vision-provider-name', type: 'text', value: p?.name || '',
+      placeholder: '例如：通义千问 / 本机网关'
+    });
+    const nameGroup = el('div', 'field-group', null, null,
+      el('label', 'field-label', null, {attrs: {for: 'vision-provider-name'}},
+        el('span', 'field-label-left', '显示名称', el('span', 'field-optional', '(可选)'))),
+      nameInput);
+
+    const keyInput = el('input', 'settings-input settings-input--mono', null, {
+      id: 'vision-api-key', type: 'password', value: '',
+      placeholder: p?.has_api_key ? '留空则沿用当前已保存的 API Key' : 'sk-...（本机网关可留空）',
+      attrs: {spellcheck: 'false', autocomplete: 'off'}
+    });
+    const keyToggle = eyeToggleButton('vision-api-key', 'vision-key-toggle');
+    const keyGroup = el('div', 'field-group', null, {hidden: managed},
+      el('label', 'field-label', null, {attrs: {for: 'vision-api-key'}},
+        el('span', 'field-label-left', 'API Key')),
+      el('div', 'secret-wrap', null, null, keyInput, keyToggle));
+
+    // Role checkboxes + Model combobox rows
+    const initVisChecked = editing ? !!p.model : pendingChain?.kind !== 'translation';
+    const initTrChecked = editing ? !!p.text_model : pendingChain?.kind === 'translation';
+
+    const visCheck = el('input', '', null, {id: 'role-vision-enabled', type: 'checkbox', checked: initVisChecked});
+    const visInput = el('input', 'settings-input settings-input--mono', null, {
+      id: 'vision-model', type: 'text', value: p?.model || '',
+      placeholder: '选择或输入支持图像的模型 ID',
+      attrs: {role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': 'vision-model-pop', spellcheck: 'false', autocomplete: 'off'}
+    });
+    const visArrow = el('button', 'combo-toggle', null, {type: 'button', attrs: {'aria-label': '展开模型列表', 'aria-expanded': 'false'}},
+      svgEl(['m6 8 4 4 4-4']));
+    const visPop = el('div', 'vision-model-pop', null, {id: 'vision-model-pop', hidden: true, attrs: {role: 'listbox'}});
+    const visFetch = el('button', 'action-btn settings-model-fetch', null, {id: 'vision-model-refresh', type: 'button'},
+      el('span', 'settings-model-fetch-label', '获取模型'));
+    const visHint = el('p', 'vision-model-hint', '', {id: 'vision-model-hint', attrs: {role: 'status'}});
+    const visControls = el('div', 'role-model-controls', null, null,
+      el('div', 'vision-model-combo', null, null, visInput, visArrow, visPop),
+      visFetch);
+    const visFields = el('div', '', null, {hidden: !initVisChecked, data: {modelRole: 'vision'}}, visControls, visHint);
+    visCheck.addEventListener('change', () => { visFields.hidden = !visCheck.checked; });
+
+    const trCheck = el('input', '', null, {id: 'role-translation-enabled', type: 'checkbox', checked: initTrChecked});
+    const trInput = el('input', 'settings-input settings-input--mono', null, {
+      id: 'vision-text-model', type: 'text', value: p?.text_model || '',
+      placeholder: '选择或输入用于翻译的模型 ID',
+      attrs: {role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': 'vision-text-options', spellcheck: 'false', autocomplete: 'off'}
+    });
+    const trArrow = el('button', 'combo-toggle', null, {type: 'button', attrs: {'aria-label': '展开模型列表', 'aria-expanded': 'false'}},
+      svgEl(['m6 8 4 4 4-4']));
+    const trPop = el('div', 'vision-model-pop', null, {id: 'vision-text-options', hidden: true, attrs: {role: 'listbox'}});
+    const trFetch = el('button', 'action-btn settings-model-fetch', null, {id: 'vision-fetch-text', type: 'button'},
+      el('span', 'settings-model-fetch-label', '获取模型'));
+    const trHint = el('p', 'vision-model-hint', '', {id: 'vision-text-hint', attrs: {role: 'status'}});
+    const trControls = el('div', 'role-model-controls', null, null,
+      el('div', 'vision-model-combo', null, null, trInput, trArrow, trPop),
+      trFetch);
+    const trFields = el('div', '', null, {hidden: !initTrChecked, data: {modelRole: 'translation'}}, trControls, trHint);
+    trCheck.addEventListener('change', () => { trFields.hidden = !trCheck.checked; });
+
+    const roleGroup = el('div', 'field-group', null, null,
+      el('div', 'field-label', null, null,
+        el('span', 'field-label-left', '绑定用途与模型'),
+        el('span', 'field-optional', '可勾选一项或两项')),
+      el('div', 'role-stack', null, null,
+        el('div', 'role-item', null, null,
+          el('label', 'role-head', null, null, visCheck, '用于 PDF 视觉解析'),
+          visFields),
+        el('div', 'role-item', null, null,
+          el('label', 'role-head', null, null, trCheck, '用于文本翻译'),
+          trFields)));
+
+    // Inline test row ABOVE footer
+    const initConn = editing ? visionProviderStatus(p) : {label: '待配置', tone: ''};
+    const testPill = statusPillNode(initConn.label, initConn.tone);
+    testPill.id = 'p-ed-test-pill';
+    const testBtn = el('button', 'action-btn sm', '测试连接', {id: 'p-ed-test', type: 'button'});
+    const testRow = el('div', 'modal-test-row', null, null,
+      el('div', 'modal-test-copy', null, null,
+        el('span', 'modal-test-title', '接口测试'),
+        testPill),
+      testBtn);
+
+    const saveHint = el('div', 'field-hint is-error', '', {id: 'vision-save-hint', hidden: true, attrs: {role: 'alert'}});
+
+    const getDraftPayload = () => ({
+      id: hiddenId.value.trim(),
+      name: nameInput.value.trim(),
+      api_base: baseInput.value.trim(),
+      api_key: keyInput.value.trim(),
+      managed,
+      model: visCheck.checked ? visInput.value.trim() : '',
+      text_model: trCheck.checked ? trInput.value.trim() : '',
+      enabled: editing ? !!p.enabled : true
+    });
+
+    const visPicker = bindRoleModelPicker(visFields, getDraftPayload, () => { saveHint.hidden = true; });
+    const trPicker = bindRoleModelPicker(trFields, getDraftPayload, () => { saveHint.hidden = true; });
+    const resetPickers = () => { visPicker.reset(''); trPicker.reset(''); };
+
+    baseInput.addEventListener('input', () => {
+      const cur = nameInput.value.trim();
+      if (!cur || cur === visionNameAutoValue) {
+        visionNameAutoValue = visionBrandFromBase(baseInput.value.trim())?.name || '';
+        nameInput.value = visionNameAutoValue;
+      }
+      refreshHeaderVisual();
+    });
+    baseInput.addEventListener('change', resetPickers);
+    keyInput.addEventListener('change', resetPickers);
+    nameInput.addEventListener('input', refreshHeaderVisual);
+
+    const setModalTestState = (label, tone) => {
+      const dot = el('span', 'status-dot', null, {attrs: {'aria-hidden': 'true'}});
+      testPill.className = 'status-pill' + (tone ? ' ' + tone : '');
+      testPill.replaceChildren(dot, label);
+    };
+
+    testBtn.addEventListener('click', async () => {
+      const draft = getDraftPayload();
+      saveHint.hidden = true;
+      if (!managed && !draft.api_base) {
+        saveHint.textContent = '请先填写 API 地址'; saveHint.hidden = false; focusQuiet(baseInput); return;
+      }
+      if (!managed && !visionDraftHasUsableKey(draft)) {
+        saveHint.textContent = '请先填写 API Key 再测试连接'; saveHint.hidden = false; focusQuiet(keyInput); return;
+      }
+      if (!draft.model && !draft.text_model) {
+        saveHint.textContent = '请至少启用一个用途并填写模型名'; saveHint.hidden = false; return;
+      }
+      testBtn.disabled = true; testBtn.textContent = '测试中…';
+      setModalTestState('测试中…', '');
+      try {
+        const matchesSaved = !!(editing && !draft.api_key
+          && trimSlash(draft.api_base) === trimSlash(p.api_base)
+          && draft.model === (p.model || '')
+          && draft.text_model === (p.text_model || ''));
+        const resp = await MEFinderApi.fetch('/api/vision-providers/test',
+          jsonPost(matchesSaved ? {provider_id: p.id} : {provider: draft}));
+        const data = await resp.json();
+        const checks = Object.entries(data.checks || {}), roleName = r => r === 'vision' ? ROLE_LABELS.vision : ROLE_LABELS.translation;
+        if (!resp.ok || !data.ok) {
+          throw new Error(checks.map(([r, c]) => roleName(r) + (c.ok ? '成功' : '失败：' + c.error)).join('；') || data.error || '测试失败');
+        }
+        setModalTestState(`已连通 · ${data.latency_ms} ms`, 'is-ready');
+        if (matchesSaved) {
+          parserStore.visionTestResults[p.id] = {sig: providerSig(p), ok: true};
+          renderVisionProviders();
+        }
+      } catch (err) {
+        setModalTestState(`连接失败 · ${err.message}`, 'is-danger');
+        if (editing && !draft.api_key && trimSlash(draft.api_base) === trimSlash(p.api_base)) {
+          parserStore.visionTestResults[p.id] = {sig: providerSig(p), ok: false};
+          renderVisionProviders();
+        }
+      } finally {
+        if (document.body.contains(testBtn)) { testBtn.disabled = false; testBtn.textContent = '测试连接'; }
+      }
+    });
+
+    const footerLeft = [];
+    if (editing) {
+      const delBtn = el('button', 'action-btn sm danger-quiet', '删除接口', {id: 'p-ed-del', type: 'button', data: {providerId: p.id}});
+      delBtn.addEventListener('click', () => deleteVisionProvider(delBtn, returnOrClose));
+      footerLeft.push(delBtn);
+    }
+
+    const cancelBtn = el('button', 'action-btn sm', pendingChain ? '返回上一步' : '取消', {id: 'p-ed-cancel', type: 'button'});
+    cancelBtn.addEventListener('click', () => returnOrClose(null));
+
+    const saveBtn = el('button', 'action-btn sm primary', editing ? '保存修改' : '保存接口', {id: 'vision-save-provider', type: 'button'});
+    const doSave = async () => {
+      if (writePending) return;
+      saveHint.hidden = true;
+      const draft = getDraftPayload();
+      const showErr = (msg, target) => { saveHint.textContent = msg; saveHint.hidden = false; if (target) focusQuiet(target); };
+      if (!managed && !draft.api_base) return showErr('请先填写 API 地址', baseInput);
+      if (!managed && !visionDraftHasUsableKey(draft)) return showErr('请填写 API Key', keyInput);
+      if (!draft.model && !draft.text_model) {
+        return showErr('请至少勾选一种用途并填写对应模型', visCheck.checked ? visInput : trInput);
+      }
+      draft.name = defaultVisionProviderName(draft.api_base, draft.name, visionNameAutoValue);
+      nameInput.value = draft.name;
+      const payloadProvider = {
+        id: draft.id, name: draft.name, api_base: draft.api_base,
+        model: draft.model, text_model: draft.text_model, api_key: draft.api_key, enabled: draft.enabled
+      };
+      if (!managed) {
+        const mergedCustom = [...(p?.custom_models || [])];
+        if (draft.model && !mergedCustom.includes(draft.model)) mergedCustom.push(draft.model);
+        if (draft.text_model && !mergedCustom.includes(draft.text_model)) mergedCustom.push(draft.text_model);
+        payloadProvider.custom_models = mergedCustom;
+      }
+
+      saveBtn.disabled = true; saveBtn.textContent = '保存中…';
+      try {
+        const beforeIds = new Set(allProviders().map(x => x.id));
+        await saveVisionConfiguration({action: 'save_provider', provider: payloadProvider});
+        const saved = (draft.id && findProvider(draft.id))
+          || allProviders().find(x => !beforeIds.has(x.id))
+          || allProviders().find(x => trimSlash(x.api_base) === trimSlash(draft.api_base))
+          || null;
+        if (saved && trimSlash(saved.api_base) !== trimSlash(p?.api_base || '') && parserStore.visionModelCatalogs) {
+          delete parserStore.visionModelCatalogs[saved.id];
+        }
+        renderVisionProviders();
+        showToast(editing ? '接口配置已更新' : '自定义接口已添加', 'success');
+        if (!returnOrClose(saved)) {
+          focusQuiet((saved && findProviderBtn(saved.id, 'editVisionProvider')) || byId('vision-add-provider'));
+        }
+      } catch (err) {
+        showErr('保存失败：' + err.message);
+      } finally {
+        if (document.body.contains(saveBtn)) { saveBtn.disabled = false; saveBtn.textContent = editing ? '保存修改' : '保存接口'; }
+      }
+    };
+    saveBtn.addEventListener('click', doSave);
+
+    const avatarEl = brandAvatarNode(p || {name: '', api_base: ''});
+    function refreshHeaderVisual() {
+      const titleEl = byId('vision-editor-title');
+      const curName = nameInput.value.trim(), curBase = baseInput.value.trim();
+      if (titleEl) titleEl.textContent = editing ? `配置接口 · ${curName || p.name}` : '添加 OpenAI 兼容接口';
+      const nextAv = brandAvatarNode({name: curName, api_base: curBase, managed});
+      avatarEl.className = nextAv.className;
+      avatarEl.style.cssText = nextAv.style.cssText;
+      avatarEl.replaceChildren(...nextAv.childNodes);
+    }
+
+    openSheetModal({
+      compact: false,
+      avatar: avatarEl,
+      title: editing ? `配置接口 · ${p.name}` : '添加 OpenAI 兼容接口',
+      titleId: 'vision-editor-title',
+      subtitle: managed ? '本机 Magpie 网关服务 · 只保存在本机' : '支持云端服务商与本机 OpenAI 兼容网关',
+      restoreFocus: options.restoreFocus || document.activeElement,
+      onBack: pendingChain ? () => returnOrClose(null) : null,
+      onClose: () => { if (pendingChain) returnOrClose(null); else closeSheetModal({restoreFocus: true}); },
+      onEnter: e => {
+        if (e.target && e.target.matches('input') && !e.target.closest('.pick-manual') && e.target.type !== 'checkbox') {
+          e.preventDefault();
+          doSave();
+        }
+      },
+      closePopovers: () => {
+        if (!basePopEl.hidden) { basePopEl.hidden = true; setToggle(baseToggle, false); return true; }
+        if (visPicker.isOpen()) { visPicker.close(); return true; }
+        if (trPicker.isOpen()) { trPicker.close(); return true; }
+        return false;
+      },
+      bodyNodes: [hiddenId, baseGroup, nameGroup, keyGroup, roleGroup, testRow, saveHint],
+      footerLeft,
+      footerRight: [cancelBtn, saveBtn],
+      initialFocus: managed ? nameInput : baseInput
+    });
+  }
+
+  /* ── Provider Ledger List Rendering ── */
+  function renderProviderRow(p) {
+    const conn = visionProviderStatus(p);
     const host = stripScheme(p.api_base);
-    const meta = p.managed ? (host ? 'Magpie 本机接入' : 'Magpie 本机接入（当前未连接）') : (p.has_api_key ? '已保存密钥' : '');
-    const uses = [[p.model, ROLE_LABELS.vision], [p.text_model, ROLE_LABELS.translation]].filter(([m]) => m)
-      .map(([m, role]) => {
-        const translation = role === ROLE_LABELS.translation;
-        return el('span', 'settings-provider-use', null,
-          translation ? {data: {translationProvider: p.id}} : null,
-          el('span', 'settings-use-label', role),
-          el('code', 'settings-mono', m),
-          translation && el('em', 'settings-current', '当前', {hidden: true, data: {currentLabel: ''}}));
-      });
-    const toggle = el('label', 'ui-switch', null, {title: p.enabled ? '停用这个接口' : '启用这个接口'},
-      el('input', '', null, {type: 'checkbox', checked: !!p.enabled, data: {actionChange: 'quickToggleVisionProvider', providerId: p.id}, attrs: {role: 'switch'}}),
-      el('span', 'ui-switch-track', null, {attrs: {'aria-hidden': 'true'}}),
-      el('span', 'visually-hidden', `${p.enabled ? '停用' : '启用'} ${p.name}`));
-    const actions = el('span', 'settings-row-actions', null, null, ...[
-      ['检测', 'testVisionProvider', 'action-btn quiet'],
-      ['编辑', 'editVisionProvider', 'action-btn quiet'],
-      ['删除', 'deleteVisionProvider', 'action-btn quiet']
-    ].map(([text, action, cls]) => {
-      const isEdit = action === 'editVisionProvider';
-      return el('button', cls, isEdit && editing ? '收起' : text, {
-        type: 'button', data: {action, providerId: p.id},
-        attrs: {'aria-label': text + p.name, 'aria-controls': isEdit ? card.id : null, 'aria-expanded': isEdit ? editing : null}
-      });
-    }));
-    return el('div', 'settings-choice-row settings-provider-row' + (p.enabled ? '' : ' is-paused'), null, {data: {providerId: p.id}},
-      el('span', 'settings-choice-copy settings-provider-copy', null, null,
-        el('span', 'settings-provider-identity', null, null,
-          visionAvatarNode(p, 'settings-provider-avatar'),
-          el('span', 'settings-provider-text', null, null,
-            el('span', 'settings-provider-name', null, null,
-              el('strong', '', p.name),
-              el('span', 'settings-provider-status', null, null,
-                el('i', 'settings-status-dot' + conn.tone, null, {attrs: {'aria-hidden': 'true'}}),
-                conn.label)),
-            host && el('small', 'settings-provider-address', null, null,
-              el('code', 'settings-mono', host),
-              meta && el('span', 'settings-provider-meta', '· ' + meta)),
-            uses.length && el('small', 'settings-provider-uses', null, null,
-              ...uses,
-              p.enabled && p.text_configured && el('button', 'action-btn quiet vision-default-translation',
-                '设为默认翻译', {type: 'button', hidden: true, data: {action: 'setDefaultTranslationProvider', providerId: p.id}}))))),
-      el('span', 'settings-provider-control', null, null,
-        actions,
-        el('span', 'settings-provider-toggle', null, null,
-          toggle,
-          el('span', 'settings-switch-text', p.enabled ? '开启' : '关闭'))),
-      editing && card);
+    const metaDesc = p.managed
+      ? (host ? 'Magpie 本机接入' : 'Magpie 本机接入（当前未连接）')
+      : (p.has_api_key ? '已保存密钥' : isLoopbackBase(p.api_base) ? '本机免密接入' : '未填写密钥');
+
+    const pdfMode = typeof settingsStore !== 'undefined' ? settingsStore.currentPdfParseMode : 'auto';
+    const currentVisionId = pdfMode === 'vision' ? (preferredVisionProvider()?.id || '') : '';
+    const tr = global.MEFinder.textTranslation?.summary?.();
+    const trCurrentId = (tr?.enabled && tr?.configured) ? (tr.provider_id || '') : (global.MEFinder.textTranslation?.currentProvider?.() || '');
+
+    const roleChips = [];
+    if (p.model) {
+      const curVis = p.id === currentVisionId;
+      roleChips.push(el('span', 'role-chip' + (curVis ? ' is-current' : ''), null, null,
+        el('span', 'role-chip-label', '视觉解析'),
+        el('code', '', p.model),
+        curVis && el('span', 'role-badge', '当前')));
+    }
+    if (p.text_model) {
+      const curTr = p.id === trCurrentId;
+      roleChips.push(el('span', 'role-chip' + (curTr ? ' is-current' : ''), null, {data: {translationProvider: p.id}},
+        el('span', 'role-chip-label', '文本翻译'),
+        el('code', '', p.text_model),
+        el('span', 'role-badge', '当前', {hidden: !curTr, data: {currentLabel: ''}})));
+    }
+
+    const switchInput = el('input', '', null, {
+      type: 'checkbox', checked: !!p.enabled,
+      data: {actionChange: 'quickToggleVisionProvider', providerId: p.id},
+      attrs: {role: 'switch', 'aria-label': `${p.enabled ? '停用' : '启用'} ${p.name}`}
+    });
+
+    return el('div', 'settings-provider-row' + (p.enabled ? '' : ' is-paused'), null, {data: {providerId: p.id}},
+      el('div', 'entity-main', null, null,
+        brandAvatarNode(p, false),
+        el('div', 'entity-copy', null, null,
+          el('div', 'entity-title-line', null, null,
+            el('strong', '', p.name),
+            statusPillNode(conn.label, conn.tone)),
+          el('div', 'entity-meta-line', null, null,
+            host ? el('code', '', host) : null,
+            (host && metaDesc ? ' · ' : '') + metaDesc),
+          roleChips.length ? el('div', 'entity-roles', null, null, ...roleChips) : null)),
+      el('div', 'entity-controls', null, null,
+        el('button', 'action-btn sm quiet', '检测', {
+          type: 'button', data: {action: 'testVisionProvider', providerId: p.id},
+          attrs: {'aria-label': '检测 ' + p.name}
+        }),
+        el('button', 'action-btn sm', '配置接口', {
+          type: 'button', data: {action: 'editVisionProvider', providerId: p.id},
+          attrs: {'aria-label': '配置接口 ' + p.name}
+        }),
+        el('span', 'controls-divider', null, {attrs: {'aria-hidden': 'true'}}),
+        el('label', 'ui-switch', null, {title: p.enabled ? '停用这个接口' : '启用这个接口'},
+          switchInput,
+          el('span', 'ui-switch-track', null, {attrs: {'aria-hidden': 'true'}}))));
   }
 
   function renderVisionProviders() {
     const list = byId('vision-provider-list'), count = byId('vision-provider-count');
-    const status = byId('vision-config-status'), autoFallback = byId('vision-auto-fallback');
-    const summary = byId('vision-fallback-summary');
-    const ready = configuredVisionProviders(), fallback = ready[0] || null, providers = allProviders();
+    const status = byId('vision-config-status');
+    const ready = configuredVisionProviders(), providers = allProviders();
     const readyText = providers.filter(p => p.enabled && p.text_configured).length;
     if (count) {
       count.className = 'settings-subhead-meta' + (ready.length || readyText ? ' is-ready' : '');
-      count.textContent = `${providers.length} 个接口`;
+      count.textContent = providers.length ? `已配置 ${providers.length} 个` : '尚未配置';
     }
     if (status) { status.className = 'settings-subhead-meta'; status.textContent = ''; }
     if (list) {
-      const card = byId('vision-editor-card');
-      const prevFocus = card.contains(document.activeElement) ? document.activeElement : null;
-      const editingId = byId('vision-provider-id').value;
-      if (list.contains(card)) list.after(card);
       if (!providers.length) {
-        const icon = svgEl(['M12 3 3 7.5 12 12l9-4.5L12 3z', 'M3 12l9 4.5 9-4.5', 'M3 16.5 12 21l9-4.5'], null, '0 0 24 24');
-        icon.setAttribute('stroke-width', '1.5');
-        list.replaceChildren(el('div', 'vision-provider-empty', null, null, icon,
-          el('strong', null, '尚未添加自定义 API'),
-          el('span', null, 'MinerU 会继续作为默认解析服务；点右上角「添加接口」可统一配置视觉解析与文本翻译')));
+        const addEmpty = el('button', 'action-btn sm primary', '+ 添加接口', {type: 'button', data: {action: 'templateClick143'}});
+        list.replaceChildren(el('div', 'ledger-empty', null, null,
+          el('div', 'ledger-empty-copy', null, null,
+            el('strong', '', '尚未添加自定义 API'),
+            el('small', '', 'MinerU 会继续作为默认解析服务；点击右侧「+ 添加接口」可绑定自定义视觉或文本翻译模型')),
+          addEmpty));
       } else {
-        list.replaceChildren(...providers.map(p => renderProviderRow(p, card, editingId)));
+        list.replaceChildren(...providers.map(p => renderProviderRow(p)));
       }
       syncTranslationBadge();
       global.MEFinder.textTranslation?.renderCurrentProvider?.();
-      if (prevFocus && prevFocus !== document.activeElement) focusQuiet(prevFocus);
     }
-    if (autoFallback) {
-      autoFallback.checked = !!parserStore.visionConfig.auto_fallback_from_mineru;
-      autoFallback.disabled = !fallback;
-      autoFallback.closest('.settings-fallback-row')?.classList.toggle('is-disabled', !fallback);
-      const state = byId('vision-fallback-state');
-      if (state) state.textContent = autoFallback.checked ? '开启' : '关闭';
-    }
-    if (summary) {
-      summary.textContent = !fallback ? '先在下方为 PDF 视觉解析选择一个模型'
-        : parserStore.visionConfig.auto_fallback_from_mineru ? '切换顺序：' + ready.map(p => p.name).join(' → ')
-        : '仅在已启用「PDF 视觉解析」的接口间依次切换';
-    }
+    renderActiveChain();
     global.MEFinder.updateApiSettingsStatus?.();
     syncImportVisionProviders();
-    global.MEFinder.imports.renderQueue();
+    global.MEFinder.imports?.renderQueue?.();
   }
 
   async function loadVisionProviders() {
@@ -746,95 +1856,21 @@
       if (status) { status.className = 'settings-subhead-meta is-warning'; status.textContent = '读取失败'; }
       global.MEFinder.updateApiSettingsStatus?.();
       syncImportVisionProviders();
+      renderActiveChain();
       showToast('读取自定义 API 配置失败：' + e.message);
     }
-  }
-
-  /* ── 行内编辑卡 ── */
-  function updateVisionEditorHead() {
-    const title = byId('vision-editor-title'), avatar = byId('vision-editor-avatar');
-    if (!title) return;
-    const editing = !!valOf('vision-provider-id'), name = valOf('vision-provider-name'), base = valOf('vision-api-base');
-    title.textContent = editing ? `编辑「${name}」` : '添加接口';
-    if (!avatar) return;
-    if (!name && !base) {
-      avatar.classList.remove('has-brand', 'has-icon');
-      avatar.style.background = '';
-      avatar.replaceChildren(svgEl(['M10 4.5v11M4.5 10h11']));
-    } else {
-      avatar.classList.add('has-brand');
-      applyAvatar(avatar, {name, api_base: base}, null);
-    }
-  }
-
-  function autoFillVisionName() {
-    const input = byId('vision-provider-name');
-    if (!input) return;
-    const cur = input.value.trim();
-    if (!cur || cur === visionNameAutoValue) {
-      visionNameAutoValue = visionBrandFromBase(valOf('vision-api-base'))?.name || '';
-      input.value = visionNameAutoValue;
-    }
-    updateVisionEditorHead();
-  }
-
-  function populateProviderForm(p) {
-    rolePickers.forEach(pk => pk.reset(''));
-    closeVisionBasePop();
-    const key = byId('vision-api-key'), keyToggle = byId('vision-key-toggle'), managed = !!p?.managed;
-    key.type = 'password';
-    key.placeholder = p?.has_api_key ? '地址不变时留空沿用原 Key' : '输入 API Key';
-    keyToggle.classList.remove('is-visible');
-    keyToggle.setAttribute('aria-label', '显示');
-    for (const [id, v] of [
-      ['vision-provider-id', p?.id], ['vision-provider-name', p?.name], ['vision-api-base', p?.api_base],
-      ['vision-model', p?.model], ['vision-text-model', p?.text_model], ['vision-api-key', '']
-    ]) { const node = byId(id); if (node) node.value = v || ''; }
-    visionNameAutoValue = '';
-    byId('vision-managed').hidden = !managed;
-    key.closest('.settings-field').hidden = managed;
-    byId('vision-api-base').readOnly = managed;
-    byId('vision-base-toggle').hidden = managed;
-    const hint = byId('vision-save-hint');
-    if (hint) hint.textContent = '';
-    updateVisionEditorHead();
-  }
-
-  function placeVisionEditor(trigger) {
-    const card = byId('vision-editor-card');
-    document.querySelectorAll('[aria-controls="vision-editor-card"]').forEach(btn => {
-      const open = btn === trigger;
-      btn.setAttribute('aria-expanded', String(open));
-      if (btn.dataset.action === 'editVisionProvider') btn.textContent = open ? '收起' : '编辑';
-    });
-    if (trigger?.dataset.providerId) trigger.closest('.settings-provider-row').appendChild(card);
-    else { const list = byId('vision-provider-list'); if (trigger) list.before(card); else list.after(card); }
-    card.hidden = !trigger;
-  }
-
-  function closeVisionProviderEditor(restoreFocus) {
-    const trigger = findProviderBtn(byId('vision-provider-id').value, 'editVisionProvider') || byId('vision-add-provider');
-    placeVisionEditor(null);
-    populateProviderForm(null);
-    if (restoreFocus) focusQuiet(trigger);
   }
 
   function startAddVisionProvider() {
     if (writePending) return;
     setSettingsSection('api-settings', true);
-    populateProviderForm(null);
-    placeVisionEditor(byId('vision-add-provider'));
-    byId('vision-api-base').focus();
+    openProviderModal(null, {restoreFocus: byId('vision-add-provider') || document.activeElement});
   }
 
   function editVisionProvider(trigger) {
-    const p = findProvider(trigger.dataset.providerId);
+    const p = findProvider(trigger?.dataset?.providerId);
     if (!p || writePending) return;
-    const card = byId('vision-editor-card');
-    if (card && !card.hidden && byId('vision-provider-id').value === p.id) return closeVisionProviderEditor(true);
-    populateProviderForm(p);
-    placeVisionEditor(trigger);
-    byId('vision-api-base').focus();
+    openProviderModal(p.id, {restoreFocus: trigger});
   }
 
   /* ── 增删改查 & 测连 & 自动回退 ── */
@@ -857,41 +1893,11 @@
   }
 
   async function saveVisionProvider() {
-    if (writePending) return;
-    const hint = byId('vision-save-hint'), managed = byId('vision-api-base').readOnly;
-    const providerId = valOf('vision-provider-id'), existing = providerId ? findProvider(providerId) : undefined;
-    const provider = {
-      id: providerId, name: valOf('vision-provider-name'),
-      api_base: valOf('vision-api-base'), model: valOf('vision-model'),
-      api_key: valOf('vision-api-key'), enabled: existing ? !!existing.enabled : true,
-      text_model: valOf('vision-text-model')
-    };
-    const fail = (msg, id) => { showToast(msg); if (id) byId(id).focus(); };
-    if (!managed && !provider.api_base) return fail('请先填写 API 地址', 'vision-api-base');
-    if (!managed && !visionDraftHasUsableKey(provider)) return fail('请填写 API Key', 'vision-api-key');
-    if (!provider.model && !provider.text_model) return fail('请至少为一种用途填写模型', 'vision-model');
-    if (!provider.name || provider.name === visionNameAutoValue) {
-      provider.name = visionBrandFromBase(provider.api_base)?.name || visionHostLabel(provider.api_base) || '自定义接口';
-      byId('vision-provider-name').value = provider.name;
-    }
-    const card = byId('vision-editor-card'), prevFocus = document.activeElement;
-    card.inert = true;
-    hint.textContent = '正在保存…';
-    try {
-      await saveVisionConfiguration({action: 'save_provider', provider});
-      closeVisionProviderEditor(false);
-      renderVisionProviders();
-      focusQuiet(findProviderBtn(provider.id, 'editVisionProvider') || byId('vision-add-provider'));
-      showToast('自定义 API 已保存');
-    } catch (e) {
-      hint.textContent = '保存失败：' + e.message;
-    } finally {
-      card.inert = false;
-      if (!card.hidden && document.activeElement === document.body && card.contains(prevFocus)) focusQuiet(prevFocus);
-    }
+    const btn = byId('vision-save-provider');
+    if (btn) btn.click();
   }
 
-  async function deleteVisionProvider(button) {
+  async function deleteVisionProvider(button, onDeletedCallback) {
     if (writePending || button.getAttribute('aria-disabled') === 'true') return;
     const id = button.dataset.providerId, p = findProvider(id);
     if (!p) return;
@@ -912,16 +1918,21 @@
     button.textContent = '删除中…';
     try {
       await saveVisionConfiguration({action: 'delete_provider', provider_id: id});
-      const restore = document.activeElement === button;
-      if (byId('vision-provider-id').value === id) closeVisionProviderEditor(false);
       renderVisionProviders();
-      if (restore) focusQuiet(document.querySelector('#vision-provider-list [data-action="deleteVisionProvider"]') || byId('vision-add-provider'));
+      if (typeof onDeletedCallback === 'function') {
+        onDeletedCallback(null);
+      } else {
+        closeSheetModal({restoreFocus: false});
+        focusQuiet(byId('vision-add-provider'));
+      }
       showToast(`已删除「${p.name}」`, 'success');
     } catch (e) {
       showToast('删除接口失败：' + e.message, 'danger');
     } finally {
-      button.removeAttribute('aria-disabled');
-      button.textContent = '删除';
+      if (document.body.contains(button)) {
+        button.removeAttribute('aria-disabled');
+        button.textContent = '删除接口';
+      }
     }
   }
 
@@ -954,8 +1965,9 @@
 
   async function setVisionAutoFallback(enabled) {
     const toggle = byId('vision-auto-fallback'), providers = configuredVisionProviders();
-    const provider = providers[0] || null, previous = !!parserStore.visionConfig.auto_fallback_from_mineru;
-    if (writePending) { toggle.checked = previous; return; }
+    const provider = preferredVisionProvider() || providers[0] || null;
+    const previous = !!parserStore.visionConfig.auto_fallback_from_mineru;
+    if (writePending) { if (toggle) toggle.checked = previous; return; }
     if (enabled && !provider) { if (toggle) toggle.checked = false; return showToast('请先启用一个可用于 PDF 视觉解析的接口'); }
     if (toggle) toggle.disabled = true;
     try {
@@ -971,20 +1983,19 @@
   /* ── 模块导出与事件登记 ── */
   const visionProvidersAPI = {
     initGatewayPresets() {
-      gatewayRules = Array.from(byId('local-gateway-presets').content.querySelectorAll('button'), opt => ({
+      const tpl = byId('local-gateway-presets');
+      gatewayRules = tpl ? Array.from(tpl.content.querySelectorAll('button'), opt => ({
         base: opt.dataset.value, name: opt.textContent.trim(),
         icon: opt.textContent.includes('Magpie') ? 'magpie.png' : '', gateway: true
-      }));
-      document.querySelectorAll('[data-model-role]').forEach(f => rolePickers.push(bindRoleModelPicker(f)));
+      })) : [];
     },
-    load: loadVisionProviders, render: renderVisionProviders, syncTranslationBadge,
-    brandIconForId: brandIconInfo, configured: configuredVisionProviders,
+    load: loadVisionProviders, render: renderVisionProviders, renderActiveChain, syncTranslationBadge,
+    brandIconForId: brandIconInfo, brandAvatarNode, statusPillNode,
+    isLoopbackBase, catalogCacheEntry, ensureProviderCatalog, collectProviderModels, buildPickList,
+    openSheetModal, closeSheetModal, handleModalEscape, openChainModal, openProviderModal,
+    configured: configuredVisionProviders,
     selectedRecoveryProviderId: () => byId(RECOVERY_SELECT)?.dataset.value || '',
-    syncRecoveryProvider: syncImportRecoveryProvider, positionImportMenu: positionImportVisionMenu,
-    handleBaseInput() { autoFillVisionName(); Object.assign(basePop, {active: -1, showAll: false}); openVisionBasePop(); },
-    invalidateModels: invalidateVisionModels, openBasePopup: openVisionBasePop,
-    closeBasePopup: closeVisionBasePop, baseKeydown: visionBaseKeydown,
-    pickBase: pickVisionBase, updateEditorHead: updateVisionEditorHead
+    syncRecoveryProvider: syncImportRecoveryProvider, positionImportMenu: positionImportVisionMenu
   };
   global.MEFinder = global.MEFinder || {};
   global.MEFinder.visionProviders = visionProvidersAPI;
@@ -998,8 +2009,7 @@
   MEFinderActions.register('testVisionProvider', (e, t) => testVisionProvider(t.dataset.providerId));
   MEFinderActions.register('editVisionProvider', (e, t) => editVisionProvider(t));
   MEFinderActions.register('deleteVisionProvider', (e, t) => deleteVisionProvider(t));
-  MEFinderActions.register('setDefaultTranslationProvider', (e, t) => setDefaultTranslationProvider(t));
-  MEFinderActions.register('closeVisionProviderEditor', () => { if (!writePending) closeVisionProviderEditor(true); });
+  MEFinderActions.register('toggleHeroFallback', (e, t) => setVisionAutoFallback(t.checked));
 
   global.toggleVisionBaseList = toggleVisionBaseList;
   global.toggleImportRecoveryProvider = toggleImportRecoveryProvider;
@@ -1009,16 +2019,12 @@
   global.saveVisionProvider = saveVisionProvider;
   global.setVisionAutoFallback = setVisionAutoFallback;
 
-  const editorCard = typeof document !== 'undefined' && byId('vision-editor-card');
-  if (editorCard) {
-    editorCard.addEventListener('keydown', e => {
-      if (e.defaultPrevented || e.isComposing) return;
-      if (e.key === 'Escape') { e.stopPropagation(); if (!writePending) closeVisionProviderEditor(true); }
-      else if (e.key === 'Enter' && e.target.matches('.settings-input')) { e.preventDefault(); saveVisionProvider(); }
-    });
-  }
-
   if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, {hideVisionPop, revealVisionPop, setVisionNameAutoValue: v => { visionNameAutoValue = v; }});
+    Object.assign(module.exports, {
+      defaultVisionProviderName,
+      collectProviderModels,
+      isLoopbackBase,
+      setVisionNameAutoValue: v => { visionNameAutoValue = v; }
+    });
   }
 }(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this)));
