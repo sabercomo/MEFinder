@@ -57,35 +57,44 @@
   }
 
   async function applyTranslationModel(provider, modelId) {
-    if (!provider || !modelId || busy) return;
+    if (!provider || !modelId) return;
     const targetId = provider.id;
-    busy = true;
+    const selection = beginProviderSelection(targetId);
     status('正在更新翻译模型…');
-    try {
-      const mergedCustom = [...(provider.custom_models || [])];
-      if (!provider.managed && !mergedCustom.includes(modelId)) mergedCustom.push(modelId);
-      const payloadProvider = {
-        id: provider.id,
-        name: provider.name,
-        api_base: provider.api_base || '',
-        model: provider.model || '',
-        text_model: modelId,
-        api_key: '',
-        enabled: true
-      };
-      if (!provider.managed) payloadProvider.custom_models = mergedCustom;
-      const vpData = await postJSON('/api/vision-providers', {action: 'save_provider', provider: payloadProvider});
-      if (typeof parserStore !== 'undefined') parserStore.visionConfig = vpData;
-      const config = await postJSON(endpoint, {mode: 'bound', provider_id: targetId});
-      draftProviderId = '';
-      accept(config, !dirty);
-      global.MEFinder.visionProviders?.render?.();
-      status('已保存');
-    } catch (failure) {
-      status(failure.message, true);
-    } finally {
-      busy = false;
-    }
+    return enqueueSave(async token => {
+      let modelSaved = false;
+      try {
+        // A preceding queued model save may have added another custom model.
+        provider = fullProviderOf(targetId) || provider;
+        if (provider.enabled === false) throw new Error('此接口已停用或不可用');
+        const mergedCustom = [...(provider.custom_models || [])];
+        if (!provider.managed && !mergedCustom.includes(modelId)) mergedCustom.push(modelId);
+        const payloadProvider = {
+          id: provider.id,
+          name: provider.name,
+          api_base: provider.api_base || '',
+          model: provider.model || '',
+          text_model: modelId,
+          api_key: '',
+          enabled: true
+        };
+        if (!provider.managed) payloadProvider.custom_models = mergedCustom;
+        const vpData = await postJSON('/api/vision-providers', {action: 'save_provider', provider: payloadProvider});
+        modelSaved = true;
+        if (typeof parserStore !== 'undefined') parserStore.visionConfig = vpData;
+        if (!vpData.providers?.find(p => p.id === targetId)?.text_configured) {
+          throw new Error('模型尚不可用，未切换默认接口');
+        }
+        const config = await postJSON(endpoint, {mode: 'bound', provider_id: targetId});
+        if (!config.configured || config.provider_id !== targetId) throw new Error('此接口已停用或不可用');
+        finishProviderSelection(selection, config);
+        reportSaved(token);
+      } catch (failure) {
+        const refreshed = await recoverProviderSelection(selection);
+        const prefix = modelSaved ? '翻译模型已保存，但默认接口切换失败：' : '保存翻译模型失败：';
+        reportProviderFailure(selection, token, prefix + failure.message, refreshed);
+      }
+    });
   }
 
   function renderModelPicker(activeProv) {
@@ -255,11 +264,12 @@
   }
 
   async function load() {
-    await saveChain;
+    let pending;
+    do { pending = saveChain; await pending; } while (pending !== saveChain);
     const token = ++revision;
     try {
       const config = await getJSON(endpoint);
-      if (token !== revision || busy) return;
+      if (token !== revision) return;
       accept(config, !dirty);
       byId('enabled').disabled = false;
       status('', false, 'switch-status');
@@ -283,7 +293,7 @@
     control.disabled = true;
     form.setAttribute('aria-busy', 'true');
     status(message, false, feedbackId);
-    try { await saveChain; await operation(); }
+    try { await enqueueSave(operation); }
     catch (failure) { status(failure.message, true, feedbackId); }
     finally {
       busy = false;
@@ -293,46 +303,108 @@
   }
 
   let saveChain = Promise.resolve();
-  function saveDraft() {
-    const values = data();
-    const token = ++revision;
-    dirty = true;
-    saveChain = saveChain.then(async () => {
-      const config = await postJSON(endpoint, values);
-      if (token !== revision) return;
-      dirty = false;
-      accept(config, true);
-      status('已保存');
-    }).catch(error => status(error.message, true));
-  }
-  function setDefaultProvider(providerId) {
-    const token = ++revision;
-    const task = saveChain.then(async () => {
-      const config = await postJSON(endpoint, {mode: 'bound', provider_id: providerId});
-      if (token === revision) accept(config, !dirty);
-      if (!config.configured) throw new Error('此接口已停用或不可用');
-    });
+  let writeRevision = 0, draftRevision = 0, providerRevision = 0;
+  let providerFailure = '';
+
+  function enqueueSave(operation) {
+    ++revision; // Invalidate reads immediately, including those already in flight.
+    const token = ++writeRevision;
+    const task = saveChain.then(() => operation(token));
     saveChain = task.catch(() => {});
     return task;
+  }
+
+  function reportSaved(token) {
+    if (token !== writeRevision) return;
+    if (providerFailure) status(providerFailure, true);
+    else if (dirty) status('其他翻译设置尚未保存', true);
+    else if (draftProviderId) status('请选择翻译模型以完成接口切换');
+    else status('已保存');
+  }
+
+  function beginProviderSelection(providerId) {
+    draftProviderId = providerId;
+    return ++providerRevision;
+  }
+
+  function finishProviderSelection(selection, config) {
+    if (selection === providerRevision) {
+      draftProviderId = '';
+      providerFailure = '';
+    }
+    accept(config, !dirty);
+    global.MEFinder.visionProviders?.render?.();
+  }
+
+  function reportProviderFailure(selection, token, message, refreshed) {
+    if (selection !== providerRevision) return;
+    providerFailure = message + (refreshed ? '' : '；无法重新读取已保存配置，请重新打开设置');
+    if (token === writeRevision) status(providerFailure, true);
+  }
+
+  async function recoverProviderSelection(selection) {
+    // Two distinct endpoints persist independently. Re-read, never roll back
+    // the registry with a stale provider payload after an ambiguous failure.
+    if (selection === providerRevision) draftProviderId = '';
+    const [registry, translation] = await Promise.allSettled([
+      getJSON('/api/vision-providers'), getJSON(endpoint)
+    ]);
+    if (registry.status === 'fulfilled' && typeof parserStore !== 'undefined') {
+      parserStore.visionConfig = registry.value;
+    }
+    if (translation.status === 'fulfilled') accept(translation.value, !dirty);
+    else renderCurrentProvider();
+    global.MEFinder.visionProviders?.render?.();
+    return registry.status === 'fulfilled' && translation.status === 'fulfilled';
+  }
+
+  function saveDraft() {
+    const values = data();
+    const draft = ++draftRevision;
+    dirty = true;
+    return enqueueSave(async token => {
+      try {
+        const config = await postJSON(endpoint, values);
+        if (draft === draftRevision) dirty = false;
+        accept(config, !dirty);
+        reportSaved(token);
+      } catch (error) {
+        if (token === writeRevision) status(error.message, true);
+      }
+    });
+  }
+  function setDefaultProvider(providerId) {
+    const selection = beginProviderSelection(providerId);
+    return enqueueSave(async token => {
+      try {
+        const config = await postJSON(endpoint, {mode: 'bound', provider_id: providerId});
+        if (!config.configured || config.provider_id !== providerId) throw new Error('此接口已停用或不可用');
+        finishProviderSelection(selection, config);
+        reportSaved(token);
+      } catch (error) {
+        const refreshed = await recoverProviderSelection(selection);
+        reportProviderFailure(selection, token, error.message, refreshed);
+        throw error;
+      }
+    });
   }
   bindPicker('provider-picker', providerId => {
     const prov = fullProviderOf(providerId);
     if (!prov) return;
     if (prov.text_configured) {
-      draftProviderId = '';
       status('正在切换接口…');
-      setDefaultProvider(providerId)
-        .then(() => { status('已保存'); global.MEFinder.visionProviders?.render?.(); })
-        .catch(err => status(err.message, true));
+      setDefaultProvider(providerId).catch(() => {});
     } else {
-      draftProviderId = providerId;
-      renderCurrentProvider();
+      beginProviderSelection(providerId);
+      status('请选择翻译模型以完成接口切换');
     }
+    renderCurrentProvider();
   });
   bindPicker('lang', value => {
     setPickerValue('lang', value);
     saveDraft();
   });
+  byId('prompt').addEventListener('input', () => { dirty = true; ++draftRevision; });
   for (const id of ['prompt', 'slot-materials', 'slot-search']) {
     byId(id).addEventListener('change', saveDraft);
   }

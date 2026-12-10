@@ -745,10 +745,11 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 0.6.9：精简用户提示，保留操作与数据去向说明。
     # 搜索页分隔条两侧改用面板底色，消除露出应用底色的宽杠。
     # 首次打开设置默认选中首行「解析接口」。
+    # Serialize text translation settings writes and reconcile partial failures.
     BASELINE_SHA256 = (
-        "be69b338cf613fbf673822e3af2c33b178ecff52b7133e808f30337498ccf405"
+        "57241616bbcea323fd578d74581c88d4b02f3e14881f9dcce969650e5336cb16"
     )
-    BASELINE_BYTES = 2093146
+    BASELINE_BYTES = 2096479
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")
