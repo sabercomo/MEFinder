@@ -114,6 +114,18 @@ class PerformanceFixtureTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 create_fixture(Path(directory), documents=1)
 
+    def test_scoped_fixture_respects_asymmetric_source_sizes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = create_fixture(root, documents=2, paragraphs=12, alignment_paragraphs=8,
+                                      paragraph_counts={0: 10, 3: 6})
+            self.assertEqual(manifest["paragraphs"], 36)
+            with closing(SearchEngine(root / "data/index.sqlite3")) as engine:
+                for source_id, query, count in ("bench-000", "历史条件", 10), ("bench-003", "social relations", 6):
+                    result = engine.search(query, "exact", "all", source_file_id=source_id)
+                    self.assertEqual(result["total"], count)
+                    self.assertTrue(all(row["source_file_id"] == source_id for row in result["results"]))
+
 
 if __name__ == "__main__":
     unittest.main()

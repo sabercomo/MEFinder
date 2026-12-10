@@ -27,10 +27,14 @@ QUERIES = [{"limit": 10, "source_type": "all", **query} for query in QUERIES]
 
 
 def create_fixture(root: Path, *, documents: int = 32, paragraphs: int = 2000,
-                   alignment_paragraphs: int = 320, seed: int = 20260910) -> dict:
+                   alignment_paragraphs: int = 320, seed: int = 20260910,
+                   paragraph_counts: dict[int, int] | None = None) -> dict:
     """Build a disposable index with fixed text, PDF anchors and a bilingual pair."""
     if documents < 2 or paragraphs < 4 or alignment_paragraphs < 4:
         raise ValueError("documents >= 2; paragraphs and alignment_paragraphs >= 4")
+    counts = paragraph_counts or {}
+    if any(not 0 <= doc < documents + 2 or count < 4 for doc, count in counts.items()):
+        raise ValueError("paragraph count overrides require a fixture document and at least 4 paragraphs")
     rng = random.Random(seed)
     index = {key: [] for key in ("source_files", "volumes", "paragraphs", "pdf_pages")}
     index["metadata"] = {"database_built_at": "2026-09-10T00:00:00+00:00"}
@@ -40,7 +44,7 @@ def create_fixture(root: Path, *, documents: int = 32, paragraphs: int = 2000,
         english = doc % 2 == 1
         source_id = f"bench-{doc:03d}"
         title = f"Synthetic volume {doc:03d}"
-        count = alignment_paragraphs if pair else paragraphs
+        count = counts.get(doc, alignment_paragraphs if pair else paragraphs)
         source_type = "word" if pair or doc % 3 else "pdf"
         source_format = "epub" if pair else ("pdf" if source_type == "pdf" else "docx")
         index["source_files"].append({
@@ -126,5 +130,7 @@ def create_fixture(root: Path, *, documents: int = 32, paragraphs: int = 2000,
                               "pivot_source_file_id": pivot, "target_source_file_id": target,
                               "force": True},
     }
+    if counts:
+        manifest["paragraph_count_overrides"] = counts
     (root / "fixture.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     return manifest

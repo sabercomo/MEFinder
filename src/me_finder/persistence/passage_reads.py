@@ -121,6 +121,42 @@ def _instr_eligibility_clause(
     return "p.eligible_for_search = 1"
 
 
+def _read_quote_candidate_rows(
+    connection: sqlite3.Connection, predicate: str, terms: List[str], fts_query: Optional[str],
+    source_type: str, source_file_id: Optional[str], scope: Scope,
+    candidate_budget: Optional[int], prefilter_ready: bool,
+) -> sqlite3.Cursor:
+    source_clause, source_args = source_filter_clause(source_type, source_file_id, scope, "p")
+    if fts_query:
+        bounds = ""
+        bounds_args: List[object] = []
+        if source_file_id and scope is None:
+            # Bound MATCH in the same statement without assuming rowids are
+            # consecutive. The original source filter still checks membership.
+            bounds = (
+                " AND paragraphs_fts.rowid BETWEEN "
+                "(SELECT min(rowid) FROM paragraphs WHERE source_file_id = ?) AND "
+                "(SELECT max(rowid) FROM paragraphs WHERE source_file_id = ?)"
+            )
+            bounds_args = [source_file_id, source_file_id]
+        sql = (
+            f"SELECT {PARAGRAPH_SELECT_COLUMNS} FROM paragraphs_fts CROSS JOIN paragraphs p "
+            "ON p.rowid = paragraphs_fts.rowid "
+            "WHERE paragraphs_fts MATCH ? AND p.eligible_for_search = 1" + bounds + source_clause
+        )
+        args: List[object] = [fts_query, *bounds_args, *source_args]
+        order_by = " ORDER BY paragraphs_fts.rowid"
+    else:
+        gram_clause, gram_args = short_gram_prefilter(terms) if prefilter_ready else ("", [])
+        sql = (
+            f"SELECT {PARAGRAPH_SELECT_COLUMNS} FROM paragraphs p WHERE "
+            + _instr_eligibility_clause(source_type, source_file_id, scope) + source_clause + gram_clause
+        )
+        args = [*source_args, *gram_args]
+        order_by = " ORDER BY p.rowid"
+    return connection.execute(_limit_sql(sql + predicate + order_by, candidate_budget), [*args, *terms])
+
+
 def read_exact_candidate_rows(
     connection: sqlite3.Connection,
     query: str,
@@ -132,31 +168,11 @@ def read_exact_candidate_rows(
     candidate_budget: Optional[int],
     prefilter_ready: bool,
 ) -> sqlite3.Cursor:
-    """Stream exact candidates with one sentinel; CROSS JOIN keeps FTS outermost."""
-    source_clause, source_args = source_filter_clause(source_type, source_file_id, scope, "p")
-    if fts_query:
-        sql = (
-            f"SELECT {PARAGRAPH_SELECT_COLUMNS} "
-            "FROM paragraphs_fts CROSS JOIN paragraphs p "
-            "ON p.rowid = paragraphs_fts.rowid "
-            "WHERE paragraphs_fts MATCH ? AND p.eligible_for_search = 1"
-            + source_clause
-            + " AND (instr(p.text_raw, ?) > 0 OR instr(p.normalized_text, ?) > 0) "
-            "ORDER BY paragraphs_fts.rowid"
-        )
-        args: List[object] = [fts_query, *source_args, query, q_norm]
-    else:
-        gram_clause, gram_args = short_gram_prefilter([query, q_norm]) if prefilter_ready else ("", [])
-        sql = (
-            f"SELECT {PARAGRAPH_SELECT_COLUMNS} FROM paragraphs p WHERE "
-            + _instr_eligibility_clause(source_type, source_file_id, scope)
-            + source_clause
-            + gram_clause
-            + " AND (instr(p.text_raw, ?) > 0 OR instr(p.normalized_text, ?) > 0) "
-            "ORDER BY p.rowid"
-        )
-        args = [*source_args, *gram_args, query, q_norm]
-    return connection.execute(_limit_sql(sql, candidate_budget), args)
+    """Stream exact candidates with one sentinel after the original-text check."""
+    return _read_quote_candidate_rows(
+        connection, " AND (instr(p.text_raw, ?) > 0 OR instr(p.normalized_text, ?) > 0)",
+        [query, q_norm], fts_query, source_type, source_file_id, scope, candidate_budget, prefilter_ready,
+    )
 
 
 def read_substring_candidate_rows(
@@ -171,28 +187,10 @@ def read_substring_candidate_rows(
     prefilter_ready: bool,
 ) -> sqlite3.Cursor:
     """Stream compact/plain candidates; column is selected by the recall stage."""
-    source_clause, source_args = source_filter_clause(source_type, source_file_id, scope, "p")
-    if fts_query:
-        sql = (
-            f"SELECT {PARAGRAPH_SELECT_COLUMNS} "
-            "FROM paragraphs_fts CROSS JOIN paragraphs p "
-            "ON p.rowid = paragraphs_fts.rowid "
-            "WHERE paragraphs_fts MATCH ? AND p.eligible_for_search = 1"
-            + source_clause
-            + f" AND instr(p.{column}, ?) > 0 ORDER BY paragraphs_fts.rowid"
-        )
-        args: List[object] = [fts_query, *source_args, query]
-    else:
-        gram_clause, gram_args = short_gram_prefilter([query]) if prefilter_ready else ("", [])
-        sql = (
-            f"SELECT {PARAGRAPH_SELECT_COLUMNS} FROM paragraphs p WHERE "
-            + _instr_eligibility_clause(source_type, source_file_id, scope)
-            + source_clause
-            + gram_clause
-            + f" AND instr(p.{column}, ?) > 0 ORDER BY p.rowid"
-        )
-        args = [*source_args, *gram_args, query]
-    return connection.execute(_limit_sql(sql, candidate_budget), args)
+    return _read_quote_candidate_rows(
+        connection, f" AND instr(p.{column}, ?) > 0", [query], fts_query,
+        source_type, source_file_id, scope, candidate_budget, prefilter_ready,
+    )
 
 
 def read_search_context_rows(

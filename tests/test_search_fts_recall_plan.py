@@ -88,6 +88,26 @@ class FtsRecallPlanTests(unittest.TestCase):
                 self.assertTrue(any("INTEGER PRIMARY KEY" in line for line in plan), plan)
                 self.assertFalse(any("TEMP B-TREE" in line.upper() for line in plan), plan)
 
+    def test_single_source_bounds_fts_without_widening_membership_or_changing_cutoff(self) -> None:
+        for column, ids in ((None, ["P-0", "P-7"]), ("compact_text", ["P-0", "P-4", "P-7"]),
+                            ("plain_text", ["P-0", "P-4", "P-7"])):
+            with self.subTest(column=column):
+                self.assertEqual(self.read(column, source_id="pdf-a"), ids)
+                sql, args = self.recorder.execute.call_args.args
+                plan = [row[-1] for row in self.db.execute("EXPLAIN QUERY PLAN " + sql, args)]
+                fts = next(line for line in plan if "SCAN paragraphs_fts VIRTUAL TABLE" in line)
+                self.assertIn("><", fts, plan)
+                self.assertFalse(any("TEMP B-TREE" in line.upper() for line in plan), plan)
+                self.assertEqual(self.read(column, source_id="pdf-a", budget=1), ids[:2])
+                self.assertEqual(self.read(column, source_id="missing"), [])
+                self.assertEqual(self.read(column, source_type="epub", source_id="pdf-a"), [])
+                self.assertEqual(self.read(column, source_id="pdf-a", scope=frozenset({"pdf-b"})),
+                                 ["P-2", "P-5"] if column == "plain_text" else ["P-2"])
+                sql, args = self.recorder.execute.call_args.args
+                group_plan = [row[-1] for row in self.db.execute("EXPLAIN QUERY PLAN " + sql, args)]
+                group_fts = next(line for line in group_plan if "SCAN paragraphs_fts VIRTUAL TABLE" in line)
+                self.assertNotIn("><", group_fts, group_plan)
+
     def test_trigram_filters_normalization_order_and_sentinel_are_unchanged(self) -> None:
         self.assertEqual(self.read(), ["P-0", "P-2", "P-7"])
         self.assertEqual(self.read("compact_text"), ["P-0", "P-2", "P-4", "P-7"])
