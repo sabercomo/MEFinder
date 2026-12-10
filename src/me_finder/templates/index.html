@@ -546,11 +546,11 @@
         <!-- Settings icons: Lucide v0.468.0 (ISC); license: static/vendor/lucide.LICENSE.txt -->
         <nav class="settings-nav" role="tablist" aria-label="设置分类">
           <div class="settings-nav-group" role="presentation">解析</div>
-          <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="api-settings" data-action="templateClick074"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg><span>解析接口</span></button>
+          <button class="settings-nav-item active" type="button" role="tab" aria-selected="true" data-target="api-settings" data-action="templateClick074"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg><span>解析接口</span></button>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="local-ocr-settings" data-action="templateClick076"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><path d="M7 8h8" /><path d="M7 12h10" /><path d="M7 16h6" /></svg><span>本地 OCR</span></button>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="statistics-settings" data-action="templateClick077"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" x2="18" y1="20" y2="10" /><line x1="12" x2="12" y1="20" y2="4" /><line x1="6" x2="6" y1="20" y2="14" /></svg><span>解析统计</span></button>
           <div class="settings-nav-group" role="presentation">阅读</div>
-          <button class="settings-nav-item plat-desktop active" type="button" role="tab" aria-selected="true" data-target="pdf-reader-settings" data-action="templateClick071"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg><span>阅读与检索</span></button>
+          <button class="settings-nav-item plat-desktop" type="button" role="tab" aria-selected="false" data-target="pdf-reader-settings" data-action="templateClick071"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg><span>阅读与检索</span></button>
           <button class="settings-nav-item" id="translation-settings-tab" type="button" role="tab" aria-selected="false" aria-controls="text-translation-settings" data-target="text-translation-settings"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6" /><path d="m4 14 6-6 2-3" /><path d="M2 5h12" /><path d="M7 2h1" /><path d="m22 22-5-10-5 10" /><path d="M14 18h6" /></svg><span>文本翻译</span></button>
           <button class="settings-nav-item" type="button" role="tab" aria-selected="false" data-target="text-alignment-settings" data-action="templateClick072"><svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M12 3v18" /></svg><span>译本对齐</span></button>
           <div class="settings-nav-group" role="presentation">来源</div>
@@ -568,7 +568,7 @@
         <div class="settings-content">
           <p class="settings-search-empty" id="settings-search-empty" role="status" hidden>没有匹配的设置</p>
         <!-- Single-category panels: the left rail switches which section is active, so new options never lengthen one scroll. -->
-          <section class="settings-section desktop-pdf-settings active" id="pdf-reader-settings" role="tabpanel">
+          <section class="settings-section desktop-pdf-settings" id="pdf-reader-settings" role="tabpanel">
             <div class="settings-section-head">
             <span class="settings-section-heading-copy"><span class="settings-section-title">阅读与检索</span><span class="settings-section-note">设置打开文献的方式与正文显示</span></span>
             </div>
@@ -734,7 +734,7 @@
               </div>
             </div>
           </section>
-          <section class="settings-section api-ledger" id="api-settings" role="tabpanel">
+          <section class="settings-section api-ledger active" id="api-settings" role="tabpanel">
             <div class="settings-section-head">
               <span class="settings-section-heading-copy">
                 <span class="settings-section-title">解析接口</span>

@@ -1367,6 +1367,26 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertEqual(trigger.inner_text().strip(), "精神现象学")
         self.assertEqual(trigger.get_attribute("aria-expanded"), "false")
 
+    def test_settings_opens_first_tab_and_remembers_manual_selection(self) -> None:
+        with mock.patch.dict(os.environ, {"ME_FINDER_DESKTOP_SHELL": "macos"}):
+            self.page.reload()
+            self.page.wait_for_load_state("networkidle")
+        self.navigate("设置")
+        nav = self.page.get_by_role("tablist", name="设置分类")
+        first_tab = nav.get_by_role("tab").first
+        self.assertEqual(first_tab.inner_text(), "解析接口")
+        self.assertEqual(first_tab.get_attribute("aria-selected"), "true")
+        self.assertTrue(self.page.locator("#api-settings").is_visible())
+        self.assertTrue(self.page.locator("#pdf-reader-settings").is_hidden())
+
+        reader_tab = nav.get_by_role("tab", name="阅读与检索", exact=True)
+        reader_tab.click()
+        self.navigate("检索")
+        self.navigate("设置")
+        self.assertEqual(reader_tab.get_attribute("aria-selected"), "true")
+        self.assertTrue(self.page.locator("#pdf-reader-settings").is_visible())
+        self.assertTrue(self.page.locator("#api-settings").is_hidden())
+
     def test_settings_search_keeps_original_controls_and_restores_category(self) -> None:
         page = self.page
         self.navigate("设置")

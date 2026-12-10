@@ -744,8 +744,9 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # PR #35 + 0.6.9：解析配置草稿隔离、Hero 链路、分层模态框与文本翻译内联选型重设计。
     # 0.6.9：精简用户提示，保留操作与数据去向说明。
     # 搜索页分隔条两侧改用面板底色，消除露出应用底色的宽杠。
+    # 首次打开设置默认选中首行「解析接口」。
     BASELINE_SHA256 = (
-        "c7edd75864b7fd712696fcfc273abe353601966795eb7d88330ddfed31a3c5fa"
+        "be69b338cf613fbf673822e3af2c33b178ecff52b7133e808f30337498ccf405"
     )
     BASELINE_BYTES = 2093146
 

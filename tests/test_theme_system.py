@@ -454,9 +454,9 @@ class ThemeMarkupTests(unittest.TestCase):
         self.assertIn("#bib-completion-settings .auto-match-hint { font-size: 15px; }", HTML)
 
     def test_macos_settings_offer_native_pdfkit_and_preview_modes(self) -> None:
-        self.assertIn(
-            'class="settings-section desktop-pdf-settings active" id="pdf-reader-settings"',
+        self.assertRegex(
             HTML,
+            r'class="settings-section desktop-pdf-settings(?: [^"]+)?" id="pdf-reader-settings"',
         )
         self.assertIn('data-target="pdf-reader-settings"', HTML)
         self.assertIn(
