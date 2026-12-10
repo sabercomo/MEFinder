@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from scripts.performance_fixture import create_fixture  # noqa: E402
+from scripts.scoped_lifecycle import run_scoped_lifecycle  # noqa: E402
 from src.me_finder import script_conversion  # noqa: E402
 from src.me_finder.application.script_search import execute_with_script_folding  # noqa: E402
 from src.me_finder.application.search_service import SearchRequest  # noqa: E402
@@ -125,12 +126,14 @@ def _scoped_requests() -> dict[str, SearchRequest]:
     }
 
 
-def _scoped_case(engine: SearchEngine, old: ModuleType, experimental_base: ModuleType, label: str, request: SearchRequest,
-                 repeats: int, *, plans: bool) -> None:
+def _scoped_case(engine: SearchEngine, old: ModuleType, experimental_base: ModuleType | None, label: str,
+                 request: SearchRequest, repeats: int, *, plans: bool,
+                 expected_empty: bool | None = None) -> tuple[dict, list]:
     db = engine.db
     assert db is not None
     sources = (request.source_file_id,) if request.source_file_id else request.source_file_ids or ()
-    strategies = ("old", "current", "bounded")
+    strategies = ("old", "current", "bounded") if experimental_base is not None else ("old", "current")
+    baseline_statements = None
     search_samples = {name: [] for name in strategies}
     sql_samples = {name: [] for name in strategies}
     expected = None
@@ -154,12 +157,23 @@ def _scoped_case(engine: SearchEngine, old: ModuleType, experimental_base: Modul
                 search_ms = (perf_counter() - start) * 1000
             if not queries.statements or not all("paragraphs_fts MATCH" in sql for sql, _ in queries.statements):
                 raise AssertionError(f"{label}: trigram candidate query not exercised")
+            if turn == 0 and experimental_base is None:
+                if name == "old":
+                    baseline_statements = queries.statements
+                elif request.source_file_id and request.source_file_ids is None:
+                    assert all("paragraphs_fts.rowid BETWEEN" in sql for sql, _ in queries.statements), label
+                    for sql, args in queries.statements:
+                        plan = [r[-1] for r in db.execute("EXPLAIN QUERY PLAN " + sql, args)]
+                        assert any("paragraphs_fts VIRTUAL TABLE" in step and "><" in step for step in plan), plan
+                else:
+                    assert queries.statements == baseline_statements, (label, "unscoped/group SQL or bindings changed")
             start = perf_counter()
             rows = [db.execute(sql, args).fetchall() for sql, args in queries.statements]
             candidate_ms = (perf_counter() - start) * 1000
             if expected is None:
                 expected = response, rows
-                empty = label in {"tail-no-hit", "group-empty", "source-missing"}
+                empty = (label in {"tail-no-hit", "group-empty", "source-missing"}
+                         if expected_empty is None else expected_empty)
                 if bool(response["results"]) == empty:
                     raise AssertionError(f"{label}: unexpected fixture hit/no-hit")
                 if label == "tail-1000" and response["total_is_exact"]:
@@ -178,6 +192,7 @@ def _scoped_case(engine: SearchEngine, old: ModuleType, experimental_base: Modul
                          for name in strategies)
     print(f"{label}: {timings} ms (search/SQL); rows={[len(batch) for batch in rows]},"
           f" total={response['total']}, exact={response['total_is_exact']}, identical", flush=True)
+    return response, rows
 
 
 def _scoped_benchmark(old: ModuleType, repeats: int, *, plans: bool) -> None:
@@ -211,14 +226,22 @@ def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("database", nargs="?", type=Path)
     cli.add_argument("--scoped", action="store_true", help="benchmark a disposable synthetic library")
+    cli.add_argument("--lifecycle", action="store_true", help="test reimports, sparse rowids and cutoff on the scoped fixture")
     cli.add_argument("--plans", action="store_true", help="show candidate query plans in --scoped mode")
     cli.add_argument("--baseline", help="git baseline (default: ff203c8 for --scoped, 74f118a otherwise)")
     cli.add_argument("--repeats", type=int, default=2)
     args = cli.parse_args()
-    if args.repeats < 1 or args.scoped == (args.database is not None) or (args.plans and not args.scoped):
-        cli.error("use a database or --scoped [--plans], with positive --repeats")
+    if args.repeats < 1 or args.scoped == (args.database is not None) or ((args.plans or args.lifecycle) and not args.scoped):
+        cli.error("use a database or --scoped [--plans] [--lifecycle], with positive --repeats")
     old = _baseline_reader(args.baseline or ("ff203c8" if args.scoped else "74f118a"))
-    if args.scoped:
+    if args.lifecycle:
+        if not __debug__:
+            cli.error("--lifecycle requires Python assertions (omit -O)")
+        def measure(engine: SearchEngine, label: str, request: SearchRequest, empty: bool) -> tuple[dict, list]:
+            return _scoped_case(engine, old, None, label, request, args.repeats,
+                                plans=args.plans, expected_empty=empty)
+        run_scoped_lifecycle(measure)
+    elif args.scoped:
         _scoped_benchmark(old, args.repeats, plans=args.plans)
     else:
         _library_benchmark(args.database, old, args.repeats)
