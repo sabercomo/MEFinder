@@ -73,7 +73,7 @@
   MEFinderActions.registerInline('templateClick071', function(event, target) { showSettingsCategory('pdf-reader-settings'); });
   MEFinderActions.registerInline('templateClick072', function(event, target) { showSettingsCategory('text-alignment-settings'); });
   MEFinderActions.registerInline('templateClick073', function(event, target) { showSettingsCategory('zotero-settings');MEFinder.zotero.open(); });
-  MEFinderActions.registerInline('templateClick074', function(event, target) { showSettingsCategory('api-settings'); MEFinder.visionProviders.load(); MEFinder.textTranslation.load(); });
+  MEFinderActions.registerInline('templateClick074', function(event, target) { showSettingsCategory('api-settings'); MEFinder.visionProviders.load(); MEFinder.textTranslation.load(); loadLocalOCRConfig(); });
   MEFinderActions.registerInline('templateClick076', function(event, target) { showSettingsCategory('local-ocr-settings');loadLocalOCRConfig(); });
   MEFinderActions.registerInline('templateClick077', function(event, target) { showSettingsCategory('statistics-settings'); });
   MEFinderActions.registerInline('templateClick078', function(event, target) { showSettingsCategory('citation-format-settings'); });
@@ -113,9 +113,8 @@
   MEFinderActions.registerInline('templateClick122', function(event, target) { testLocalOCREngine('ndlkotenocr-lite', this); });
   MEFinderActions.registerInline('templateClick136', function(event, target) { saveMineruLocalSettings(); });
   MEFinderActions.registerInline('templateClick137', function(event, target) { testMineruLocalConnection(); });
-  MEFinderActions.registerInline('templateClick141', function(event, target) { saveGeneralModel(); });
   MEFinderActions.registerInline('templateClick142', function(event, target) { loadParserStatistics(); });
-  MEFinderActions.registerInline('templateClick143', function(event, target) { startAddVisionProvider(); });
+  MEFinderActions.registerInline('templateClick143', function(event, target) { if (target.id === 'vision-add-provider') { window.MEFinder?.visionProviders?.openCatalog?.(target); return; } startAddVisionProvider(); });
   MEFinderActions.registerInline('templateChange149', function(event, target) { setCitationStyleEnabled(this.value,this.checked); });
   MEFinderActions.registerInline('templateInput150', function(event, target) { setOnlineAutoMatchThreshold(this.value); });
   MEFinderActions.registerInline('templateClick151', function(event, target) { setLibDefaultLanguage(this); });

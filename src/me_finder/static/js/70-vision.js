@@ -192,6 +192,22 @@
       status.className = 'settings-status ' + (available ? 'ready' : 'warning');
       status.textContent = available ? '可用 ' + available + ' 个组件' : '尚未启用';
     }
+    syncLocalEnginesNav();
+    global.MEFinder.visionProviders?.renderActiveChain?.();
+  }
+
+  // 侧栏「本地引擎」旁的计数：已启用的本机引擎数（语种 OCR + 本地 MinerU）。
+  function syncLocalEnginesNav() {
+    var badge = document.getElementById('local-engines-nav-count');
+    if (!badge) return;
+    var count = 0;
+    var config = parserStore.localOCRConfig;
+    ((config && config.engines) || []).forEach(function(engine) {
+      if (engine.enabled && engine.configured) count += 1;
+    });
+    if (parserStore.mineruLocalConfig && parserStore.mineruLocalConfig.enabled) count += 1;
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
   }
 
   async function loadLocalOCRConfig() {
@@ -373,6 +389,7 @@
     // 旧快照只更新表单，不改托管运行时卡片；更新的请求会渲染它。
     if (runtimeIsCurrent !== false) renderManagedMineru(config.managed_runtime || {});
     syncMineruLocalImportOption(!!config.enabled);
+    syncLocalEnginesNav();
     var label = managedMineruSummaryLabel(config, config.managed_runtime || {});
     updateMineruLocalStatus(!!config.enabled, label, managedMineruMissingHere(config, config.managed_runtime || {}));
   }
@@ -1241,6 +1258,8 @@
   var generalModelSavedRevision = 0;
 
   function initGeneralModelGatewayPicker() {
+    // 设置页已不再单独展示「通用本地模型」；旧配置仍由后端保留，导入页选项照常同步。
+    if (!document.getElementById('general-model-settings')) return;
     document.getElementById('general-model-settings').addEventListener('input', function() {
       generalModelDraftRevision += 1;
     });
@@ -1299,33 +1318,35 @@
   function renderGeneralModel(summary, keepDraft) {
     if (!summary) return;
     var picker = document.getElementById('general-source-picker');
-    var selected = keepDraft ? picker.dataset.value : summary.selected_provider_id;
-    var providers = (parserStore.visionConfig.providers || []).filter(function(p) {
-      return p.enabled && p.configured;
-    });
-    document.getElementById('general-source-empty').hidden = !parserStore.visionConfigLoaded || providers.length > 0;
-    picker.dataset.value = selected || '';
-    var match = providers.find(function(p) {
-      return p.id === selected;
-    });
-    picker.querySelector('.app-select-value').textContent = match
-      ? match.name + ' · ' + match.model
-      : selected ? '原接口不可用' : '选择解析接口';
-    var options = [{id: '', name: '不选择接口'}].concat(providers).map(function(p) {
-      var button = document.createElement('button');
-      var isSelected = p.id === picker.dataset.value;
-      button.type = 'button';
-      button.className = 'app-select-option';
-      button.setAttribute('role', 'option');
-      button.classList.toggle('is-selected', isSelected);
-      button.setAttribute('aria-selected', String(isSelected));
-      button.dataset.value = p.id;
-      button.textContent = p.id ? p.name + ' · ' + p.model : p.name;
-      return button;
-    });
-    picker.querySelector('[role=listbox]').replaceChildren(...options);
-    if (!keepDraft) {
-      document.getElementById('general-model-enabled').checked = !!summary.requested_enabled;
+    if (picker) {
+      var selected = keepDraft ? picker.dataset.value : summary.selected_provider_id;
+      var providers = (parserStore.visionConfig.providers || []).filter(function(p) {
+        return p.enabled && p.configured;
+      });
+      document.getElementById('general-source-empty').hidden = !parserStore.visionConfigLoaded || providers.length > 0;
+      picker.dataset.value = selected || '';
+      var match = providers.find(function(p) {
+        return p.id === selected;
+      });
+      picker.querySelector('.app-select-value').textContent = match
+        ? match.name + ' · ' + match.model
+        : selected ? '原接口不可用' : '选择解析接口';
+      var options = [{id: '', name: '不选择接口'}].concat(providers).map(function(p) {
+        var button = document.createElement('button');
+        var isSelected = p.id === picker.dataset.value;
+        button.type = 'button';
+        button.className = 'app-select-option';
+        button.setAttribute('role', 'option');
+        button.classList.toggle('is-selected', isSelected);
+        button.setAttribute('aria-selected', String(isSelected));
+        button.dataset.value = p.id;
+        button.textContent = p.id ? p.name + ' · ' + p.model : p.name;
+        return button;
+      });
+      picker.querySelector('[role=listbox]').replaceChildren(...options);
+      if (!keepDraft) {
+        document.getElementById('general-model-enabled').checked = !!summary.requested_enabled;
+      }
     }
     updateGeneralModelStatus(summary);
     syncGeneralModelImportOption(!!summary.enabled);
@@ -1383,6 +1404,7 @@
   };
   global.MEFinder = global.MEFinder || {};
   global.MEFinder.parserRuntime = parserRuntimeAPI;
+  global.MEFinder.syncLocalEnginesNav = syncLocalEnginesNav;
 
   MEFinderActions.register('toggleLocalOCREngine', function(event, target) {
     saveLocalOCREngine(target.dataset.providerId, {enabled: target.checked}, target);

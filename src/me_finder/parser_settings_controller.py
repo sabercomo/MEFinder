@@ -722,7 +722,7 @@ class ParserSettingsController:
         provider_id = str(payload.get("provider_id") or "").strip()
         provider_draft = payload.get("provider")
         try:
-            if not provider_id and isinstance(provider_draft, dict):
+            if isinstance(provider_draft, dict):
                 result = test_vision_provider_draft(provider_draft, config_path)
             else:
                 result = self._test_vision_provider(provider_id, config_path)
