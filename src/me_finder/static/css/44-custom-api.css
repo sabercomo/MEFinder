@@ -267,11 +267,6 @@
 .mini-brand img.a2-magpie { border-radius: var(--radius-xs); object-fit: cover; }
 html[data-theme="midnight"] .a2-mono-dark { filter: invert(1) brightness(1.08); }
 
-.api-ledger .settings-api-note { margin: 12px 2px 0; }
-.api-ledger .settings-api-current { color: var(--text-secondary); }
-.api-ledger .settings-api-current:empty { display: none; }
-.api-ledger .settings-api-note .settings-merge-link { margin-left: 6px; padding: 0; border: 0; background: none; }
-
 /* ── Centered Modal Sheet Editor (Layer 1 Route & Layer 2 Connection) ── */
 .sheet-backdrop {
   position: fixed;

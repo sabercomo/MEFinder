@@ -746,12 +746,12 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 搜索页分隔条两侧改用面板底色，消除露出应用底色的宽杠。
     # 首次打开设置默认选中首行「解析接口」。
     # 0.6.9：解析接口改为模型服务商模型池、57 家供应商目录与「本地引擎」页；
-    # 服务商草稿改动显示未保存提示，翻译绑定的脚注随绑定显隐。
+    # 服务商草稿改动显示未保存提示；翻译绑定只在顶部用途行回显。
     # 0.6.9：按确认的 HTML 恢复步骤右置选择器、OCR 状态重排和页内目录。
     BASELINE_SHA256 = (
-        "87998e9e78415ca5c8ebdc555b703143e6d7b9d7c8e15ff67c9aec728d321983"
+        "76830271790ed6c008689f883c34e64e027c146a3b018b87f56d772bdd69cc12"
     )
-    BASELINE_BYTES = 2125914
+    BASELINE_BYTES = 2124379
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

@@ -876,27 +876,6 @@
     }
   }
 
-  function syncTranslationBadge() {
-    renderActiveChain();
-    const translation = global.MEFinder.textTranslation;
-    const selected = translation?.currentProvider?.() || '';
-    document.querySelectorAll('#vision-provider-list [data-translation-provider]').forEach(chip => {
-      const current = chip.dataset.translationProvider === selected;
-      chip.classList.toggle('is-current', current);
-      const badge = chip.querySelector('[data-current-label]');
-      if (badge) badge.hidden = !current;
-    });
-    const current = byId('api-translation-current');
-    if (current) {
-      const provider = selected ? findProvider(selected) : null;
-      current.textContent = provider
-        ? '当前：' + provider.name + (provider.text_model ? ' · ' + provider.text_model : '')
-        : '';
-      const footnote = byId('api-translation-footnote');
-      if (footnote) footnote.hidden = !provider;
-    }
-  }
-
   /* ── 供应商目录（移植自 Magpie 预设）与模型池 ── */
   function presetList() {
     return Array.isArray(global.MEFinderVisionPresets) ? global.MEFinderVisionPresets : [];
@@ -1751,7 +1730,6 @@
       } else {
         list.replaceChildren(...providers.map(p => renderProviderRow(p)));
       }
-      syncTranslationBadge();
       global.MEFinder.textTranslation?.renderCurrentProvider?.();
     }
     renderCatalog();
@@ -1922,7 +1900,7 @@
         icon: opt.textContent.includes('Magpie') ? 'magpie.png' : '', gateway: true
       })) : [];
     },
-    load: loadVisionProviders, render: renderVisionProviders, renderActiveChain, syncTranslationBadge,
+    load: loadVisionProviders, render: renderVisionProviders, renderActiveChain,
     brandIconForId: brandIconInfo, brandAvatarNode, statusPillNode,
     isLoopbackBase, catalogCacheEntry, ensureProviderCatalog, collectProviderModels, buildPickList,
     openSheetModal, closeSheetModal, handleModalEscape, openChainModal, openProviderModal,
