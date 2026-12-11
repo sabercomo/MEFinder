@@ -155,7 +155,7 @@
         btn.dataset.value = p.id;
         btn.setAttribute('role', 'option');
         btn.setAttribute('aria-selected', String(sel));
-        if (icon) btn.append(icon);
+        if (icon) { icon.setAttribute('aria-hidden', 'true'); btn.append(icon); }
         btn.append(node('span', '', p.name));
         return btn;
       }));
