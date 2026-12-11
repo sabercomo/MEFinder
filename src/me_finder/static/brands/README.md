@@ -1,8 +1,8 @@
 # 服务商品牌图标
 
 本目录的 SVG 图标来自开源项目 [lobehub/lobe-icons](https://github.com/lobehub/lobe-icons)（MIT License），
-下载于 2026-07-27，用于设置页「自定义 API」的服务商展示。
+以及 Magpie 预设目录（厂商、中转与本机推理服务图标），用于设置页「解析接口 / 添加服务商」展示。
 
 MIT License © LobeHub
 
-`magpie.png` 取自本次确认的 Gemini A2 样稿，用于识别 Magpie 接口，不属于上述 LobeHub SVG 集合。
+`magpie.png` 与 `app-cc-switch.png` 用于识别对应本机接入网关，不属于上述 LobeHub SVG 集合。

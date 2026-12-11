@@ -854,6 +854,71 @@ class VisionAPIConfigTests(unittest.TestCase):
                 image_item["image_url"].startswith("data:image/png;base64,")
             )
 
+    def test_model_pool_fields_round_trip_and_stay_private(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "vision_api.local.json"
+            summary = save_vision_provider(
+                {
+                    "id": "pooled",
+                    "name": "模型池接口",
+                    "api_base": "https://dashscope.example.test/compatible-mode/v1",
+                    "api_key": "secret-key",
+                    "model": "qwen-vl-max",
+                    "preset_id": "bailian",
+                    "region_id": "cn",
+                    "model_mode": "all",
+                    "enabled_models": ["qwen-vl-max", "qwen-plus", "qwen-vl-max"],
+                    "catalog_models": ["qwen-vl-max", "qwen-plus", "qwen-max"],
+                    "model_names": {"qwen-vl-max": "Qwen VL Max"},
+                },
+                path,
+            )
+            row = summary["providers"][0]
+            self.assertEqual(row["preset_id"], "bailian")
+            self.assertEqual(row["region_id"], "cn")
+            self.assertEqual(row["model_mode"], "all")
+            self.assertEqual(row["enabled_models"], ["qwen-vl-max", "qwen-plus"])
+            self.assertEqual(
+                row["catalog_models"], ["qwen-vl-max", "qwen-plus", "qwen-max"]
+            )
+            self.assertEqual(row["model_names"], {"qwen-vl-max": "Qwen VL Max"})
+            self.assertTrue(row["pool_configured"])
+            self.assertNotIn("secret-key", json.dumps(summary, ensure_ascii=False))
+            stored = read_vision_config_data(path)
+            self.assertEqual(stored["providers"][0]["api_key"], "secret-key")
+            self.assertEqual(
+                stored["providers"][0]["enabled_models"], ["qwen-vl-max", "qwen-plus"]
+            )
+
+    def test_explicit_fallback_binding_can_pin_a_pool_model(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "vision_api.local.json"
+            self._save_provider(
+                path, name="Primary", host="primary.example.test", provider_id="primary"
+            )
+            self._save_provider(
+                path, name="Fallback", host="fallback.example.test", provider_id="fallback"
+            )
+            policy = save_vision_policy(
+                {
+                    "fallback_provider_id": "fallback",
+                    "fallback_model": "fallback-vision-model-2",
+                    "auto_fallback_from_mineru": True,
+                },
+                path,
+            )
+            self.assertEqual(policy["fallback_provider_id"], "fallback")
+            self.assertEqual(policy["fallback_model"], "fallback-vision-model-2")
+            chosen = default_fallback_provider(path)
+            self.assertIsNotNone(chosen)
+            self.assertEqual(chosen.provider_id, "fallback")
+            self.assertEqual(chosen.model, "fallback-vision-model-2")
+            with self.assertRaises(VisionAPIError):
+                save_vision_policy(
+                    {"fallback_provider_id": "missing-provider", "fallback_model": ""},
+                    path,
+                )
+
 
 class VisionAPIParserTests(unittest.TestCase):
     def test_relative_mineru_manifest_resolves_from_runtime_root(self) -> None:

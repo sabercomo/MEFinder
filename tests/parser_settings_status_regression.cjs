@@ -20,7 +20,7 @@ function fn(file, name) {
 const declarations = [
   ['60-settings.js', 'updateApiSettingsStatus markSettingsSectionDirty'],
   ['70-vision.js', 'loadMineruConfig cancelEditMineruService saveMineruConfig toggleMineruAccountEnabled'],
-  ['71-vision-providers.js', 'el isLoopbackBase defaultVisionProviderName statusPillNode eyeToggleButton openSheetModal closeSheetModal saveVisionConfiguration loadVisionProviders openProviderModal saveVisionProvider visionDraftHasUsableKey'],
+  ['71-vision-providers.js', 'el isLoopbackBase defaultVisionProviderName statusPillNode eyeToggleButton openSheetModal closeSheetModal saveVisionConfiguration loadVisionProviders presetList presetFor openProviderModal saveVisionProvider visionDraftHasUsableKey'],
 ].flatMap(([file, names]) => names.split(' ').map(name => fn(file, name))).join('\n');
 const init = read('90-init.js');
 const listenerStart = init.indexOf('// 需要显式保存的设置区块');
