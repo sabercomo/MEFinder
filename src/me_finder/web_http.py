@@ -228,8 +228,8 @@ def make_http_handler(context: WebHTTPContext):
             if parsed.path.startswith("/static/brands/"):
                 name = parsed.path.rsplit("/", 1)[-1]
                 icon_path = _PACKAGE_DIR / "static" / "brands" / name
-                if (name == "magpie.png" or re.fullmatch(r"[a-z0-9][a-z0-9-]*\.svg", name)) and icon_path.is_file():
-                    self._send(200, icon_path.read_bytes(), "image/png" if name == "magpie.png" else "image/svg+xml")
+                if re.fullmatch(r"[a-z0-9][a-z0-9-]*\.(?:svg|png)", name) and icon_path.is_file():
+                    self._send(200, icon_path.read_bytes(), "image/png" if name.endswith(".png") else "image/svg+xml")
                 else:
                     self._send(404, b"not found", "text/plain; charset=utf-8")
                 return
