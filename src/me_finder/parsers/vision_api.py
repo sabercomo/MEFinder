@@ -25,7 +25,7 @@ from ..import_resume import (
 )
 from ..pdf.extractors import load_pymupdf
 
-from .api_registry import MAGPIE_ID, bound_provider, credential_ready, registry_data, resolve_vision_config_path, role_available, write_registry
+from .api_registry import MAGPIE_ID, bound_provider, credential_ready, model_in_pool, registry_data, resolve_vision_config_path, role_available, write_registry
 from .general_model import (
     GENERAL_MODEL_PROVIDER_ID,
     general_model_config_path_for,
@@ -110,6 +110,9 @@ def vision_config_summary(
         "selected_provider_id": selected_provider_id or None,
         "fallback_provider_id": fallback_provider_id or None,
         "fallback_model": fallback_model,
+        "fallback_binding_provider_id": data.get("fallback_provider_id") or None,
+        "fallback_binding_model": str(data.get("fallback_model") or ""),
+        "fallback_requested": bool(data.get("auto_fallback_from_mineru")),
         "auto_fallback_from_mineru": bool(
             data.get("auto_fallback_from_mineru") and fallback_provider_id
         ),
@@ -208,6 +211,12 @@ def save_vision_provider(
     )
     if not managed and not model and not text_model and not has_pool_models:
         raise VisionAPIError("请至少勾选一个模型，或填写视觉解析模型或文本翻译模型。")
+    proposed_pool = {**existing, "model_mode": model_mode, "catalog_models": catalog_models}
+    if enabled_models is not None:
+        proposed_pool["enabled_models"] = enabled_models
+    for field, choice in (("model", model), ("text_model", text_model)):
+        if choice and choice != existing.get(field) and not model_in_pool(proposed_pool, choice):
+            raise VisionAPIError("所选模型未在模型池中启用。")
     if managed:
         # Existing bindings may have been revoked. Keep them during rename/toggle,
         # but a newly selected model must have a current grant for its role.
@@ -282,13 +291,11 @@ def save_vision_provider(
         data.get("fallback_model"),
         str(data.get("selected_provider_id") or data.get("default_provider_id") or ""),
     )
-    if str(data.get("fallback_provider_id") or "").strip() and not fallback_id:
-        data.pop("fallback_provider_id", None)
-        data.pop("fallback_model", None)
-    if not fallback_id or (not eligible_ids and not str(data.get("fallback_provider_id") or "").strip()):
-        data["auto_fallback_from_mineru"] = False
-    elif not previously_eligible_ids and not str(data.get("fallback_provider_id") or "").strip():
-        data["auto_fallback_from_mineru"] = False
+    if not str(data.get("fallback_provider_id") or "").strip():
+        if not fallback_id or not previously_eligible_ids:
+            data["auto_fallback_from_mineru"] = False
+    # An unavailable explicit binding and its switch are saved intent, not an
+    # effective route. Only explicit deletion/selection changes the binding.
     write_registry(Path(path), data)
     return vision_config_summary(Path(path))
 
@@ -318,13 +325,14 @@ def delete_vision_provider(
     if str(data.get("fallback_provider_id") or "").strip() == provider_id:
         data.pop("fallback_provider_id", None)
         data.pop("fallback_model", None)
+        data["auto_fallback_from_mineru"] = False
     fallback_id, _ = fallback_target(
         providers,
         data.get("fallback_provider_id"),
         data.get("fallback_model"),
         str(data.get("selected_provider_id") or data.get("default_provider_id") or ""),
     )
-    if not fallback_id:
+    if not fallback_id and not str(data.get("fallback_provider_id") or "").strip():
         data["auto_fallback_from_mineru"] = False
     write_registry(Path(path), data)
     return vision_config_summary(Path(path))
@@ -390,10 +398,13 @@ def save_vision_policy(
         data.get("fallback_model"),
         str(data.get("selected_provider_id") or provider_id or ""),
     )
-    if auto_fallback and not fallback_id:
+    if auto_fallback and not fallback_id and (
+        updates.get("auto_fallback_from_mineru") is True
+        or not str(data.get("fallback_provider_id") or "").strip()
+    ):
         raise VisionAPIError("开启自动切换前，请先添加并启用一个解析接口。")
     data["default_provider_id"] = provider_id or None
-    data["auto_fallback_from_mineru"] = bool(auto_fallback and fallback_id)
+    data["auto_fallback_from_mineru"] = bool(auto_fallback)
     write_registry(Path(path), data)
     return vision_config_summary(Path(path))
 
@@ -464,6 +475,8 @@ def default_fallback_provider(
             return bound_provider(path, fb_pid, model_override=fb_model or None)
         except VisionAPIError:
             pass
+    if str(data.get("fallback_provider_id") or "").strip():
+        return None
     try:
         return load_vision_provider(None, path)
     except VisionAPIError:
@@ -667,6 +680,7 @@ def parse_pdf_with_vision_provider(
     *,
     config_path: Optional[Path] = None,
     on_progress: Optional[ProgressCallback] = None,
+    model_override: Optional[str] = None,
 ) -> Dict[str, object]:
     root = Path(root)
     pdf_path = Path(pdf_path)
@@ -676,7 +690,10 @@ def parse_pdf_with_vision_provider(
     if fitz is None:
         raise VisionAPIError("自定义 API 解析需要 PyMuPDF 才能逐页渲染 PDF。")
     config_path = Path(config_path or resolve_vision_config_path(root))
-    provider = load_vision_provider(provider_id, config_path)
+    provider = (
+        bound_provider(config_path, str(provider_id or ""), model_override=model_override)
+        if model_override is not None else load_vision_provider(provider_id, config_path)
+    )
     client = OpenAICompatibleVisionClient(provider)
     file_hash = sha256_file(pdf_path)
     parse_options = vision_parse_options(provider)

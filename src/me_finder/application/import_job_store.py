@@ -137,6 +137,7 @@ class ImportJobStore:
         force_mineru: bool,
         vision_provider_id: Optional[str],
         provider_name: Optional[str],
+        vision_model: Optional[str] = None,
     ) -> None:
         with self._lock:
             context = self._contexts.get(job_id)
@@ -145,6 +146,10 @@ class ImportJobStore:
                 raise UserFacingError("导入任务的恢复信息不存在。")
             context["force_mineru"] = bool(force_mineru)
             context["vision_provider_id"] = vision_provider_id
+            if vision_model is None:
+                context.pop("vision_model", None)
+            else:
+                context["vision_model"] = vision_model
             job["parse_route"] = parse_route
             job["provider_id"] = vision_provider_id
             job["provider_name"] = provider_name
