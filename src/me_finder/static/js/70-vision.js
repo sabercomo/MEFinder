@@ -162,6 +162,7 @@
       if (enabledLabel) enabledLabel.hidden = true;
       fields.savePaths.disabled = true;
     });
+    global.MEFinder.visionProviders?.renderActiveChain?.();
     showToast('读取本地 OCR 设置失败：' + reason, 'danger');
   }
 
@@ -283,6 +284,20 @@
         loadLocalOCRConfig();
       }
       if (previousFocus && document.activeElement === document.body) trigger.focus({preventScroll:true});
+    }
+  }
+
+  // 流程卡的「启用」复用本地引擎开关的状态、串行保存和失败回滚。
+  async function enableLocalOcrEngines(providerIds) {
+    for (const providerId of providerIds) {
+      const trigger = localOCREngineFields(providerId).enabled;
+      if (!trigger || trigger.disabled || trigger.checked || localOCRSaving) continue;
+      trigger.checked = true;
+      await saveLocalOCREngine(providerId, {enabled: true}, trigger);
+    }
+    const engines = parserStore.localOCRConfig?.engines || [];
+    if (providerIds.some(id => !engines.some(engine => engine.provider_id === id && engine.enabled))) {
+      showToast('部分语种 OCR 未能启用，请到「本地引擎」查看状态', 'danger');
     }
   }
 
@@ -1398,6 +1413,7 @@
     startEditMineruService: startEditMineruService,
     cancelEditMineruService: cancelEditMineruService,
     loadGeneralModelConfig: loadGeneralModelConfig,
+    enableLocalOcrEngines: enableLocalOcrEngines,
     loadMineruConfig: loadMineruConfig,
     openMineruAccountModal: openMineruAccountModal,
     bindMineruAccountDialogDismissal: bindMineruAccountDialogDismissal

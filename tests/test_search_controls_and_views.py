@@ -609,7 +609,7 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertNotIn('data-target="mineru-api-settings"', HTML)
         self.assertNotIn('data-target="vision-api-settings"', HTML)
         self.assertIn("function showSettingsCategory(sectionId)", HTML)
-        self.assertIn("'自动解析流程'", HTML)
+        self.assertIn("'自动解析流程与用途'", HTML)
         self.assertIn("function renderActiveChain()", HTML)
         self.assertIn('id="consumer-pop-root"', HTML)
         self.assertIn("actionChange: 'toggleHeroFallback'", HTML)
@@ -628,12 +628,10 @@ class SearchControlsAndViewsTests(unittest.TestCase):
     def test_vision_models_can_be_discovered_or_entered_manually(self) -> None:
         self.assertIn("id: 'vision-model-refresh'", HTML)
         self.assertIn("function buildPickList(cfg)", HTML)
-        # 添加服务商目录默认收起，点按钮后在独立面板中打开。
-        self.assertIn('id="addSheet" role="dialog"', HTML)
-        self.assertIn('id="catalog-close"', HTML)
-        self.assertIn("'closeProviderCatalog'", HTML)
-        self.assertIn("openCatalog: openProviderCatalog", HTML)
-        self.assertIn("#addSheet { display: none; }", HTML)
+        # 目录是设置页的一部分，「添加服务商」只跳到页内搜索。
+        self.assertIn('id="addSheet" aria-labelledby="catalog-title"', HTML)
+        self.assertNotIn('id="catalog-backdrop"', HTML)
+        self.assertIn("openCatalog: focusProviderCatalog", HTML)
         # 0.6.9 模型池：候选模型以勾选芯片呈现，可筛选、全选并手动补充模型 ID。
         self.assertIn("'models-filter'", HTML)
         self.assertIn("'mchip pick'", HTML)

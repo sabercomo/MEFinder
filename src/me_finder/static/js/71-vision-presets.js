@@ -129,7 +129,7 @@
     { id: "novita", kind: "relay", name: "Novita AI", icon: "novita-color.svg", search: "novita", base: "https://api.novita.ai/v3/openai", catalog: [{ id: "qwen/qwen2.5-vl-72b-instruct", name: "Qwen2.5-VL 72B" }] },
     { id: "newapi", kind: "relay", name: "New API（自建中转）", icon: "newapi-color.svg", search: "newapi oneapi new-api 自建 中转", base: "https://your-newapi.example.com/v1", catalog: [{ id: "gpt-4o", name: "GPT-4o" }, { id: "deepseek-chat", name: "DeepSeek" }] },
 
-    { id: "magpie", kind: "local", name: "Magpie（本机网关）", icon: "magpie.png", search: "magpie 本机 网关", base: "http://127.0.0.1:3425/v1", managed: true, catalog: [{ id: "auto/qwen3.5-vl-plus", name: "auto/qwen3.5-vl-plus" }, { id: "auto/deepseek-v4.1-flash", name: "auto/deepseek-v4.1-flash" }, { id: "auto/glm-5.3-flash", name: "auto/glm-5.3-flash" }, { id: "auto/gemini-2.5-flash", name: "auto/gemini-2.5-flash" }] },
+    { id: "magpie", kind: "local", name: "Magpie", icon: "magpie.png", search: "magpie 本机 网关", base: "http://127.0.0.1:3425/v1", managed: true, catalog: [{ id: "auto/qwen3.5-vl-plus", name: "auto/qwen3.5-vl-plus" }, { id: "auto/deepseek-v4.1-flash", name: "auto/deepseek-v4.1-flash" }, { id: "auto/glm-5.3-flash", name: "auto/glm-5.3-flash" }, { id: "auto/gemini-2.5-flash", name: "auto/gemini-2.5-flash" }] },
     { id: "ollama", kind: "local", name: "Ollama", icon: "ollama.svg", search: "ollama local 本地", base: "http://localhost:11434/v1", catalog: [{ id: "qwen2.5vl:7b", name: "qwen2.5vl:7b" }, { id: "minicpm-v:8b", name: "minicpm-v:8b" }, { id: "qwen3:8b", name: "qwen3:8b" }] },
     { id: "lmstudio", kind: "local", name: "LM Studio", icon: "lmstudio.svg", search: "lmstudio local 本地", base: "http://localhost:1234/v1", catalog: [{ id: "qwen2.5-vl-7b-instruct", name: "Qwen2.5-VL 7B" }, { id: "gemma-3-12b-it", name: "Gemma 3 12B" }] },
     { id: "omlx", kind: "local", name: "oMLX", icon: "omlx.svg", search: "omlx apple silicon mlx", base: "http://localhost:8000/v1", catalog: [{ id: "mlx-community/Qwen2.5-VL-7B", name: "Qwen2.5-VL 7B MLX" }] },
@@ -137,7 +137,7 @@
     { id: "llamacpp", kind: "local", name: "llama.cpp", icon: "llamacpp.svg", search: "llama.cpp llamacpp gguf", base: "http://localhost:9931/v1", catalog: [{ id: "local-gguf-vision", name: "llama-server GGUF" }] },
     { id: "gpustack", kind: "local", name: "GPUStack", icon: "gpustack.png", search: "gpustack", base: "http://localhost/v1", catalog: [{ id: "qwen2.5-vl-72b", name: "Qwen2.5-VL 72B" }] },
     { id: "vllm", kind: "local", name: "vLLM", icon: "vllm-color.svg", search: "vllm 本地部署", base: "http://127.0.0.1:8000/v1", catalog: [{ id: "Qwen/Qwen2.5-VL-7B-Instruct", name: "Qwen2.5-VL 7B" }] },
-    { id: "ccswitch", kind: "local", name: "CC Switch（本机）", icon: "app-cc-switch.png", search: "cc switch 本机", base: "http://127.0.0.1:15721/v1", catalog: [{ id: "local-default", name: "local-default" }] }
+    { id: "ccswitch", kind: "local", name: "CC Switch", icon: "app-cc-switch.png", search: "cc switch 本机", base: "http://127.0.0.1:15721/v1", catalog: [{ id: "local-default", name: "local-default" }] }
   ];
   global.MEFinderVisionPresets = Object.freeze(PRESETS);
 }(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this)));

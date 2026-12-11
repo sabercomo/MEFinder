@@ -508,8 +508,7 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertEqual(modal.locator("#vision-editor-title").inner_text(), "添加服务商 · 自定义")
         modal.get_by_role("button", name="取消").click()
         modal.wait_for(state="hidden")
-        self.assertTrue(self.page.locator("#vision-add-provider").evaluate(
-            "node => document.activeElement === node"))
+        self.assertTrue(add.evaluate("node => document.activeElement === node"))
 
         panel.get_by_role("button", name="配置 备用接口").click()
         modal.wait_for()
@@ -565,36 +564,75 @@ class BrowserRegressionTests(unittest.TestCase):
         panel.locator(f'.settings-provider-row[data-provider-id="{added["id"]}"]'
                       ).get_by_role("button", name="配置").wait_for()
 
-    def test_provider_catalog_opens_as_panel_and_closes(self) -> None:
+    def test_provider_catalog_is_inline_and_add_focuses_search(self) -> None:
         page = self.page
         self.navigate("设置")
         page.get_by_role("tab", name="解析接口", exact=True).click()
         sheet = page.locator("#addSheet")
-        backdrop = page.locator("#catalog-backdrop")
-        self.assertFalse(sheet.is_visible())
-        page.locator("#vision-add-provider").click()
         sheet.wait_for()
-        backdrop.wait_for()
-        self.assertTrue(page.locator("#catalog-sections .catalog-tile").first.is_visible())
-        self.wait_until(
-            lambda: page.evaluate("document.activeElement && document.activeElement.id === 'cat-q'"),
-            "catalog search should receive focus",
-        )
+        tiles = sheet.locator(".catalog-tile")
+        self.assertGreaterEqual(tiles.count(), 57)
+        for preset_id, label in (("magpie", "Magpie"), ("ccswitch", "CC Switch")):
+            self.assertEqual(sheet.locator(f'[data-preset="{preset_id}"] .n').inner_text(), label)
+        self.assertNotEqual(sheet.evaluate("node => getComputedStyle(node).position"), "fixed")
+        self.assertTrue(sheet.evaluate("node => node.previousElementSibling.id === 'vision-api-settings'"))
+        self.assertEqual(sheet.get_attribute("role"), None)
+        page.locator("#vision-add-provider").click()
+        query = sheet.locator("#cat-q")
+        self.wait_until(lambda: query.evaluate("node => node === document.activeElement"),
+                        "inline catalog search should receive focus")
+        query.fill("Ollama")
+        self.assertEqual(tiles.count(), 1)
+        self.assertEqual(tiles.first.get_attribute("data-preset"), "ollama")
         page.keyboard.press("Escape")
-        sheet.wait_for(state="hidden")
-        backdrop.wait_for(state="hidden")
-        self.wait_until(
-            lambda: page.evaluate("document.activeElement && document.activeElement.id === 'vision-add-provider'"),
-            "focus should return to the add button",
-        )
-        page.locator("#vision-add-provider").click()
-        sheet.wait_for()
-        page.locator("#catalog-close").click()
-        sheet.wait_for(state="hidden")
-        page.locator("#vision-add-provider").click()
-        sheet.wait_for()
-        backdrop.click(position={"x": 4, "y": 4})
-        sheet.wait_for(state="hidden")
+        self.assertTrue(sheet.is_visible())
+
+    def test_local_ocr_status_reorders_steps_in_automatic_flow(self) -> None:
+        page = self.page
+        self.navigate("设置")
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        card = page.locator("#active-chain-card")
+        card.get_by_text("可选 · 未安装", exact=True).wait_for()
+        titles = card.locator(".step-title")
+        nums = card.locator(".step-num")
+        without_ocr = ["原生文字层", "在线主力解析（PDF 视觉解析）", "在线失败兜底", "本地语种解析"]
+        self.assertEqual(titles.all_text_contents(), without_ocr)
+        self.assertEqual(nums.all_text_contents(), ["1", "2", "3", "4"])
+
+        root = self.fixture.db.parent
+        python, script = root / "fixture-python", root / "fixture-ocr.py"
+        python.touch()
+        script.touch()
+        reply = page.request.post(self.base_url + "/api/local-ocr", data={
+            "engines": {
+                "ndlocr-lite": {"enabled": False, "python_path": str(python), "script_path": str(script)},
+                "ndlkotenocr-lite": {"enabled": False},
+            },
+        })
+        self.assertEqual(reply.status, 200, reply.text())
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        card.get_by_text("已安装 · 未启用", exact=True).wait_for()
+        self.assertEqual(titles.all_text_contents(), without_ocr)
+        with page.expect_response(lambda r: r.url.endswith("/api/local-ocr") and r.request.method == "POST") as saved:
+            card.get_by_role("button", name="启用", exact=True).click()
+        self.assertTrue(saved.value.ok)
+        self.assertEqual(saved.value.request.post_data_json, {
+            "action": "update_engine", "provider_id": "ndlocr-lite", "enabled": True,
+        })
+        card.get_by_text("语种分流", exact=True).wait_for()
+        self.assertEqual(titles.all_text_contents(), [without_ocr[0], "语种分流", *without_ocr[1:3]])
+        self.assertEqual(nums.all_text_contents(), ["1", "2", "3", "4"])
+        self.assertTrue(card.locator(".branch-chip").get_by_text("日文 OCR", exact=True).is_visible())
+
+        card.get_by_role("button", name="管理", exact=True).click()
+        row = page.locator('[data-local-ocr-engine="ndlocr-lite"]')
+        row.locator(".ui-switch-track").click()
+        row.get_by_text("已保存", exact=True).wait_for()
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        card.get_by_text("已安装 · 未启用", exact=True).wait_for()
+        self.assertEqual(titles.all_text_contents(), without_ocr)
 
     def test_local_ocr_switch_saves_only_enabled_and_paths_save_separately(self) -> None:
         url = self.base_url + "/api/local-ocr"
@@ -874,8 +912,9 @@ class BrowserRegressionTests(unittest.TestCase):
 
     def open_provider_catalog(self, page) -> None:
         page.locator("#vision-add-provider").click()
-        page.locator("#addSheet").wait_for()
-        page.locator("#catalog-backdrop").wait_for()
+        search = page.locator("#cat-q")
+        self.wait_until(lambda: search.evaluate("node => node === document.activeElement"),
+                        "inline catalog search should receive focus")
 
     def assert_hidden_really_hidden(self, state: str) -> None:
         self.assertEqual(self.page.evaluate(VISIBLE_HIDDEN_JS), [], f"[hidden] still visible in: {state}")
@@ -1733,8 +1772,8 @@ class BrowserRegressionTests(unittest.TestCase):
         p.locator('.settings-provider-row[data-provider-id=a]').wait_for()
         p.locator("#api-translation-current").get_by_text("当前：a · text", exact=True).wait_for()
 
-        # 流程节点弹层直接选翻译模型；保存写入绑定并更新脚注。
-        p.locator('#active-chain-card .rt-cond[data-consumer="translation"]').click()
+        # 链路用途行弹层直接选翻译模型；保存写入绑定并更新脚注。
+        p.locator('#active-chain-card .pref-row [data-consumer="translation"]').click()
         pop = p.locator("#consumer-pop-root .pop")
         pop.wait_for()
         with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
@@ -1893,8 +1932,7 @@ class BrowserRegressionTests(unittest.TestCase):
         page.locator('#catalog-sections button[data-preset="ollama"]').click()
         modal = page.locator("#api-config-modal")
         modal.wait_for()
-        page.locator("#addSheet").wait_for(state="hidden")
-        page.locator("#catalog-backdrop").wait_for(state="hidden")
+        self.assertTrue(page.locator("#addSheet").is_visible())
         self.assertEqual(modal.locator("#vision-api-base").input_value(), "http://localhost:11434/v1")
         self.assertEqual(modal.locator("#vision-provider-name").input_value(), "Ollama")
         self.assertGreaterEqual(modal.locator(".mchip.pick.on").count(), 1)
@@ -1905,11 +1943,12 @@ class BrowserRegressionTests(unittest.TestCase):
         row.wait_for()
         self.assertIn("已启用 1 个模型", row.inner_text())
         self.assertIn("qwen2.5vl:7b", row.inner_text())
-        # 尚未选择翻译模型时，流程节点保持空状态。
-        trigger = page.locator('#active-chain-card .rt-cond[data-consumer="translation"]')
-        self.assertIn("选择翻译模型", trigger.inner_text())
+        # 尚未选择翻译模型时，用途行保持未配置状态。
+        trans_row = page.locator("#active-chain-card .pref-row")
+        self.assertIn("选择翻译模型", trans_row.inner_text())
+        self.assertTrue(trans_row.locator('[data-consumer="translation"]').is_visible())
 
-    def test_pipeline_route_popovers_and_translation_picklist(self) -> None:
+    def test_chain_route_popovers_and_translation_picklist(self) -> None:
         page = self.page
         self.assertTrue(page.request.post(self.base_url + "/api/mineru-accounts", data={
             "account_id": "m1", "display_name": "MinerU 账号", "token": "tok-1", "enabled": True,
@@ -1927,27 +1966,37 @@ class BrowserRegressionTests(unittest.TestCase):
         self.navigate("设置")
         page.get_by_role("tab", name="解析接口", exact=True).click()
         hero = page.locator("#active-chain-card")
-        hero.get_by_text("自动解析流程").wait_for()
+        hero.get_by_text("自动解析流程与用途", exact=True).wait_for()
         steps = hero.locator(".step")
-        self.assertEqual(steps.locator(".step-title").all_text_contents(),
-                         ["原生文字层", "在线主力解析", "在线失败兜底", "本地语种解析"])
-        pdf_trigger = hero.locator('.rt-cond[data-consumer="pdf"]')
+        pdf_trigger = hero.locator('.step-ops [data-consumer="pdf"]')
         self.assertIn("MinerU 云解析", pdf_trigger.inner_text())
-        self.assertIn("免费", pdf_trigger.inner_text())
+        page.wait_for_load_state("networkidle")
 
-        # 窄容器下流程保持竖排且不横向溢出。
-        page.set_viewport_size({"width": 640, "height": 820})
-        rail_info = hero.evaluate("""card => {
-            const steps = Array.from(card.querySelectorAll('.step'));
-            return {
-                ys: steps.map(s => s.getBoundingClientRect().top),
-                overflow: document.documentElement.scrollWidth <= innerWidth,
-            };
-        }""")
-        self.assertTrue(rail_info["overflow"], rail_info)
-        self.assertEqual(len(rail_info["ys"]), 4)
-        self.assertEqual(rail_info["ys"], sorted(rail_info["ys"]))
+        # 样稿的网格结构：右侧操作列，触发器按内容收口，窄屏移到文字下方。
         page.set_viewport_size({"width": 1280, "height": 820})
+        self.assertTrue(pdf_trigger.evaluate("""btn => {
+            const step = btn.closest('.step').getBoundingClientRect();
+            const box = btn.getBoundingClientRect();
+            return Math.abs(box.right - step.right) <= 1 && box.width < step.width / 2;
+        }"""))
+        for width in (320, 375, 414, 768):
+            page.set_viewport_size({"width": width, "height": 820})
+            # wait for the app shell to move the rail into the top navigation
+            # before measuring the settings column at the new viewport.
+            page.locator("html.top-navigation").wait_for(state="attached")
+            layout = hero.evaluate("""card => {
+                const btn = card.querySelector('[data-consumer="pdf"]');
+                const box = btn.getBoundingClientRect();
+                const step = btn.closest('.step').getBoundingClientRect();
+                return {card: card.clientWidth, scroll: card.scrollWidth,
+                        button: box.width, step: step.width, overshoot: box.right - step.right};
+            }""")
+            self.assertLessEqual(layout["scroll"], layout["card"] + 1, (width, layout))
+            self.assertLessEqual(layout["overshoot"], 1, (width, layout))
+            self.assertLess(layout["button"], layout["step"], (width, layout))
+        self.assertEqual(steps.count(), 4)
+        page.set_viewport_size({"width": 1280, "height": 820})
+        page.locator("html.top-navigation").wait_for(state="detached")
 
         # 流程弹层只做选择：PDF 主力、失败兜底与文本翻译共用同一模型池。
         pdf_trigger.click()
@@ -1955,22 +2004,21 @@ class BrowserRegressionTests(unittest.TestCase):
         pop.wait_for()
         with page.expect_response(lambda r: r.url.endswith("/api/preferences") and r.request.method == "POST"):
             pop.locator(".pop-opt").filter(has_text="qwen2.5-vl").click()
-        pdf_trigger.get_by_text("qwen2.5-vl").wait_for()
+        pdf_trigger.get_by_text("qwen2.5-vl", exact=True).wait_for()
 
         fallback_switch = page.locator("label.ui-switch:has(#vision-auto-fallback) .ui-switch-track")
         with page.expect_response(lambda r: r.url.endswith("/api/vision-providers") and r.request.method == "POST"):
             fallback_switch.click()
-        fb_trigger = hero.locator('.rt-cond[data-consumer="fallback"]')
-        fb_trigger.wait_for()
+        fb_trigger = hero.locator('.step-ops [data-consumer="fallback"]')
         fb_trigger.click()
         pop.wait_for()
         with page.expect_response(lambda r: r.url.endswith("/api/vision-providers") and r.request.method == "POST") as saved:
             pop.locator(".pop-opt").filter(has_text="qwen2.5-chat").click()
         self.assertEqual(saved.value.request.post_data_json["fallback_provider_id"], "v1")
         self.assertEqual(saved.value.request.post_data_json["fallback_model"], "qwen2.5-chat")
-        fb_trigger.get_by_text("qwen2.5-chat").wait_for()
+        fb_trigger.get_by_text("qwen2.5-chat", exact=True).wait_for()
 
-        hero.locator('.rt-cond[data-consumer="translation"]').click()
+        hero.locator('.pref-row [data-consumer="translation"]').click()
         pop.wait_for()
         with page.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method == "POST") as binding:
             pop.locator(".pop-opt").filter(has_text="qwen2.5-chat").click()
@@ -1980,8 +2028,9 @@ class BrowserRegressionTests(unittest.TestCase):
         page.reload(wait_until="networkidle")
         self.navigate("设置")
         page.get_by_role("tab", name="解析接口", exact=True).click()
-        hero.locator('.rt-cond[data-consumer="fallback"]').get_by_text("qwen2.5-chat").wait_for()
-        hero.locator('.rt-cond[data-consumer="translation"]').get_by_text("qwen2.5-chat").wait_for()
+        fb_trigger.get_by_text("qwen2.5-chat", exact=True).wait_for()
+        hero.locator(".pref-row").get_by_text("qwen2.5-chat", exact=True).wait_for()
+        pdf_trigger.get_by_text("qwen2.5-vl", exact=True).wait_for()
         policy = page.request.get(self.base_url + "/api/vision-providers").json()
         self.assertEqual((policy["fallback_provider_id"], policy["fallback_model"]), ("v1", "qwen2.5-chat"))
         self.assertEqual(page.request.get(self.base_url + "/api/text-translation").json()["provider_id"], "v1")

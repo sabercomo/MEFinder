@@ -939,7 +939,7 @@
     const items = LOCAL_OCR_ENGINES.map(def => {
       const eng = ((cfg && cfg.engines) || []).find(e => e.provider_id === def.id) || {};
       const installed = !!((managed[def.id] && managed[def.id].managed) || eng.configured);
-      return {...def, installed, enabled: installed && !!eng.enabled};
+      return {...def, installed, enabled: installed && !!eng.enabled, version: managed[def.id]?.tag || ''};
     });
     return {
       items,
@@ -965,149 +965,138 @@
   }
 
   function consumerTrigger(kind, route, emptyText, ariaLabel) {
-    let kids;
-    if (route && route.mineru) {
-      kids = [brandAvatarNode({isMineru: true}, true), el('span', 'rt-label', 'MinerU 云解析'),
-        el('span', 'tier-badge is-free', '免费')];
-    } else if (route) {
-      kids = [brandAvatarNode(route.provider, true), el('span', 'rt-label', modelLabel(route.provider, route.model)),
-        el('span', 'rt-note', route.provider.name)];
-    } else {
-      kids = [el('span', 'rt-label', emptyText)];
-    }
+    const label = route?.mineru ? 'MinerU 云解析'
+      : route ? modelLabel(route.provider, route.model) : emptyText;
     const btn = el('button', 'rt-cond', null, {
-      type: 'button', data: {consumer: kind},
-      attrs: {'aria-haspopup': 'dialog', 'aria-label': ariaLabel}
-    }, ...kids, svgEl(['m6 8 4 4 4-4'], 'chev'));
+      type: 'button', title: route && !route.mineru ? route.provider.name + ' · ' + label : label,
+      data: {consumer: kind},
+      attrs: {'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': ariaLabel}
+    },
+    route && brandAvatarNode(route.mineru ? {isMineru: true} : route.provider, true),
+    el('span', 'rt-label', label),
+    route?.mineru ? el('span', 'tier-badge is-free', '免费')
+      : route && el('span', 'rt-note', route.provider.name),
+    svgEl(['m6 8 4 4 4-4'], 'chev'));
     btn.addEventListener('click', () => openConsumerPop(kind, btn));
     return btn;
   }
 
-  function stepNode(num, mod, title, badge, bodyNodes, opNodes) {
+  function pipelineStep(num, mod, title, badge, description, detail, actions = []) {
     return el('div', 'step' + (mod ? ' ' + mod : ''), null, null,
       el('span', 'step-num', num),
       el('div', 'step-body', null, null,
         el('div', 'step-top', null, null, el('span', 'step-title', title), badge),
-        ...bodyNodes.filter(Boolean)),
-      opNodes && opNodes.length ? el('div', 'step-ops', null, null, ...opNodes) : null);
+        el('p', 'step-desc', description), detail),
+      actions.length ? el('div', 'step-ops', null, null, ...actions) : null);
   }
 
-  function openLocalEngines() {
+  function openLocalEngines(languageOnly = false) {
     global.showSettingsCategory?.('local-ocr-settings');
+    if (languageOnly) byId('local-ocr-lang-card')?.scrollIntoView({block: 'start'});
     global.loadLocalOCRConfig?.();
   }
 
-  async function enableInstalledLocalOcr(items, button) {
-    if (button) button.disabled = true;
-    try {
-      for (const item of items) {
-        const resp = await MEFinderApi.fetch('/api/local-ocr', jsonPost({action: 'update_engine', provider_id: item.id, enabled: true}));
-        const data = await resp.json();
-        if (!resp.ok || data.error) throw new Error(data.error || '启用失败');
-      }
-      await global.loadLocalOCRConfig?.();
-      showToast('已启用本地语种 OCR，自动流程已调整', 'success');
-    } catch (err) {
-      showToast('启用失败：' + err.message, 'danger');
-    } finally {
-      if (button) button.disabled = false;
-      renderActiveChain();
+  function localOcrStep(ocr, localFirst) {
+    const installed = ocr.installedOff.length > 0;
+    const known = !!parserStore.localOCRConfig;
+    const engines = localFirst ? ocr.on : installed ? ocr.installedOff : ocr.items;
+    const branch = known ? el('div', 'branch' + (localFirst ? '' : ' is-muted'), null, null,
+      el('div', 'branch-head', localFirst ? '匹配以下语种时先走本机'
+        : installed ? '已安装但未启用' : '安装启用后可本机优先'),
+      el('div', 'branch-items', null, null, ...engines.map(item =>
+        el('span', 'branch-chip' + (localFirst ? '' : ' is-muted'), null, null,
+          el('span', 'branch-lang', item.lang),
+          el('span', '', localFirst || installed ? item.label
+            : (item.lang === '日' ? '日文扫描件' : '古籍/竖排') + ' → ' + item.label),
+          installed && !localFirst ? el('span', 'branch-ver', '未启用')
+            : localFirst && item.version ? el('span', 'branch-ver', item.version) : null))),
+      localFirst && el('div', 'branch-note', '其他文献继续走在线主力。')) : null;
+    const manage = el('button', 'action-btn sm', localFirst || installed || !known ? '管理' : '安装本地引擎', {type: 'button'});
+    manage.addEventListener('click', () => openLocalEngines(true));
+    const actions = [];
+    if (!localFirst && installed) {
+      const enable = el('button', 'action-btn sm primary', '启用', {type: 'button'});
+      enable.addEventListener('click', async () => {
+        enable.disabled = true;
+        try {
+          await global.MEFinder.parserRuntime.enableLocalOcrEngines(ocr.installedOff.map(item => item.id));
+        } finally {
+          enable.disabled = false;
+        }
+      });
+      actions.push(enable);
     }
+    actions.push(manage);
+
+    const state = localFirst ? '自动 · 本地优先' : !known ? '状态待确认'
+      : installed ? '已安装 · 未启用' : '可选 · 未安装';
+    const detail = localFirst ? '自动模式下，匹配日文或古籍/竖排的扫描件先走本机 OCR。'
+      : !known ? '可到「本地引擎」查看语种 OCR 状态。'
+      : installed ? '语种 OCR 已安装；启用后会提前到第 2 步。'
+      : '安装并启用后，日文或古籍扫描件会先走本机 OCR；未安装时直接走在线解析。';
+    return pipelineStep(localFirst ? 2 : 4, localFirst ? '' : 'is-dashed is-optional',
+      localFirst ? '语种分流' : '本地语种解析',
+      el('span', localFirst ? 'tier-badge is-free' : 'badge optional', state),
+      detail, branch, actions);
   }
 
-  /* ── 自动解析流程：本机 OCR 启用后自动前移，未启用时作为可选第 4 步 ── */
+  /* ── 解析接口样稿：流程在左，按内容收口的操作在右，随语种 OCR 状态重排 ── */
   function renderActiveChain() {
     const card = byId('active-chain-card');
     if (!card) return;
     const routes = currentRoutes();
     const ocr = localOcrState();
     const localFirst = ocr.on.length > 0;
-    const fbOn = !!routes.fb;
+    const autoFallback = !!routes.fb;
     const hasVisionPool = poolProviders().length > 0;
     const ready = !!routes.pdf || routes.mineruReady.length > 0 || localFirst
       || ['mineru-local', 'paddleocr-local', 'general-local-model'].includes(routes.pdfMode);
-
+    const order = localFirst
+      ? '文字层 → 语种 OCR（本地优先）→ 在线主力 → 兜底'
+      : '文字层 → 在线主力 → 兜底（可在最后开启本地语种优先）';
     const head = el('div', 'section-card-head', null, null,
       el('div', 'section-card-head-copy', null, null,
-        el('span', 'settings-section-title', '自动解析流程'),
-        el('span', 'settings-section-note', '导入 PDF 时按顺序自动执行，可点任一步的模型直接更换')),
-      statusPillNode(ready ? '流程就绪' : '待配置解析服务', ready ? 'is-ready' : 'is-warning'));
+        el('span', 'settings-section-title', '自动解析流程与用途'),
+        el('span', 'settings-section-note', '当前顺序：' + order)),
+      statusPillNode(ready ? '链路就绪' : '待配置解析服务', ready ? 'is-ready' : 'is-warning'));
 
-    const nativeStep = stepNode('1', 'is-done', '原生文字层', el('span', 'tier-badge is-free', '本机'),
-      [el('p', 'step-desc', '有可选中文字的 PDF 直接提取，不上传、不消耗额度。')]);
+    const native = pipelineStep(1, 'is-done', '原生文字层', el('span', 'tier-badge is-free', '本地 · 免费'),
+      '有可选中文字的 PDF 直接提取，不联网、不消耗额度。');
+    const local = localOcrStep(ocr, localFirst);
+    const mainDescription = routes.pdf ? '指定视觉解析模式时，使用所选模型逐页转写。'
+      : !routes.mineruReady.length ? '尚未配置 MinerU 账号，可在下方添加；也可选择模型服务商的模型。'
+      : localFirst ? '语种分流未匹配、或本地 OCR 失败时，交给在线解析。'
+      : '原生文字层不可靠时交给这里选定的引擎（配置 MinerU 后默认 MinerU）。';
+    const main = pipelineStep(localFirst ? 3 : 2, '', '在线主力解析（PDF 视觉解析）', el('span', 'badge automatic', '自动'),
+      mainDescription, null, [consumerTrigger('pdf', routes.pdf || {mineru: true}, '选择解析模型', '更换在线主力解析')]);
 
-    const branchChips = ocr.items.filter(i => i.installed).map(i =>
-      el('span', 'branch-chip' + (i.enabled ? '' : ' is-muted'), null, null,
-        el('span', 'branch-lang', i.lang), i.label + (i.enabled ? '' : '（未启用）')));
-    const manageBtn = el('button', 'action-btn link-quiet', '管理', {type: 'button'});
-    manageBtn.addEventListener('click', openLocalEngines);
-    const localStep = stepNode('2', '', '语种分流', el('span', 'tier-badge is-free', '自动 · 本地优先'), [
-      el('p', 'step-desc', '识别文献语种；命中下列语种的扫描件先在本机识别，不上传。'),
-      el('div', 'branch', null, null,
-        el('div', 'branch-head', '命中即走本机'),
-        el('div', 'branch-items', null, null, ...branchChips, manageBtn),
-        el('div', 'branch-note', '其余语种，以及本机识别失败的页面，进入下一步。'))
-    ]);
-
-    const mainNum = localFirst ? '3' : '2';
-    const mainRoute = routes.pdf || {mineru: true};
-    const mineruNote = !routes.pdf
-      ? el('p', 'step-desc', routes.mineruReady.length ? `${routes.mineruReady.length} 个 MinerU 账号可用，默认优先。` : '尚未配置 MinerU 账号，可在下方添加；也可改选模型服务商的模型。')
-      : el('p', 'step-desc', '使用所选模型逐页转写。');
-    const mainStep = stepNode(mainNum, '', '在线主力解析', null, [
-      mineruNote,
-      consumerTrigger('pdf', mainRoute, '选择解析引擎', '更换在线主力解析')
-    ]);
-
-    const fbNum = localFirst ? '4' : '3';
-    const fbSwitch = el('label', 'ui-switch', null, {title: fbOn ? '关闭自动兜底' : '开启自动兜底'},
+    const fbSwitch = el('label', 'ui-switch', null, {title: autoFallback ? '关闭自动兜底' : '开启自动兜底'},
       el('input', '', null, {
-        id: 'vision-auto-fallback', type: 'checkbox', checked: fbOn, disabled: !hasVisionPool,
+        id: 'vision-auto-fallback', type: 'checkbox', checked: autoFallback, disabled: !hasVisionPool,
         data: {actionChange: 'toggleHeroFallback'},
         attrs: {role: 'switch', 'aria-label': '在线主力失败后自动切换'}
       }),
       el('span', 'ui-switch-track', null, {attrs: {'aria-hidden': 'true'}}));
-    const fbStep = stepNode(fbNum, fbOn ? '' : 'is-off', '在线失败兜底', null, [
-      fbOn ? consumerTrigger('fallback', routes.fb, '选择兜底模型', '更换失败兜底模型')
-        : el('p', 'step-desc', hasVisionPool ? '已关闭 · 主力失败时直接提示，不自动切换。' : '尚未添加模型服务商，添加后可在此启用。')
-    ], [fbSwitch]);
-
-    const steps = [nativeStep];
-    if (localFirst) steps.push(localStep);
-    steps.push(mainStep, fbStep);
-    if (!localFirst) {
-      const ops = [];
-      if (ocr.installedOff.length) {
-        const enable = el('button', 'action-btn sm primary', '一键启用', {type: 'button'});
-        enable.addEventListener('click', () => enableInstalledLocalOcr(ocr.installedOff, enable));
-        ops.push(enable);
-      }
-      const install = el('button', 'action-btn sm', ocr.installedOff.length ? '管理' : '安装本地引擎', {type: 'button'});
-      install.addEventListener('click', openLocalEngines);
-      ops.push(install);
-      steps.push(stepNode('4', 'is-optional is-dashed', '本地语种解析', el('span', 'badge optional', '可选'), [
-        el('p', 'step-desc', ocr.installedOff.length
-          ? '已安装本地 OCR，启用后日文、古籍扫描件会先在本机识别。'
-          : '日文、古籍扫描件可在本机识别，不上传、不消耗额度；安装并启用后会自动排到在线解析之前。')
-      ], ops));
-    }
+    const fallback = pipelineStep(localFirst ? 4 : 3, autoFallback ? '' : 'is-dashed is-off', '在线失败兜底',
+      el('span', autoFallback ? 'badge fallback-on' : 'badge optional', autoFallback ? '已开启' : '已关闭'),
+      autoFallback ? 'MinerU 云解析失败时，符合兜底条件就切换到备用模型。'
+        : hasVisionPool ? '已关闭 · 主力失败时不自动切换其他在线接口。' : '尚未添加模型服务商，添加后可在此启用。',
+      null, autoFallback ? [consumerTrigger('fallback', routes.fb, '选择备用模型', '更换失败兜底模型'), fbSwitch] : [fbSwitch]);
 
     const trRoute = routes.trans;
     const transRow = el('div', 'pref-row', null, null,
       el('div', 'pref-who', null, null,
         el('span', 'pref-name', '文本翻译'),
-        el('span', 'pref-sub', trRoute && trRoute.off ? '翻译开关已关闭，选择模型后自动开启' : '阅读页划词与全文翻译使用')),
+        el('span', 'pref-sub', trRoute?.off ? '翻译开关已关闭，选择模型后自动开启'
+          : '阅读页划词与全文翻译，从已启用的模型里任选')),
       consumerTrigger('translation', trRoute, hasVisionPool ? '选择翻译模型' : '先添加模型服务商', '更换文本翻译模型'));
-
-    const mineruLocalOn = !!(parserStore.mineruLocalConfig && parserStore.mineruLocalConfig.enabled);
+    const manage = el('button', 'action-btn link-quiet', '管理本地引擎 →', {type: 'button'});
+    manage.addEventListener('click', () => openLocalEngines());
     const foot = el('div', 'card-foot', null, null,
-      el('span', 'card-foot-left', `导入页手动引擎：本地 MinerU ${mineruLocalOn ? '已启用' : '未启用'} · 自选模型 ${poolProviders().length} 个服务商`),
-      (() => {
-        const b = el('button', 'action-btn link-quiet', '管理本地引擎 →', {type: 'button'});
-        b.addEventListener('click', openLocalEngines);
-        return b;
-      })());
+      el('span', 'card-foot-left', '导入页手动引擎（不参与自动流程）：可在「本地引擎」按需配置本地 MinerU 或 PaddleOCR'),
+      manage);
 
+    const steps = localFirst ? [native, local, main, fallback] : [native, main, fallback, local];
     card.replaceChildren(head, el('div', 'pipeline', null, null, ...steps), transRow, foot);
     global.MEFinder.syncLocalEnginesNav?.();
   }
@@ -1651,7 +1640,7 @@
   const CATALOG_KINDS = [
     ['vendor', '供应商', '官方 API 直连'],
     ['relay', '中转与聚合', '一个密钥调用多家模型'],
-    ['local', '本机', 'Ollama、LM Studio、本机网关等']
+    ['local', '本机', 'Ollama、LM Studio 等']
   ];
   const DARK_PLATE_ICONS = new Set(['kimi-color.svg', 'openrouter-color.svg']);
 
@@ -1685,34 +1674,18 @@
       : [el('div', 'ledger-empty-copy', null, null, el('strong', '', '没有匹配的服务商'), el('small', '', '换个关键词，或点「+ 自定义接口」手动填写地址'))]));
   }
 
-  let catalogTrigger = null;
-
-  /* 「添加服务商」目录默认收起，点按钮后以居中面板打开（原版 Magpie #addSheet）。 */
-  function openProviderCatalog(trigger) {
-    if (writePending) return;
+  /* 主卡的「添加服务商」定位到页内目录，不打开额外弹窗。 */
+  function focusProviderCatalog() {
     const sheet = byId('addSheet');
     if (!sheet) return;
-    catalogTrigger = trigger || byId('vision-add-provider') || document.activeElement;
-    document.body.classList.add('catalog-open');
-    const backdrop = byId('catalog-backdrop');
-    if (backdrop) backdrop.hidden = false;
-    renderCatalog();
-    requestAnimationFrame(() => focusQuiet(byId('cat-q')));
-  }
-
-  function closeProviderCatalog() {
-    document.body.classList.remove('catalog-open');
-    const backdrop = byId('catalog-backdrop');
-    if (backdrop) backdrop.hidden = true;
-    if (catalogTrigger && document.body.contains(catalogTrigger)) focusQuiet(catalogTrigger);
-    catalogTrigger = null;
+    sheet.scrollIntoView({block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    focusQuiet(byId('cat-q'));
   }
 
   function openPresetProvider(presetId, trigger) {
     if (writePending) return;
     const existing = allProviders().find(p => presetFor(p)?.id === presetId);
-    const restoreFocus = byId('vision-add-provider') || trigger;
-    closeProviderCatalog();
+    const restoreFocus = trigger || byId('cat-q');
     if (existing) openProviderModal(existing.id, {restoreFocus});
     else openProviderModal(null, {preset: presetId, restoreFocus});
   }
@@ -1818,8 +1791,7 @@
   function startAddVisionProvider() {
     if (writePending) return;
     setSettingsSection('api-settings', true);
-    const restoreFocus = byId('vision-add-provider') || document.activeElement;
-    closeProviderCatalog();
+    const restoreFocus = byId('vision-add-custom') || document.activeElement;
     openProviderModal(null, {restoreFocus});
   }
 
@@ -1942,8 +1914,7 @@
 
   /* ── 模块导出与事件登记 ── */
   const visionProvidersAPI = {
-    openCatalog: openProviderCatalog,
-    closeCatalog: closeProviderCatalog,
+    openCatalog: focusProviderCatalog,
     initGatewayPresets() {
       const tpl = byId('local-gateway-presets');
       gatewayRules = tpl ? Array.from(tpl.content.querySelectorAll('button'), opt => ({
@@ -1972,17 +1943,6 @@
   MEFinderActions.register('editVisionProvider', (e, t) => editVisionProvider(t));
   MEFinderActions.register('deleteVisionProvider', (e, t) => deleteVisionProvider(t));
   MEFinderActions.register('toggleHeroFallback', (e, t) => setVisionAutoFallback(t.checked));
-  MEFinderActions.registerInline('closeProviderCatalog', () => closeProviderCatalog());
-
-  if (typeof document !== 'undefined') {
-    byId('catalog-backdrop')?.addEventListener('click', closeProviderCatalog);
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && document.body.classList.contains('catalog-open')) {
-        e.preventDefault();
-        closeProviderCatalog();
-      }
-    });
-  }
 
   if (typeof document !== 'undefined' && byId('catalog-sections')) {
     byId('cat-q')?.addEventListener('input', renderCatalog);

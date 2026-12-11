@@ -794,13 +794,12 @@
                 <p class="settings-footnote settings-api-note" id="api-translation-footnote" hidden><span id="api-translation-current" class="settings-api-current"></span></p>
               </section>
 
-              <section class="section-card sheet-inline-card" id="addSheet" role="dialog" aria-modal="true" aria-label="添加服务商">
+              <section class="section-card sheet-inline-card" id="addSheet" aria-labelledby="catalog-title">
                 <div class="sheet-inline-head">
-                  <span class="sheet-inline-title">添加服务商</span>
+                  <span class="sheet-inline-title" id="catalog-title">添加服务商</span>
                   <div class="catalog-bar">
-                    <input type="search" id="cat-q" class="settings-input catalog-search" placeholder="查找供应商，如 阿里云、百炼、Ollama、智谱…" autocomplete="off">
+                    <input type="search" id="cat-q" class="settings-input catalog-search" aria-label="查找供应商" placeholder="查找供应商，如 阿里云、百炼、Ollama、智谱…" autocomplete="off">
                     <button type="button" class="action-btn sm" id="vision-add-custom" data-action="templateClick143">+ 自定义接口</button>
-                    <button type="button" class="action-btn sm" id="catalog-close" data-action="closeProviderCatalog" aria-label="关闭添加服务商">关闭</button>
                   </div>
                 </div>
                 <div class="sheet-inline-body" id="catalog-sections"></div>
@@ -809,8 +808,8 @@
           </section>
 
           <template id="local-gateway-presets">
-            <button class="app-select-option" type="button" data-value="http://127.0.0.1:3425/v1">Magpie（本机网关）</button>
-            <button class="app-select-option" type="button" data-value="http://127.0.0.1:15721/v1/responses">CC Switch（本机）</button>
+            <button class="app-select-option" type="button" data-value="http://127.0.0.1:3425/v1">Magpie</button>
+            <button class="app-select-option" type="button" data-value="http://127.0.0.1:15721/v1/responses">CC Switch</button>
           </template>
           <section class="settings-section engine-ledger" id="local-ocr-settings" role="tabpanel">
             <div class="settings-section-head">
@@ -1352,7 +1351,6 @@
 </dialog>
 <div id="toast-stack" class="toast-stack" role="status" aria-live="polite" aria-atomic="false"></div>
 <div id="consumer-pop-root"></div>
-<div id="catalog-backdrop" class="catalog-backdrop" hidden></div>
 <div id="api-config-modal" class="sheet-backdrop" hidden></div>
 <div id="model-alias-modal" class="msheet-backdrop" hidden></div>
 <div id="app-dialog-backdrop" class="app-dialog-backdrop" aria-hidden="true" data-action="templateClick179">
