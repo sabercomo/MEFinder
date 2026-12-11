@@ -1769,16 +1769,23 @@ class BrowserRegressionTests(unittest.TestCase):
         api = p.get_by_role("tab", name="解析接口", exact=True)
         tr = p.get_by_role("tab", name="文本翻译", exact=True)
         api.click()
-        p.locator('.settings-provider-row[data-provider-id=a]').wait_for()
-        p.locator("#api-translation-current").get_by_text("当前：a · text", exact=True).wait_for()
+        card = p.locator("#vision-api-settings")
+        card.locator('.settings-provider-row[data-provider-id=a]').wait_for()
+        translation_row = p.locator("#active-chain-card .pref-row")
+        trigger = translation_row.locator('[data-consumer="translation"]')
+        self.assertEqual(trigger.get_attribute("title"), "a · text")
+        # 模型服务商卡片在最后一个服务商行收口，不留重复脚注或额外占位。
+        self.assertEqual(card.locator("#api-translation-footnote").count(), 0)
+        self.assertEqual(card.evaluate("node => node.lastElementChild.id"), "vision-provider-list")
 
-        # 链路用途行弹层直接选翻译模型；保存写入绑定并更新脚注。
-        p.locator('#active-chain-card .pref-row [data-consumer="translation"]').click()
+        # 在流程卡中换模型，保存后直接更新顶部文本翻译用途行。
+        trigger.click()
         pop = p.locator("#consumer-pop-root .pop")
         pop.wait_for()
-        with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
+        with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method == "POST"):
             pop.locator(".pop-opt").filter(has_text="text").nth(1).click()
-        p.locator("#api-translation-current").get_by_text("当前：b · text", exact=True).wait_for()
+        p.locator('[data-consumer="translation"][title="b · text"]').wait_for()
+        self.assertEqual(p.request.get(self.base_url + "/api/text-translation").json()["provider_id"], "b")
 
         # 删除仍被翻译绑定的接口时，确认框列出受影响的用途。
         p.locator('.settings-provider-row[data-provider-id=b]').get_by_role("button", name="配置 b").click()
@@ -1791,13 +1798,13 @@ class BrowserRegressionTests(unittest.TestCase):
         body.get_by_role("button", name="取消").click()
         modal.locator("#p-ed-cancel").click()
 
-        # 关闭翻译后脚注清空。
+        # 关闭翻译后，顶部用途行仍反映已保存的启停状态。
         tr.click()
-        with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method=="POST"):
+        with p.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method == "POST"):
             p.get_by_text("启用文本翻译", exact=True).click()
         api.click()
-        p.locator("#api-translation-footnote").wait_for(state="hidden")
-        self.assertEqual(p.locator("#api-translation-current").inner_text(), "")
+        translation_row.get_by_text("翻译开关已关闭，选择模型后自动开启", exact=True).wait_for()
+        self.assertEqual(card.locator("#api-translation-footnote").count(), 0)
 
     def test_provider_modal_test_model_uses_unsaved_draft(self) -> None:
         p = self.page
@@ -1950,6 +1957,8 @@ class BrowserRegressionTests(unittest.TestCase):
 
     def test_chain_route_popovers_and_translation_picklist(self) -> None:
         page = self.page
+        page.emulate_media(reduced_motion="reduce")
+        page.set_viewport_size({"width": 1280, "height": 820})
         self.assertTrue(page.request.post(self.base_url + "/api/mineru-accounts", data={
             "account_id": "m1", "display_name": "MinerU 账号", "token": "tok-1", "enabled": True,
         }).ok)
@@ -1973,12 +1982,13 @@ class BrowserRegressionTests(unittest.TestCase):
         page.wait_for_load_state("networkidle")
 
         # 样稿的网格结构：右侧操作列，触发器按内容收口，窄屏移到文字下方。
-        page.set_viewport_size({"width": 1280, "height": 820})
-        self.assertTrue(pdf_trigger.evaluate("""btn => {
+        desktop = pdf_trigger.evaluate("""btn => {
             const step = btn.closest('.step').getBoundingClientRect();
             const box = btn.getBoundingClientRect();
-            return Math.abs(box.right - step.right) <= 1 && box.width < step.width / 2;
-        }"""))
+            return {rightGap: Math.abs(box.right - step.right), widthRatio: box.width / step.width};
+        }""")
+        self.assertLessEqual(desktop["rightGap"], 1, desktop)
+        self.assertLess(desktop["widthRatio"], 0.5, desktop)
         for width in (320, 375, 414, 768):
             page.set_viewport_size({"width": width, "height": 820})
             # wait for the app shell to move the rail into the top navigation
@@ -2023,7 +2033,7 @@ class BrowserRegressionTests(unittest.TestCase):
         with page.expect_response(lambda r: r.url.endswith("/api/text-translation") and r.request.method == "POST") as binding:
             pop.locator(".pop-opt").filter(has_text="qwen2.5-chat").click()
         self.assertEqual(binding.value.request.post_data_json["provider_id"], "v1")
-        page.locator("#api-translation-current").get_by_text("当前：本机视觉 · qwen2.5-chat", exact=True).wait_for()
+        hero.locator('.pref-row [data-consumer="translation"]').get_by_text("qwen2.5-chat", exact=True).wait_for()
 
         page.reload(wait_until="networkidle")
         self.navigate("设置")
