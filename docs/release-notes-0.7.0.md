@@ -2,7 +2,7 @@
 
 ## 检索与验证
 
-- Windows 单本文献检索的专项测试已经完成。两套测试环境都使用同一组合成文献。对同一本书重新导入后，高频精确检索的中位耗时从约 24 至 25 毫秒降到约 4.4 毫秒。段落在索引中的行号分散到接近整个库时，搜索结果仍然一致，但检索速度基本没有变化。这个结果不代表 Windows 真实文献库或作品组也有同等提升。新增 Windows 复测流程的[拉取请求 #38](https://github.com/sabercomo/MEFinder/pull/38)尚未合并，因为当前主线仍能复现窄窗口下的设置页溢出。详见[问题记录](issues/search-scoped-trigram.md)和 [Windows 测试结果](https://github.com/sabercomo/MEFinder/actions/runs/48780364904)。
+- Windows 单本文献检索的专项测试已经完成。两套测试环境都使用同一组合成文献。对同一本书重新导入后，高频精确检索的中位耗时从约 24 至 25 毫秒降到约 4.4 毫秒。段落在索引中的行号分散到接近整个库时，搜索结果仍然一致，但检索速度基本没有变化。这个结果不代表 Windows 真实文献库或作品组也有同等提升。[拉取请求 #38](https://github.com/sabercomo/MEFinder/pull/38)已合入主线。它为 0.7.0 增加了 Windows 复测流程，没有改变应用的检索行为。详见[问题记录](issues/search-scoped-trigram.md)和 [Windows 测试结果](https://github.com/sabercomo/MEFinder/actions/runs/48780364904)。
 
 ## 还不能列为本版已完成的改动
 
