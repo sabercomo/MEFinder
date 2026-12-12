@@ -227,12 +227,32 @@ jobs:
           TAG: ${{ needs.release-smoke.outputs.tag }}
         run: |
           set -euo pipefail
-          if [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" != true ]]; then
+          # 草稿的 tag 尚未创建为 Git ref 时，API 的 tag_name 是 untagged-…；
+          # 从 Releases 列表按 tag_name 或发布名称解析草稿的 Release ID。
+          release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.draft == true) | select(.tag_name == \"$TAG\" or .name == \"MEFinder $TAG\") | .id" \
+            | head -n 1)"
+          if [[ -z "$release_id" ]]; then
             echo "$TAG is missing or not a draft; refusing to upload." >&2
             exit 1
           fi
           prefix="release/MEFinder-${TAG}-windows"
-          gh release upload "$TAG" \
+          for file in \
             "$prefix-setup.exe" "$prefix-setup.exe.sha256.txt" \
-            "$prefix-portable.zip" "$prefix-portable.zip.sha256.txt" \
-            --repo "$GITHUB_REPOSITORY"
+            "$prefix-portable.zip" "$prefix-portable.zip.sha256.txt"; do
+            name="$(basename "$file")"
+            asset_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" \
+              --jq ".[] | select(.name == \"$name\") | .id" \
+              | head -n 1)"
+            if [[ -n "$asset_id" ]]; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
+            fi
+            curl -sS --fail-with-body --retry 2 --retry-delay 5 \
+              --connect-timeout 30 \
+              -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@$file" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$release_id/assets?name=$name" \
+              >/dev/null
+          done

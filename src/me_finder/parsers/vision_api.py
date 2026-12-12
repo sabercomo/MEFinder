@@ -291,9 +291,8 @@ def save_vision_provider(
         data.get("fallback_model"),
         str(data.get("selected_provider_id") or data.get("default_provider_id") or ""),
     )
-    if not str(data.get("fallback_provider_id") or "").strip():
-        if not fallback_id or not previously_eligible_ids:
-            data["auto_fallback_from_mineru"] = False
+    if not str(data.get("fallback_provider_id") or "").strip() and (not fallback_id or not previously_eligible_ids):
+        data["auto_fallback_from_mineru"] = False
     # An unavailable explicit binding and its switch are saved intent, not an
     # effective route. Only explicit deletion/selection changes the binding.
     write_registry(Path(path), data)

@@ -689,9 +689,9 @@ class BrowserRegressionTests(unittest.TestCase):
         self.navigate("设置")
         self.page.get_by_role("tab", name="本地引擎").click()
         panel = self.page.locator("#paddleocr-settings")
-        panel.get_by_text("未启用", exact=True).wait_for()
-        self.assertTrue(panel.locator(".managed-mineru-profile").is_visible())
+        panel.locator("#paddleocr-status").get_by_text("未安装", exact=True).wait_for()
         panel.get_by_text("高级：连接自部署服务").click()
+        self.assertTrue(panel.locator(".managed-mineru-profile").is_hidden())
         panel.get_by_label("服务地址").fill("http://192.168.1.8:8080")
         panel.locator("label.ui-switch").click()
         self.assertTrue(panel.get_by_label("启用本地 PaddleOCR").is_checked())
@@ -706,11 +706,12 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertEqual(saved.value.json()["pdf_parse_mode"], "paddleocr-local")
         self.navigate("设置")
         self.page.get_by_role("tab", name="本地引擎").click()
-        if panel.locator("details").get_attribute("open") is None:
+        advanced = panel.locator("details.mineru-local-advanced")
+        if advanced.get_attribute("open") is None:
             panel.get_by_text("高级：连接自部署服务").click()
         panel.locator("label.ui-switch").click()
         panel.get_by_role("button", name="保存设置").click()
-        panel.get_by_text("未启用", exact=True).wait_for()
+        panel.locator("#paddleocr-status").get_by_text("未启用", exact=True).wait_for()
         self.navigate("文献导入")
         self.assertTrue(option.locator("input").is_disabled())
         self.assertTrue(option.locator("input").is_checked(), "must not silently fall back to online OCR")
@@ -1899,12 +1900,75 @@ class BrowserRegressionTests(unittest.TestCase):
         page.get_by_role("tab", name="本地引擎", exact=True).click()
         page.get_by_text("语种专项 OCR", exact=True).wait_for()
         page.get_by_text("离线版面引擎", exact=True).wait_for()
+        page.get_by_text("已启用 0 个本地引擎", exact=True).wait_for()
         self.assertTrue(page.locator("#local-engines-nav-count").is_hidden())
         # 「通用本地模型」不再单独占设置页；旧配置仍由导入页选项承接。
         self.assertEqual(page.locator("#general-model-settings").count(), 0)
         self.assertEqual(page.locator("#general-source-trigger").count(), 0)
         self.navigate("文献导入")
         self.assertEqual(page.locator("#general-model-parse-option").count(), 1)
+
+    def test_local_engine_cards_match_reference_and_keep_actions_separate(self) -> None:
+        page = self.page
+        self.navigate("设置")
+        page.get_by_role("tab", name="本地引擎", exact=True).click()
+        lang = page.locator("#local-ocr-lang-card")
+        manual = page.locator("#local-layout-engine-card")
+        page.get_by_text("已启用 0 个本地引擎", exact=True).wait_for()
+        self.assertEqual(lang.locator(".local-engine-title .tier-badge.is-free").all_text_contents(),
+                         ["启用后优先", "启用后优先"])
+        self.assertEqual(lang.locator(".local-ocr-head-actions button.primary svg").count(), 2)
+        a, b = lang.bounding_box(), manual.bounding_box()
+        self.assertAlmostEqual(b["y"] - a["y"] - a["height"], 18, delta=1)
+        icon = lang.locator(".local-engine-icon").first.bounding_box()
+        title = lang.get_by_text("语种专项 OCR", exact=True).bounding_box()
+        self.assertEqual(icon["x"], title["x"])
+        foot = lang.locator(".card-foot-left").bounding_box()
+        link = lang.get_by_role("button", name="查看解析流程 →").bounding_box()
+        self.assertGreaterEqual(link["x"], foot["x"] + foot["width"])
+        self.assertLess(abs((link["y"] + link["height"] / 2) - (foot["y"] + foot["height"] / 2)), 2)
+
+        for engine in ("mineru-local", "paddleocr"):
+            row = manual.locator(f"#{engine}-settings")
+            install = row.get_by_role("button", name="安装", exact=True)
+            runtime = row.locator(f"#{engine}-runtime")
+            service = row.locator("details.mineru-local-advanced")
+            self.assertLess(install.bounding_box()["width"], 100)
+            install.click()
+            self.assertTrue(runtime.is_visible())
+            self.assertIsNone(service.get_attribute("open"))
+            self.assertEqual(install.get_attribute("aria-expanded"), "true")
+            install.click()
+            self.assertTrue(runtime.is_hidden())
+            row.get_by_text("高级：连接自部署服务").click()
+            self.assertTrue(row.get_by_label("服务地址").is_visible())
+            self.assertTrue(runtime.is_hidden())
+            row.get_by_text("高级：连接自部署服务").click()
+
+        page.set_viewport_size({"width": 375, "height": 812})
+        self.wait_until(lambda: lang.evaluate("node => node.clientWidth > 300"),
+                        "settings viewport finishes switching to narrow layout")
+        self.assertTrue(manual.evaluate("node => node.scrollWidth <= node.clientWidth + 1"))
+        self.assertTrue(lang.evaluate("node => node.scrollWidth <= node.clientWidth + 1"))
+        lang.get_by_role("button", name="查看解析流程 →").click()
+        page.locator("#active-chain-card").wait_for()
+
+    def test_local_engine_header_and_sidebar_share_enabled_count(self) -> None:
+        url = self.base_url + "/api/mineru-local"
+        page = self.page
+        self.assertTrue(page.request.post(url, data={
+            "endpoint": "http://127.0.0.1:9", "backend": "pipeline", "enabled": True,
+        }).ok)
+        self.addCleanup(lambda: page.request.post(url, data={
+            "endpoint": "", "backend": "pipeline", "enabled": False,
+        }))
+        page.reload(wait_until="networkidle")
+        page.locator('[data-page="settings"]').first.click()
+        page.locator("#settings-search").wait_for()
+        page.locator('button[data-target="local-ocr-settings"]').click()
+        page.get_by_text("已启用 1 个本地引擎", exact=True).wait_for()
+        self.assertEqual(page.locator("#local-engines-nav-count").inner_text(), "1")
+        self.assertTrue(page.locator("#local-engines-nav-count").is_visible())
 
     def test_disconnected_agent_can_be_renamed_and_toggled_in_settings(self) -> None:
         bridge = self.fixture.db.parent / "bridge.json"
@@ -2044,6 +2108,300 @@ class BrowserRegressionTests(unittest.TestCase):
         policy = page.request.get(self.base_url + "/api/vision-providers").json()
         self.assertEqual((policy["fallback_provider_id"], policy["fallback_model"]), ("v1", "qwen2.5-chat"))
         self.assertEqual(page.request.get(self.base_url + "/api/text-translation").json()["provider_id"], "v1")
+
+    def _translation_save_fixture(
+        self, *, unconfigured_a: bool = False, selected: str = "a", endpoints: dict[str, str] | None = None,
+    ) -> None:
+        page = self.page
+        for uid in ("a", "b"):
+            enabled = ["vision", uid + "-old", uid + "-next"]
+            if uid == "a":
+                enabled += ["a-new", "first-manual", "second-manual"]
+            response = page.request.post(self.base_url + "/api/vision-providers", data={
+                "action": "save_provider", "provider": {
+                    "id": uid, "name": uid, "api_base": (endpoints or {}).get(uid, "http://127.0.0.1:1/v1"),
+                    "model": "vision", "text_model": "" if unconfigured_a and uid == "a" else uid + "-old",
+                    "enabled_models": enabled,
+                },
+            })
+            self.assertTrue(response.ok, response.text())
+        self.assertTrue(page.request.post(self.base_url + "/api/text-translation", data={
+            "enabled": True, "mode": "bound", "provider_id": selected,
+        }).ok)
+        page.route("**/api/vision-providers/models", lambda route: route.fulfill(json={
+            "models": [{"id": "a-next"}, {"id": "b-next"}],
+        }))
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        page.locator("#tr-provider-current").get_by_text(selected, exact=True).wait_for()
+        page.locator("#tr-model-picker .pick-option.is-selected").get_by_text(selected + "-old", exact=True).wait_for()
+
+    def test_model_pool_hides_disabled_roles_and_pauses_the_pinned_fallback(self) -> None:
+        page = self.page
+        ledger = self.base_url + "/api/vision-providers"
+        provider = {
+            "id": "model-pool", "name": "本机模拟接口", "api_base": "http://127.0.0.1:1/v1",
+            "model": "vision", "text_model": "pinned", "enabled_models": ["vision", "pinned"],
+            "catalog_models": ["vision", "pinned"],
+        }
+
+        def save(models: list[str]) -> None:
+            response = page.request.post(ledger, data={
+                "action": "save_provider", "provider": {**provider, "enabled_models": models},
+            })
+            self.assertTrue(response.ok, response.text())
+
+        save(["vision", "pinned"])
+        pinned = page.request.post(ledger, data={
+            "action": "save_policy", "fallback_provider_id": "model-pool",
+            "fallback_model": "pinned", "auto_fallback_from_mineru": True,
+        })
+        self.assertTrue(pinned.ok, pinned.text())
+        save(["vision"])
+        self.assertTrue(page.request.post(self.base_url + "/api/text-translation", data={
+            "enabled": True, "mode": "bound", "provider_id": "model-pool",
+        }).ok)
+        page.route("**/api/vision-providers/models", lambda route: route.fulfill(json={
+            "models": [{"id": "vision"}, {"id": "pinned"}],
+        }))
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        chain = page.locator("#active-chain-card")
+        chain.get_by_text("已暂停", exact=True).wait_for()
+        self.assertTrue(chain.locator("#vision-auto-fallback").is_checked())
+        chain.get_by_text("原翻译模型不可用，绑定已保留", exact=True).wait_for()
+        chain.locator('[data-consumer="fallback"]').click()
+        options = page.locator("#consumer-pop-root .pop-opt-main")
+        options.get_by_text("vision", exact=True).wait_for()
+        self.assertEqual(options.get_by_text("pinned", exact=True).count(), 0)
+        page.keyboard.press("Escape")
+
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        self._apply_manual_translation_model("pinned")
+        page.locator("#tr-status.is-error").wait_for()
+        config = page.request.get(self.base_url + "/api/text-translation").json()
+        self.assertFalse(config["configured"])
+        self.assertEqual(config["provider_id"], "model-pool")
+        save(["vision", "pinned"])
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        chain.locator('[data-consumer="fallback"]').get_by_text("pinned", exact=True).wait_for()
+        self.assertTrue(chain.locator("#vision-auto-fallback").is_checked())
+        self.assertTrue(page.request.get(self.base_url + "/api/text-translation").json()["configured"])
+
+    def _choose_translation_provider(self, provider_id: str) -> None:
+        page = self.page
+        page.locator("#tr-provider-trigger").click()
+        page.locator("#tr-provider-options").get_by_role("option", name=provider_id, exact=True).click()
+
+    def _apply_manual_translation_model(self, model: str) -> None:
+        picker = self.page.locator("#tr-model-picker")
+        picker.locator(".pick-manual-toggle").click()
+        picker.locator(".pick-manual input").fill(model)
+        picker.locator(".pick-manual button").click()
+
+    def _assert_translation_roundtrip(self, provider_id: str, model: str) -> None:
+        page = self.page
+        saved = page.request.get(self.base_url + "/api/text-translation").json()
+        self.assertEqual((saved["provider_id"], saved["model"]), (provider_id, model))
+        self.assertEqual(page.locator("#tr-provider-picker").get_attribute("data-value"), provider_id)
+        page.locator("#tr-model-picker .pick-option.is-selected").get_by_text(model, exact=True).wait_for()
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        page.locator("#tr-provider-current").get_by_text(provider_id, exact=True).wait_for()
+        page.locator("#tr-model-picker .pick-option.is-selected").get_by_text(model, exact=True).wait_for()
+
+    def test_translation_delayed_model_save_cannot_override_later_provider(self) -> None:
+        self._translation_save_fixture()
+        page = self.page
+        pending, bindings = [], []
+
+        def hold_model(route: Route) -> None:
+            if route.request.method == "POST" and route.request.post_data_json.get("action") == "save_provider":
+                pending.append(route)
+            else:
+                route.continue_()
+
+        def log_binding(route: Route) -> None:
+            if route.request.method == "POST" and "provider_id" in route.request.post_data_json:
+                bindings.append(route.request.post_data_json["provider_id"])
+            route.continue_()
+
+        page.route("**/api/vision-providers", hold_model)
+        page.route("**/api/text-translation", log_binding)
+        try:
+            self._apply_manual_translation_model("a-new")
+            self.wait_until(lambda: bool(pending), "model save should be in flight")
+            self._choose_translation_provider("b")
+            # Keep the first request held across a real second user action. The
+            # short observation window lets the old unqueued path issue B.
+            page.wait_for_timeout(200)
+        finally:
+            for route in pending:
+                route.continue_()
+            page.unroute("**/api/vision-providers", hold_model)
+        self.wait_until(lambda: len(bindings) >= 2, "both binding saves should finish")
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(bindings, ["a", "b"])
+        page.wait_for_function("() => document.querySelector('#tr-status').textContent === '已保存'")
+        self._assert_translation_roundtrip("b", "b-old")
+        rows = page.request.get(self.base_url + "/api/vision-providers").json()["providers"]
+        self.assertEqual(next(p for p in rows if p["id"] == "a")["text_model"], "a-new")
+
+    def _assert_cross_entry_translation_save(self, *, first: str) -> None:
+        endpoints = {uid: TranslationEndpoint(self) for uid in ("a", "b")}
+        original = "Synthetic spectroscopy for translation route verification [36]."
+        replace_source_in_database(test_materials.document([original]), self.fixture.db, backup_existing=False)
+        self._translation_save_fixture(endpoints={uid: service.url for uid, service in endpoints.items()})
+        page = self.page
+        pending: list[Route] = []
+        models = {"a": "a-new", "b": "b-next"}
+        last = "b" if first == "a" else "a"
+        bindings = []
+
+        def hold_first(route: Route) -> None:
+            payload = route.request.post_data_json if route.request.method == "POST" else {}
+            if payload.get("action") == "save_provider" and payload["provider"].get("id") == first:
+                pending.append(route)
+            else:
+                route.continue_()
+
+        def log_binding(route: Route) -> None:
+            if route.request.method == "POST" and "provider_id" in route.request.post_data_json:
+                bindings.append(route.request.post_data_json["provider_id"])
+            route.continue_()
+
+        def choose(uid: str) -> None:
+            if uid == "a":
+                page.get_by_role("tab", name="文本翻译", exact=True).click()
+                self._apply_manual_translation_model(models[uid])
+            else:
+                page.get_by_role("tab", name="解析接口", exact=True).click()
+                page.locator('#active-chain-card [data-consumer="translation"]').click()
+                page.locator("#consumer-pop-root .pop-opt").get_by_text(models[uid], exact=True).click()
+
+        page.route("**/api/vision-providers", hold_first)
+        page.route("**/api/text-translation", log_binding)
+        try:
+            choose(first)
+            self.wait_until(lambda: bool(pending), "the first model save must still be in flight")
+            choose(last)
+            page.wait_for_timeout(200)
+            self.assertEqual(bindings, [], "neither entry may bind before the first model save finishes")
+        finally:
+            for route in pending:
+                route.continue_()
+            page.unroute("**/api/vision-providers", hold_first)
+        self.wait_until(lambda: len(bindings) == 2, "both entries must finish saving")
+        self.assertEqual(bindings, [first, last])
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        self._assert_translation_roundtrip(last, models[last])
+
+        self.navigate("文献检索")
+        page.locator("#query").fill("Synthetic spectroscopy")
+        page.locator("#query").press("Enter")
+        page.locator(".result-row").first.click()
+        page.locator("#detail-panel .translation-trigger").click()
+        page.locator("#search-translation-result").get_by_text(f"{last} · {models[last]}", exact=True).wait_for()
+        self.assertEqual([request for _, _, request in endpoints[first].requests if request is not None], [])
+        received = [request for _, _, request in endpoints[last].requests if request is not None]
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0]["model"], models[last])
+        self.assertEqual(received[0]["messages"][1]["content"], original)
+
+    def test_translation_settings_then_parser_settings_use_latest_interface(self) -> None:
+        self._assert_cross_entry_translation_save(first="a")
+
+    def test_parser_settings_then_translation_settings_use_latest_interface(self) -> None:
+        self._assert_cross_entry_translation_save(first="b")
+
+    def test_translation_partial_write_failure_reconciles_saved_state(self) -> None:
+        self._translation_save_fixture(unconfigured_a=True, selected="b")
+        page = self.page
+        self._choose_translation_provider("a")
+
+        def reject_binding(route: Route) -> None:
+            if route.request.method == "POST" and route.request.post_data_json.get("provider_id") == "a":
+                route.fulfill(status=500, json={"error": "fixture binding refused"})
+            else:
+                route.continue_()
+
+        page.route("**/api/text-translation", reject_binding)
+        try:
+            self._apply_manual_translation_model("a-new")
+            page.locator("#tr-status.is-error").wait_for()
+            self.assertIn("翻译模型已保存，但默认接口切换失败", page.locator("#tr-status").inner_text())
+            page.locator("#tr-provider-current").get_by_text("b", exact=True).wait_for()
+            rows = page.request.get(self.base_url + "/api/vision-providers").json()["providers"]
+            self.assertEqual(next(p for p in rows if p["id"] == "a")["text_model"], "a-new")
+            self._assert_translation_roundtrip("b", "b-old")
+        finally:
+            page.unroute("**/api/text-translation", reject_binding)
+        self._choose_translation_provider("a")
+        page.wait_for_function("() => document.querySelector('#tr-status').textContent === '已保存'")
+        self._assert_translation_roundtrip("a", "a-new")
+
+    def test_translation_consecutive_manual_models_are_not_dropped(self) -> None:
+        self._translation_save_fixture()
+        page = self.page
+        pending = []
+        first = True
+
+        def hold_first(route: Route) -> None:
+            nonlocal first
+            if first and route.request.method == "POST" and route.request.post_data_json.get("action") == "save_provider":
+                first = False
+                pending.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/vision-providers", hold_first)
+        try:
+            self._apply_manual_translation_model("first-manual")
+            self.wait_until(lambda: bool(pending), "first model save should be pending")
+            self._apply_manual_translation_model("second-manual")
+        finally:
+            for route in pending:
+                route.continue_()
+            page.unroute("**/api/vision-providers", hold_first)
+        page.locator("#tr-model-picker .pick-option.is-selected").get_by_text("second-manual", exact=True).wait_for()
+        self._assert_translation_roundtrip("a", "second-manual")
+        rows = page.request.get(self.base_url + "/api/vision-providers").json()["providers"]
+        models = next(p for p in rows if p["id"] == "a")["custom_models"]
+        self.assertTrue({"first-manual", "second-manual"}.issubset(models))
+
+    def test_translation_late_read_cannot_override_saved_model(self) -> None:
+        self._translation_save_fixture()
+        page = self.page
+        stale = page.request.get(self.base_url + "/api/text-translation").json()
+        pending = []
+        first = True
+
+        def hold_read(route: Route) -> None:
+            nonlocal first
+            if first and route.request.method == "GET":
+                first = False
+                pending.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/text-translation", hold_read)
+        try:
+            page.get_by_role("tab", name="文本翻译", exact=True).click()
+            self.wait_until(lambda: bool(pending), "translation GET should be pending")
+            self._apply_manual_translation_model("a-new")
+            page.locator("#tr-model-picker .pick-option.is-selected").get_by_text("a-new", exact=True).wait_for()
+        finally:
+            for route in pending:
+                route.fulfill(json=stale)
+            page.unroute("**/api/text-translation", hold_read)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.evaluate("MEFinder.textTranslation.summary().model"), "a-new")
+        self._assert_translation_roundtrip("a", "a-new")
 
     def test_a2_bound_translation_in_materials_and_search(self) -> None:
         provider = TranslationEndpoint(self)
