@@ -749,9 +749,9 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 服务商草稿改动显示未保存提示；翻译绑定只在顶部用途行回显。
     # 0.6.9：按确认的 HTML 恢复步骤右置选择器、OCR 状态重排和页内目录。
     BASELINE_SHA256 = (
-        "aaef3e042c7819c2d29480e80fe47c4576a32e893d3c5350f64b08c445548e7e"
+        "586100138db9b72bb32354a8a2f2988fe63244111c4d0abf0eddae3f36cc9661"
     )
-    BASELINE_BYTES = 2131704
+    BASELINE_BYTES = 2135396
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

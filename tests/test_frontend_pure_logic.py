@@ -2068,5 +2068,18 @@ class ParserSettingsStatusTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+@unittest.skipUnless(NODE, "node 不可用，跳过翻译设置保存回归")
+class TranslationSettingsSaveTests(unittest.TestCase):
+    def test_translation_settings_save_contract(self):
+        result = subprocess.run(
+            [NODE, "--test", str(ROOT / "tests" / "translation_settings_save_regression.cjs")],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

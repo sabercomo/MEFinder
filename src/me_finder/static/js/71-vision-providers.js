@@ -1201,12 +1201,10 @@
           : {action: 'save_policy', auto_fallback_from_mineru: true,
             fallback_provider_id: choice.provider.id, fallback_model: choice.model});
       } else {
-        const p = choice.provider;
-        if (p.text_model !== choice.model) await saveProviderBinding(p, {text_model: choice.model});
-        await MEFinderApi.postJSON('/api/text-translation', {enabled: true, mode: 'bound', provider_id: p.id});
-        await global.MEFinder.textTranslation?.load?.();
+        // Both settings entries must queue the model and provider binding together.
+        await global.MEFinder.textTranslation.applyTranslationModel(choice.provider, choice.model, {enable: true});
       }
-      renderVisionProviders();
+      if (kind !== 'translation') renderVisionProviders();
       showToast('已更新', 'success');
     } catch (err) {
       renderVisionProviders();

@@ -2109,6 +2109,242 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertEqual((policy["fallback_provider_id"], policy["fallback_model"]), ("v1", "qwen2.5-chat"))
         self.assertEqual(page.request.get(self.base_url + "/api/text-translation").json()["provider_id"], "v1")
 
+    def _translation_save_fixture(
+        self, *, unconfigured_a: bool = False, selected: str = "a", endpoints: dict[str, str] | None = None,
+    ) -> None:
+        page = self.page
+        for uid in ("a", "b"):
+            response = page.request.post(self.base_url + "/api/vision-providers", data={
+                "action": "save_provider", "provider": {
+                    "id": uid, "name": uid, "api_base": (endpoints or {}).get(uid, "http://127.0.0.1:1/v1"),
+                    "model": "vision", "text_model": "" if unconfigured_a and uid == "a" else uid + "-old",
+                    "enabled_models": [uid + "-old", uid + "-next"],
+                },
+            })
+            self.assertTrue(response.ok, response.text())
+        self.assertTrue(page.request.post(self.base_url + "/api/text-translation", data={
+            "enabled": True, "mode": "bound", "provider_id": selected,
+        }).ok)
+        page.route("**/api/vision-providers/models", lambda route: route.fulfill(json={
+            "models": [{"id": "a-next"}, {"id": "b-next"}],
+        }))
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        page.locator("#tr-provider-current").get_by_text(selected, exact=True).wait_for()
+        page.locator("#tr-model-picker .pick-option.is-selected").get_by_text(selected + "-old", exact=True).wait_for()
+
+    def _choose_translation_provider(self, provider_id: str) -> None:
+        page = self.page
+        page.locator("#tr-provider-trigger").click()
+        page.locator("#tr-provider-options").get_by_role("option", name=provider_id, exact=True).click()
+
+    def _apply_manual_translation_model(self, model: str) -> None:
+        picker = self.page.locator("#tr-model-picker")
+        picker.locator(".pick-manual-toggle").click()
+        picker.locator(".pick-manual input").fill(model)
+        picker.locator(".pick-manual button").click()
+
+    def _assert_translation_roundtrip(self, provider_id: str, model: str) -> None:
+        page = self.page
+        saved = page.request.get(self.base_url + "/api/text-translation").json()
+        self.assertEqual((saved["provider_id"], saved["model"]), (provider_id, model))
+        self.assertEqual(page.locator("#tr-provider-picker").get_attribute("data-value"), provider_id)
+        page.locator("#tr-model-picker .pick-option.is-selected").get_by_text(model, exact=True).wait_for()
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        page.locator("#tr-provider-current").get_by_text(provider_id, exact=True).wait_for()
+        page.locator("#tr-model-picker .pick-option.is-selected").get_by_text(model, exact=True).wait_for()
+
+    def test_translation_delayed_model_save_cannot_override_later_provider(self) -> None:
+        self._translation_save_fixture()
+        page = self.page
+        pending, bindings = [], []
+
+        def hold_model(route: Route) -> None:
+            if route.request.method == "POST" and route.request.post_data_json.get("action") == "save_provider":
+                pending.append(route)
+            else:
+                route.continue_()
+
+        def log_binding(route: Route) -> None:
+            if route.request.method == "POST" and "provider_id" in route.request.post_data_json:
+                bindings.append(route.request.post_data_json["provider_id"])
+            route.continue_()
+
+        page.route("**/api/vision-providers", hold_model)
+        page.route("**/api/text-translation", log_binding)
+        try:
+            self._apply_manual_translation_model("a-new")
+            self.wait_until(lambda: bool(pending), "model save should be in flight")
+            self._choose_translation_provider("b")
+            # Keep the first request held across a real second user action. The
+            # short observation window lets the old unqueued path issue B.
+            page.wait_for_timeout(200)
+        finally:
+            for route in pending:
+                route.continue_()
+            page.unroute("**/api/vision-providers", hold_model)
+        self.wait_until(lambda: len(bindings) >= 2, "both binding saves should finish")
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(bindings, ["a", "b"])
+        page.wait_for_function("() => document.querySelector('#tr-status').textContent === '已保存'")
+        self._assert_translation_roundtrip("b", "b-old")
+        rows = page.request.get(self.base_url + "/api/vision-providers").json()["providers"]
+        self.assertEqual(next(p for p in rows if p["id"] == "a")["text_model"], "a-new")
+
+    def _assert_cross_entry_translation_save(self, *, first: str) -> None:
+        endpoints = {uid: TranslationEndpoint(self) for uid in ("a", "b")}
+        original = "Synthetic spectroscopy for translation route verification [36]."
+        replace_source_in_database(test_materials.document([original]), self.fixture.db, backup_existing=False)
+        self._translation_save_fixture(endpoints={uid: service.url for uid, service in endpoints.items()})
+        page = self.page
+        pending: list[Route] = []
+        models = {"a": "a-new", "b": "b-next"}
+        last = "b" if first == "a" else "a"
+        bindings = []
+
+        def hold_first(route: Route) -> None:
+            payload = route.request.post_data_json if route.request.method == "POST" else {}
+            if payload.get("action") == "save_provider" and payload["provider"].get("id") == first:
+                pending.append(route)
+            else:
+                route.continue_()
+
+        def log_binding(route: Route) -> None:
+            if route.request.method == "POST" and "provider_id" in route.request.post_data_json:
+                bindings.append(route.request.post_data_json["provider_id"])
+            route.continue_()
+
+        def choose(uid: str) -> None:
+            if uid == "a":
+                page.get_by_role("tab", name="文本翻译", exact=True).click()
+                self._apply_manual_translation_model(models[uid])
+            else:
+                page.get_by_role("tab", name="解析接口", exact=True).click()
+                page.locator('#active-chain-card [data-consumer="translation"]').click()
+                page.locator("#consumer-pop-root .pop-opt").get_by_text(models[uid], exact=True).click()
+
+        page.route("**/api/vision-providers", hold_first)
+        page.route("**/api/text-translation", log_binding)
+        try:
+            choose(first)
+            self.wait_until(lambda: bool(pending), "the first model save must still be in flight")
+            choose(last)
+            page.wait_for_timeout(200)
+            self.assertEqual(bindings, [], "neither entry may bind before the first model save finishes")
+        finally:
+            for route in pending:
+                route.continue_()
+            page.unroute("**/api/vision-providers", hold_first)
+        self.wait_until(lambda: len(bindings) == 2, "both entries must finish saving")
+        self.assertEqual(bindings, [first, last])
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        self._assert_translation_roundtrip(last, models[last])
+
+        self.navigate("文献检索")
+        page.locator("#query").fill("Synthetic spectroscopy")
+        page.locator("#query").press("Enter")
+        page.locator(".result-row").first.click()
+        page.locator("#detail-panel .translation-trigger").click()
+        page.locator("#search-translation-result").get_by_text(f"{last} · {models[last]}", exact=True).wait_for()
+        self.assertEqual([request for _, _, request in endpoints[first].requests if request is not None], [])
+        received = [request for _, _, request in endpoints[last].requests if request is not None]
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0]["model"], models[last])
+        self.assertEqual(received[0]["messages"][1]["content"], original)
+
+    def test_translation_settings_then_parser_settings_use_latest_interface(self) -> None:
+        self._assert_cross_entry_translation_save(first="a")
+
+    def test_parser_settings_then_translation_settings_use_latest_interface(self) -> None:
+        self._assert_cross_entry_translation_save(first="b")
+
+    def test_translation_partial_write_failure_reconciles_saved_state(self) -> None:
+        self._translation_save_fixture(unconfigured_a=True, selected="b")
+        page = self.page
+        self._choose_translation_provider("a")
+
+        def reject_binding(route: Route) -> None:
+            if route.request.method == "POST" and route.request.post_data_json.get("provider_id") == "a":
+                route.fulfill(status=500, json={"error": "fixture binding refused"})
+            else:
+                route.continue_()
+
+        page.route("**/api/text-translation", reject_binding)
+        try:
+            self._apply_manual_translation_model("a-new")
+            page.locator("#tr-status.is-error").wait_for()
+            self.assertIn("翻译模型已保存，但默认接口切换失败", page.locator("#tr-status").inner_text())
+            page.locator("#tr-provider-current").get_by_text("b", exact=True).wait_for()
+            rows = page.request.get(self.base_url + "/api/vision-providers").json()["providers"]
+            self.assertEqual(next(p for p in rows if p["id"] == "a")["text_model"], "a-new")
+            self._assert_translation_roundtrip("b", "b-old")
+        finally:
+            page.unroute("**/api/text-translation", reject_binding)
+        self._choose_translation_provider("a")
+        page.wait_for_function("() => document.querySelector('#tr-status').textContent === '已保存'")
+        self._assert_translation_roundtrip("a", "a-new")
+
+    def test_translation_consecutive_manual_models_are_not_dropped(self) -> None:
+        self._translation_save_fixture()
+        page = self.page
+        pending = []
+        first = True
+
+        def hold_first(route: Route) -> None:
+            nonlocal first
+            if first and route.request.method == "POST" and route.request.post_data_json.get("action") == "save_provider":
+                first = False
+                pending.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/vision-providers", hold_first)
+        try:
+            self._apply_manual_translation_model("first-manual")
+            self.wait_until(lambda: bool(pending), "first model save should be pending")
+            self._apply_manual_translation_model("second-manual")
+        finally:
+            for route in pending:
+                route.continue_()
+            page.unroute("**/api/vision-providers", hold_first)
+        page.locator("#tr-model-picker .pick-option.is-selected").get_by_text("second-manual", exact=True).wait_for()
+        self._assert_translation_roundtrip("a", "second-manual")
+        rows = page.request.get(self.base_url + "/api/vision-providers").json()["providers"]
+        models = next(p for p in rows if p["id"] == "a")["custom_models"]
+        self.assertTrue({"first-manual", "second-manual"}.issubset(models))
+
+    def test_translation_late_read_cannot_override_saved_model(self) -> None:
+        self._translation_save_fixture()
+        page = self.page
+        stale = page.request.get(self.base_url + "/api/text-translation").json()
+        pending = []
+        first = True
+
+        def hold_read(route: Route) -> None:
+            nonlocal first
+            if first and route.request.method == "GET":
+                first = False
+                pending.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/text-translation", hold_read)
+        try:
+            page.get_by_role("tab", name="文本翻译", exact=True).click()
+            self.wait_until(lambda: bool(pending), "translation GET should be pending")
+            self._apply_manual_translation_model("a-new")
+            page.locator("#tr-model-picker .pick-option.is-selected").get_by_text("a-new", exact=True).wait_for()
+        finally:
+            for route in pending:
+                route.fulfill(json=stale)
+            page.unroute("**/api/text-translation", hold_read)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.evaluate("MEFinder.textTranslation.summary().model"), "a-new")
+        self._assert_translation_roundtrip("a", "a-new")
+
     def test_a2_bound_translation_in_materials_and_search(self) -> None:
         provider = TranslationEndpoint(self)
         original = "Synthetic spectroscopy preserves 800 cm⁻¹ [23]."
