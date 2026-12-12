@@ -1,0 +1,51 @@
+name: Windows scoped search benchmark
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-search-benchmark.yml'
+      - 'scripts/run_scoped_search_benchmark.py'
+      - 'scripts/bench_fts_recall.py'
+      - 'scripts/scoped_lifecycle.py'
+      - 'scripts/performance_fixture.py'
+      - 'tests/test_scoped_search_benchmark_report.py'
+
+permissions:
+  contents: read
+
+jobs:
+  scoped-search:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.13']
+    env:
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The benchmark reads the original candidate reader with git show.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          architecture: x64
+      - name: Install test dependencies
+        run: python -m pip install "numpy>=1.26" "PyMuPDF==1.26.5" "mcp==2.0.0" "opencc-python-reimplemented==0.1.7" "rapidfuzz==3.14.6"
+      - name: Verify report completeness checks
+        run: python -m unittest -v tests.test_scoped_search_benchmark_report
+      - name: Run paired synthetic search benchmarks
+        run: python scripts/run_scoped_search_benchmark.py --output-dir benchmark-results
+      - name: Preserve measurements and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-search-python-${{ matrix.python-version }}-attempt-${{ github.run_attempt }}
+          path: benchmark-results/
+          if-no-files-found: warn
+          retention-days: 14
