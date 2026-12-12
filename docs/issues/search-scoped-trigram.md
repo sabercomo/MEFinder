@@ -29,3 +29,8 @@
 
 - **事实：**[Mac 合成文献对照](../../reports/performance-small-works-group-2026-12-12.md)显示，分别限制两份或三份文献的扫描区间能够减少跨库扫描，同时保留结果和定位信息。对段落行号交错的文献，直接拆分扫描曾出现明显回退；候选实现检测到重叠时改回原查询。大作品组和全库查询不变。
 - **未决：**候选修复未发布。还要核对 Windows 的结果，并确认真实作品组中的实际收益。
+
+## 2026-12-12 — 小型作品组修复已合入主线
+
+- **事实：**[Windows 云端专项测试](https://github.com/sabercomo/MEFinder/actions/runs/48954918061)在两套 Python 与 SQLite 环境中，各通过 30 组检索对照和 197 组重导入、删除与重建对照。跨库范围的两份文献在合成样本中由约 28 毫秒降到约 7 毫秒，命中和定位信息一致。[拉取请求 #43](https://github.com/sabercomo/MEFinder/pull/43)通过全量检查并合并，[问题 #32](https://github.com/sabercomo/MEFinder/issues/32)据此关闭。
+- **范围：**只优化两份或三份文献且段落行号区间互不重叠的作品组，重叠时沿用原有查询。没有测量真实 Windows 文献库，不能将合成样本耗时推广到其他作品组。详见[跨平台复测](../../reports/performance-small-works-group-2026-12-12.md)。

@@ -26,4 +26,15 @@
 .venv-macos312-arm64/bin/python scripts/bench_fts_recall.py --scoped --lifecycle --repeats 6 --plans
 ```
 
-补丁没有改变数据库结构。仍需验证 Windows 上的自动检查和实际耗时，不能把 Mac 合成样本的结论推广到真实 Windows 文献库。
+补丁没有改变数据库结构。以上是 Mac 合成样本的结果，下面补充 Windows 上的合成对照。
+
+## Windows 云端复测
+
+[Windows 云端专项测试](https://github.com/sabercomo/MEFinder/actions/runs/48954918061)使用 Windows Server 2022。在 Python 3.12 与 SQLite 3.49.1、Python 3.13 与 SQLite 3.50.4 两套环境中，均通过 30 组检索对照和 197 组重导入、删除及重建对照。每套环境核对了 2,410 个 PDF 页内锚点。下面是同一轮中与旧查询成对比较的完整检索耗时中位数，不含浏览器。
+
+| 合成样本 | Python 3.12 | Python 3.13 |
+| --- | --- | --- |
+| 库中相隔较远的两份文献 | 28.843 降至 7.184 毫秒 | 28.456 降至 7.118 毫秒 |
+| 行号区间顺序相连的三份文献 | 72.598 降至 49.900 毫秒 | 72.844 降至 50.643 毫秒 |
+
+没有测量真实 Windows 文献库，也没有在 Windows 上专门测量段落行号交错时的耗时。重叠场景的耗时和原本很快的查询开销，以上面的 Mac 合成复测为准。
