@@ -202,6 +202,7 @@ class ImportJobJournal:
         force_mineru: bool,
         provider_id: Optional[str],
         provider_name: Optional[str],
+        vision_model: Optional[str] = None,
     ) -> Dict[str, object]:
         """Atomically switch both displayed and resumable parser route."""
 
@@ -220,6 +221,10 @@ class ImportJobJournal:
                     "provider_id": provider_id,
                 }
             )
+            if vision_model is None:
+                merged_context.pop("vision_model", None)
+            else:
+                merged_context["vision_model"] = vision_model
             record["context"] = merged_context
             record["parse_route"] = str(parse_route)
             record["provider_id"] = provider_id
@@ -401,6 +406,14 @@ class ImportJobJournal:
             and isinstance(context.get("profile"), Mapping)
             and isinstance(context.get("is_pdf"), bool)
             and isinstance(context.get("force_mineru"), bool)
+            and ("vision_model" not in context or (
+                isinstance(context["vision_model"], str)
+                and 0 < len(context["vision_model"]) <= 160
+                and context["vision_model"].isprintable()
+                and isinstance(context.get("provider_id"), str)
+                and bool(context.get("provider_id"))
+                and not context.get("force_mineru")
+            ))
             and (
                 (
                     replaces_job_id is None

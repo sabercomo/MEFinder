@@ -766,6 +766,7 @@ def parse_pdf_with_provider(
     on_progress: Optional[ProgressCallback] = None,
     *,
     cancel_requested: Optional[Callable[[], bool]] = None,
+    model_override: Optional[str] = None,
 ) -> Dict[str, object]:
     """Parse a PDF through a user-selected provider."""
 
@@ -779,6 +780,7 @@ def parse_pdf_with_provider(
         source_file_id,
         provider_id,
         on_progress=on_progress,
+        **({"model_override": model_override} if model_override is not None else {}),
     )
     attach_parser_manifest(
         root,

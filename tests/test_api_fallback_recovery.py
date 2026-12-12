@@ -12,6 +12,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.request import ProxyHandler, Request, build_opener
 
+import fitz
+
 from src.me_finder.database import build_database
 from src.me_finder.parsers.mineru_api import (
     MinerUError,
@@ -20,7 +22,9 @@ from src.me_finder.parsers.mineru_api import (
     submit_local_pdf_segments,
 )
 from src.me_finder.parsers.vision_api import VisionAPIError
+from src.me_finder.parsers.openai_compatible import OpenAICompatibleVisionClient
 from src.me_finder.web import make_handler
+from tests.test_text_translation import TranslationEndpoint
 
 
 class MinerUParserFallbackBoundaryTests(unittest.TestCase):
@@ -201,13 +205,14 @@ class LateProviderRecoveryHTTPTests(unittest.TestCase):
             return json.loads(response.read().decode("utf-8"))
 
     @classmethod
-    def _upload(cls, base_url: str) -> dict[str, object]:
+    def _upload(cls, base_url: str, pdf: bytes | None = None) -> dict[str, object]:
+        pdf = cls.PDF_BYTES if pdf is None else pdf
         request = Request(
             base_url + "/api/import",
-            data=cls.PDF_BYTES,
+            data=pdf,
             headers={
                 "Content-Type": "application/pdf",
-                "Content-Length": str(len(cls.PDF_BYTES)),
+                "Content-Length": str(len(pdf)),
                 "X-File-Name": "fallback-recovery.pdf",
                 "X-PDF-Parse-Mode": "auto",
             },
@@ -257,37 +262,46 @@ class LateProviderRecoveryHTTPTests(unittest.TestCase):
             },
         )
 
+    @staticmethod
+    def _initialize_runtime(root: Path) -> None:
+        (root / "data").mkdir(parents=True)
+        (root / "config").mkdir()
+        build_database({"metadata": {}}, root / "data" / "index.sqlite3")
+        (root / "config" / "pdf_imports.json").write_text('{"documents": []}', encoding="utf-8")
+
+    @contextmanager
+    def _serve_runtime(self, root: Path):
+        config_env = {
+            "ME_FINDER_MINERU_CONFIG": str(root / "config" / "mineru_api.local.json"),
+            "ME_FINDER_VISION_CONFIG": str(root / "config" / "vision_api.local.json"),
+            "ME_FINDER_PREFERENCES": str(root / "config" / "preferences.json"),
+            "ME_FINDER_MAGPIE_CONNECTION": str(root / "config" / "no-magpie.json"),
+        }
+        previous_cwd = Path.cwd()
+        handler = None
+        server = None
+        with patch.dict(os.environ, config_env):
+            try:
+                os.chdir(root)
+                handler = make_handler(root / "data" / "index.sqlite3")
+                handler.log_message = lambda *_args: None
+                server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                yield f"http://127.0.0.1:{server.server_port}"
+            finally:
+                if server is not None:
+                    server.shutdown()
+                    server.server_close()
+                if handler is not None:
+                    handler.close_runtime()
+                os.chdir(previous_cwd)
+
     @contextmanager
     def _running_runtime(self):
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir) / "runtime"
-            root.mkdir()
-            (root / "data").mkdir()
-            (root / "config").mkdir()
-            build_database(
-                {"metadata": {}},
-                root / "data" / "index.sqlite3",
-            )
-            (root / "config" / "pdf_imports.json").write_text(
-                '{"documents": []}',
-                encoding="utf-8",
-            )
-            config_env = {
-                "ME_FINDER_MINERU_CONFIG": str(
-                    root / "config" / "mineru_api.local.json"
-                ),
-                "ME_FINDER_VISION_CONFIG": str(
-                    root / "config" / "vision_api.local.json"
-                ),
-                "ME_FINDER_PREFERENCES": str(
-                    root / "config" / "preferences.json"
-                ),
-            }
-            previous_cwd = Path.cwd()
-            handler = None
-            server = None
+            self._initialize_runtime(root)
             with (
-                patch.dict(os.environ, config_env, clear=False),
                 patch(
                     "src.me_finder.import_assembly.detect_imported_pdf",
                     return_value={
@@ -308,30 +322,9 @@ class LateProviderRecoveryHTTPTests(unittest.TestCase):
                         "test stopped after selecting the provider"
                     ),
                 ) as provider_parser,
+                self._serve_runtime(root) as base_url,
             ):
-                try:
-                    os.chdir(root)
-                    handler = make_handler(root / "data" / "index.sqlite3")
-                    handler.log_message = lambda *_args: None
-                    server = ThreadingHTTPServer(
-                        ("127.0.0.1", 0),
-                        handler,
-                    )
-                    threading.Thread(
-                        target=server.serve_forever,
-                        daemon=True,
-                    ).start()
-                    yield (
-                        f"http://127.0.0.1:{server.server_port}",
-                        provider_parser,
-                    )
-                finally:
-                    if server is not None:
-                        server.shutdown()
-                        server.server_close()
-                    if handler is not None:
-                        handler.close_runtime()
-                    os.chdir(previous_cwd)
+                yield base_url, provider_parser
 
     def _failed_import(
         self,
@@ -417,6 +410,97 @@ class LateProviderRecoveryHTTPTests(unittest.TestCase):
                 {"failed"},
             )
             self.assertEqual(retried_status["status"], "failed")
+
+    def test_pinned_fallback_resumes_only_unfinished_pages_after_restart(self) -> None:
+        pinned = TranslationEndpoint(self)
+        other = TranslationEndpoint(self)
+        extract_page = OpenAICompatibleVisionClient.extract_page
+        fail_once = True
+
+        def read_page(client, image):
+            nonlocal fail_once
+            if fail_once and pinned.requests:
+                fail_once = False
+                raise VisionAPIError("模拟第二页中断", stop_document=True)
+            return extract_page(client, image)
+
+        def received_models(service: TranslationEndpoint) -> list[str]:
+            return [body["model"] for _, _, body in service.requests if body is not None]
+
+        def save_provider(url, name, endpoint, models):
+            return self._post_json(url, "/api/vision-providers", {
+                "action": "save_provider",
+                "provider": {
+                    "id": name, "name": name, "api_base": endpoint.url,
+                    "model": "primary", "enabled_models": models,
+                    "catalog_models": ["primary", "pinned"] if name == "selected" else ["primary"],
+                },
+            })
+
+        def set_fallback(url, provider, model):
+            return self._post_json(url, "/api/vision-providers", {
+                "action": "save_policy", "auto_fallback_from_mineru": True,
+                "fallback_provider_id": provider, "fallback_model": model,
+            })
+
+        with fitz.open() as doc:
+            for idx in range(2):
+                doc.new_page(width=160, height=100).draw_rect(
+                    fitz.Rect(5, 5, 30 + idx, 50), fill=(0, 0, 1),
+                )
+            pdf = doc.tobytes()
+
+        with (
+            TemporaryDirectory() as temp_dir,
+            patch("src.me_finder.import_assembly.detect_imported_pdf", return_value={
+                "detected_pdf_type": "scanned", "pdf_page_count": 2,
+            }),
+            patch("src.me_finder.import_assembly.parse_pdf_with_mineru", side_effect=MinerUError(
+                "模拟 MinerU 不可恢复失败", allow_parser_fallback=True,
+            )) as mineru,
+            patch.object(OpenAICompatibleVisionClient, "extract_page", autospec=True, side_effect=read_page),
+        ):
+            root = Path(temp_dir)
+            self._initialize_runtime(root)
+            with self._serve_runtime(root) as base_url:
+                save_provider(base_url, "other", other, ["primary"])
+                save_provider(base_url, "selected", pinned, ["primary", "pinned"])
+                set_fallback(base_url, "selected", "pinned")
+                uploaded = self._upload(base_url, pdf)
+                self.assertTrue(uploaded["ok"])
+                job_id = str(uploaded["job_id"])
+                failed = self._wait_for_status(base_url, job_id, {"failed"})
+                self.assertTrue(failed["can_resume"])
+                self.assertTrue(failed["fallback_used"])
+                self.assertEqual(received_models(pinned), ["pinned"])
+                self.assertEqual(received_models(other), [])
+                journal = root / "corpus" / "processed" / "import_jobs" / f"{job_id}.json"
+                context = json.loads(journal.read_text(encoding="utf-8"))["context"]
+                self.assertEqual((context["provider_id"], context["vision_model"]), ("selected", "pinned"))
+
+            # A new runtime reads the real journal and the completed-page checkpoint.
+            with self._serve_runtime(root) as base_url:
+                restored = self._get_json(base_url + "/api/import-resumable")["jobs"]
+                self.assertIn(job_id, [job["job_id"] for job in restored])
+                self.assertEqual(received_models(pinned), ["pinned"])
+                save_provider(base_url, "selected", pinned, ["primary"])
+                set_fallback(base_url, "other", "primary")
+                resume = {"job_id": job_id}
+                self.assertTrue(self._post_json(base_url, "/api/import-resume", resume)["ok"])
+                disabled = self._wait_for_status(base_url, job_id, {"failed"})
+                self.assertTrue(disabled["can_resume"])
+                self.assertIn("所选接口尚未配置此用途", disabled["message"])
+                self.assertEqual(received_models(pinned), ["pinned"])
+                self.assertEqual(received_models(other), [])
+
+                save_provider(base_url, "selected", pinned, ["primary", "pinned"])
+                self.assertTrue(self._post_json(base_url, "/api/import-resume", resume)["ok"])
+                completed = self._wait_for_status(base_url, job_id, {"completed"})
+                self.assertEqual(completed["provider_id"], "selected")
+                self.assertEqual(received_models(pinned), ["pinned", "pinned"])
+                self.assertEqual(received_models(other), [])
+                self.assertEqual(mineru.call_count, 1)
+                self.assertFalse(journal.exists())
 
 
 if __name__ == "__main__":

@@ -242,6 +242,7 @@ class ImportJobLifecycle:
                     "is_pdf": bool(saved_context.get("is_pdf")),
                     "force_mineru": bool(saved_context.get("force_mineru")),
                     "vision_provider_id": saved_context.get("provider_id"),
+                    **({"vision_model": saved_context["vision_model"]} if saved_context.get("vision_model") else {}),
                     "file_hash": str(saved_job.get("file_hash") or ""),
                 },
             )
@@ -470,6 +471,7 @@ class ImportJobLifecycle:
         force_mineru: bool,
         vision_provider_id: Optional[str],
         provider_name: Optional[str],
+        vision_model: Optional[str] = None,
     ) -> None:
         with self._store.atomic():
             self._journal.switch_parser_route(
@@ -478,6 +480,7 @@ class ImportJobLifecycle:
                 force_mineru=bool(force_mineru),
                 provider_id=vision_provider_id,
                 provider_name=provider_name,
+                **({"vision_model": vision_model} if vision_model is not None else {}),
             )
             self._store.switch_job_route(
                 job_id,
@@ -485,6 +488,7 @@ class ImportJobLifecycle:
                 force_mineru=force_mineru,
                 vision_provider_id=vision_provider_id,
                 provider_name=provider_name,
+                **({"vision_model": vision_model} if vision_model is not None else {}),
             )
 
     def validated_target(

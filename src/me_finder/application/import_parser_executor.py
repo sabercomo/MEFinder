@@ -48,6 +48,7 @@ class ImportParserJobPort(Protocol):
         force_mineru: bool,
         vision_provider_id: Optional[str],
         provider_name: Optional[str],
+        vision_model: Optional[str] = None,
     ) -> None:
         ...
 
@@ -81,6 +82,7 @@ class ImportParserExecutor:
         vision_provider_id: Optional[str] = None,
         *,
         jobs: ImportParserJobPort,
+        vision_model: Optional[str] = None,
     ) -> bool:
         """Return true after parsing, or false after recording a parser failure."""
 
@@ -139,6 +141,7 @@ class ImportParserExecutor:
                     target,
                     source_file_id,
                     str(vision_provider_id),
+                    **({"model_override": vision_model} if vision_model is not None else {}),
                     on_progress=lambda update: jobs.progress_import_job(
                         job_id,
                         update,
@@ -380,8 +383,20 @@ class ImportParserExecutor:
             }
         providers = self._configured_providers(summary)
         fallback = providers[0] if providers else None
+        pinned_model = None
+        explicit = bool(summary.get("fallback_binding_provider_id"))
+        if explicit:
+            pinned_model = str(summary.get("fallback_model") or "") or None
+            pinned = next((p for p in summary.get("providers", [])
+                           if p.get("id") == summary.get("fallback_provider_id") and p.get("enabled")), None)
+            if summary.get("auto_fallback_from_mineru") and pinned and pinned_model:
+                providers = [pinned]
+                fallback = pinned
+            else:
+                pinned_model = None
         auto_fallback = bool(
             summary.get("auto_fallback_from_mineru") and fallback
+            and (not explicit or pinned_model)
         )
         if not auto_fallback:
             if transient:
@@ -443,6 +458,7 @@ class ImportParserExecutor:
                 force_mineru=False,
                 vision_provider_id=fallback_id,
                 provider_name=fallback_name,
+                **({"vision_model": pinned_model} if pinned_model is not None else {}),
             )
             jobs.update_import_job(
                 job_id,
@@ -465,6 +481,7 @@ class ImportParserExecutor:
                     target,
                     source_file_id,
                     fallback_id,
+                    **({"model_override": pinned_model} if pinned_model is not None else {}),
                     on_progress=lambda update: jobs.progress_import_job(
                         job_id,
                         update,

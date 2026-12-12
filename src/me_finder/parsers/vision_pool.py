@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Dict, Mapping, Sequence
 
-from .api_registry import credential_ready, role_available
+from .api_registry import role_available
 
 MAX_CATALOG_MODEL_COUNT = 200
 
@@ -28,12 +28,15 @@ def provider_summary(provider: Mapping[str, object]) -> Dict[str, object]:
         if managed
         else normalize_custom_models(
             provider.get("catalog_models"),
-            provider.get("custom_models"),
-            enabled_models,
-            model,
-            text_model,
+            *enabled_models,
+            *(normalize_custom_models(provider.get("custom_models"), model, text_model)
+              if "enabled_models" not in provider else []),
             limit=MAX_CATALOG_MODEL_COUNT,
         )
+    )
+    candidates = normalize_custom_models(
+        catalog_models if model_mode == "all" else enabled_models,
+        *enabled_models, limit=MAX_CATALOG_MODEL_COUNT,
     )
     return {
         "id": str(provider.get("id") or ""),
@@ -54,13 +57,14 @@ def provider_summary(provider: Mapping[str, object]) -> Dict[str, object]:
         "region_id": normalize_short_id(provider.get("region_id")),
         "model_mode": model_mode,
         "enabled_models": enabled_models,
+        "saved_enabled_models": normalize_custom_models(provider.get("enabled_models"))
+            if isinstance(provider.get("enabled_models"), list) else enabled_models,
+        "pool_explicit": "enabled_models" in provider or model_mode == "all",
+        "pool_models": [m for m in candidates if role_available(provider, translation=True, model_override=m)],
+        "vision_pool_models": [m for m in candidates if role_available(provider, model_override=m)],
         "catalog_models": catalog_models,
         "model_names": normalize_model_names(provider.get("model_names")),
-        "pool_configured": bool(
-            provider.get("api_base")
-            and credential_ready(provider.get("api_base"), api_key)
-            and (enabled_models or (model_mode == "all" and catalog_models) or model or text_model)
-        ),
+        "pool_configured": any(role_available(provider, translation=True, model_override=m) for m in candidates),
     }
 
 
@@ -137,8 +141,7 @@ def effective_enabled_models(
         items = normalize_custom_models(provider.get("enabled_models"))
         if managed and isinstance(provider.get("available_models"), Mapping):
             avail = provider["available_models"]
-            if avail:
-                items = [m for m in items if m in avail]
+            items = [m for m in items if m in avail]
         return items
     extras = () if managed else (provider.get("custom_models") or [])
     return normalize_custom_models([], model, text_model, *extras)
@@ -158,10 +161,13 @@ def fallback_target(
             chosen_model = model or str(row.get("model") or "").strip()
             if role_available(row, model_override=chosen_model or None):
                 return pid, chosen_model
+        # An explicit pin is not permission to send the document elsewhere.
+        return "", ""
     if fallback_default_id:
         row = next(
             (r for r in providers if str(r.get("id") or "") == fallback_default_id),
             None,
         )
-        return fallback_default_id, str((row or {}).get("model") or "").strip()
+        if row is not None and row.get("enabled", True) and role_available(row):
+            return fallback_default_id, str(row.get("model") or "").strip()
     return "", ""

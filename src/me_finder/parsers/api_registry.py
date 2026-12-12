@@ -64,15 +64,33 @@ def magpie_connection() -> dict:
         return {}
 
 
+def model_in_pool(row: Mapping, model: str) -> bool:
+    """Legacy rows have no explicit pool; an explicit empty list grants nothing."""
+    picked = row.get("enabled_models")
+    if not isinstance(picked, list) and "enabled_models" not in row:
+        # Pre-pool configurations allowed explicit manual model bindings.
+        if row.get("model_mode") != "all":
+            return True
+    if not isinstance(picked, list):
+        picked = []
+    if row.get("model_mode") == "all":
+        catalog = row.get("available_models", {}) if row.get("managed") == "magpie" else row.get("catalog_models", [])
+        if isinstance(catalog, (list, Mapping)) and model in catalog:
+            return True
+    return model in picked
+
+
 def role_available(row: Mapping, *, translation: bool = False, model_override: str | None = None) -> bool:
-    """A revoked managed model keeps its binding but cannot be invoked."""
+    """A revoked or locally disabled model keeps its binding but cannot be invoked."""
     model = model_override if model_override is not None else row.get("text_model" if translation else "model")
-    if not model or not row.get("api_base") or not credential_ready(row.get("api_base"), row.get("api_key")):
+    if not isinstance(model, str) or not model or not row.get("api_base") or not credential_ready(row.get("api_base"), row.get("api_key")):
+        return False
+    if not model_in_pool(row, model):
         return False
     if row.get("managed") != "magpie":
         return True
     catalog = row.get("available_models", {})
-    return model in catalog and (translation or catalog[model])
+    return isinstance(catalog, Mapping) and model in catalog and (translation or catalog[model])
 
 
 def stored_registry(path: Path) -> dict:

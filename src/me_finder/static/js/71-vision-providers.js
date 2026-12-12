@@ -353,9 +353,10 @@
     const catalog = catalogCacheEntry(p.id, p.api_base);
     const catMap = new Map((catalog?.models || []).map(m => [m.id, m]));
 
+    const allowed = p.pool_explicit ? (role === 'vision' ? p.vision_pool_models : p.pool_models) : null;
     const pushId = (id, tagOverride) => {
       const clean = String(id || '').trim();
-      if (!clean || seen.has(clean)) return;
+      if (!clean || seen.has(clean) || (Array.isArray(allowed) && !allowed.includes(clean))) return;
       const meta = catMap.get(clean);
       if (role === 'vision' && meta && meta.supports_images === false) return;
       seen.add(clean);
@@ -369,6 +370,7 @@
     if (Array.isArray(p.custom_models)) p.custom_models.forEach(m => pushId(m));
     if (Array.isArray(extraCustomModels)) extraCustomModels.forEach(m => pushId(m));
     if (catalog?.models) catalog.models.forEach(m => pushId(m.id));
+    if (Array.isArray(allowed)) allowed.forEach(m => pushId(m));
     return out;
   }
 
@@ -893,9 +895,11 @@
   }
 
   /* 一个服务商对外提供的模型：「仅所选」取勾选项，「全部提供」取整份清单。 */
-  function poolModelIds(p) {
+  function poolModelIds(p, role) {
     if (!p) return [];
-    const picked = Array.isArray(p.enabled_models) && p.enabled_models.length
+    const allowed = role === 'vision' ? p.vision_pool_models : p.pool_models;
+    if (Array.isArray(allowed)) return allowed;
+    const picked = Array.isArray(p.enabled_models)
       ? p.enabled_models : [p.model, p.text_model].filter(Boolean);
     const ids = p.model_mode === 'all' ? [...(p.catalog_models || []), ...picked] : picked;
     return Array.from(new Set(ids.filter(Boolean)));
@@ -939,8 +943,11 @@
     const tr = global.MEFinder.textTranslation?.summary?.() || {};
     const trProvider = tr.provider_id ? findProvider(tr.provider_id) : null;
     const trans = trProvider && trProvider.enabled && trProvider.text_model
-      ? {provider: trProvider, model: trProvider.text_model, off: tr.enabled === false} : null;
-    return {pdfMode, mineruReady, pdf, fb, trans};
+      ? {provider: trProvider, model: trProvider.text_model, off: tr.enabled === false, unavailable: !trProvider.text_configured} : null;
+    const fbRequested = !!(cfg.fallback_requested ?? cfg.auto_fallback_from_mineru);
+    const fbUnavailable = fbRequested && !fb && !!cfg.fallback_binding_provider_id;
+    const fbBindingModel = cfg.fallback_binding_model || '';
+    return {pdfMode, mineruReady, pdf, fb, trans, fbRequested, fbUnavailable, fbBindingModel};
   }
 
   function consumerTrigger(kind, route, emptyText, ariaLabel) {
@@ -1027,7 +1034,7 @@
     const ocr = localOcrState();
     const localFirst = ocr.on.length > 0;
     const autoFallback = !!routes.fb;
-    const hasVisionPool = poolProviders().length > 0;
+    const hasVisionPool = poolProviders().some(p => poolModelIds(p, 'vision').length > 0);
     const ready = !!routes.pdf || routes.mineruReady.length > 0 || localFirst
       || ['mineru-local', 'paddleocr-local', 'general-local-model'].includes(routes.pdfMode);
     const order = localFirst
@@ -1049,24 +1056,26 @@
     const main = pipelineStep(localFirst ? 3 : 2, '', '在线主力解析（PDF 视觉解析）', el('span', 'badge automatic', '自动'),
       mainDescription, null, [consumerTrigger('pdf', routes.pdf || {mineru: true}, '选择解析模型', '更换在线主力解析')]);
 
-    const fbSwitch = el('label', 'ui-switch', null, {title: autoFallback ? '关闭自动兜底' : '开启自动兜底'},
+    const fbSwitch = el('label', 'ui-switch', null, {title: routes.fbRequested ? '关闭自动兜底' : '开启自动兜底'},
       el('input', '', null, {
-        id: 'vision-auto-fallback', type: 'checkbox', checked: autoFallback, disabled: !hasVisionPool,
+        id: 'vision-auto-fallback', type: 'checkbox', checked: routes.fbRequested, disabled: !hasVisionPool && !routes.fbRequested,
         data: {actionChange: 'toggleHeroFallback'},
         attrs: {role: 'switch', 'aria-label': '在线主力失败后自动切换'}
       }),
       el('span', 'ui-switch-track', null, {attrs: {'aria-hidden': 'true'}}));
     const fallback = pipelineStep(localFirst ? 4 : 3, autoFallback ? '' : 'is-dashed is-off', '在线失败兜底',
-      el('span', autoFallback ? 'badge fallback-on' : 'badge optional', autoFallback ? '已开启' : '已关闭'),
+      el('span', autoFallback ? 'badge fallback-on' : 'badge optional', autoFallback ? '已开启' : routes.fbUnavailable ? '已暂停' : '已关闭'),
       autoFallback ? 'MinerU 云解析失败时，符合兜底条件就切换到备用模型。'
-        : hasVisionPool ? '已关闭 · 主力失败时不自动切换其他在线接口。' : '尚未添加模型服务商，添加后可在此启用。',
-      null, autoFallback ? [consumerTrigger('fallback', routes.fb, '选择备用模型', '更换失败兜底模型'), fbSwitch] : [fbSwitch]);
+        : routes.fbUnavailable ? '原备用模型' + (routes.fbBindingModel ? '「' + routes.fbBindingModel + '」' : '') + '不可用，保留绑定，不自动调用其他接口。'
+        : hasVisionPool ? '已关闭 · 主力失败时不自动切换其他在线接口。' : '尚未添加可用于视觉解析的模型。',
+      null, (autoFallback || hasVisionPool || routes.fbUnavailable) ? [consumerTrigger('fallback', routes.fb, '选择备用模型', '更换失败兜底模型'), fbSwitch] : [fbSwitch]);
 
     const trRoute = routes.trans;
     const transRow = el('div', 'pref-row', null, null,
       el('div', 'pref-who', null, null,
         el('span', 'pref-name', '文本翻译'),
         el('span', 'pref-sub', trRoute?.off ? '翻译开关已关闭，选择模型后自动开启'
+          : trRoute?.unavailable ? '原翻译模型不可用，绑定已保留'
           : '阅读页划词与全文翻译，从已启用的模型里任选')),
       consumerTrigger('translation', trRoute, hasVisionPool ? '选择翻译模型' : '先添加模型服务商', '更换文本翻译模型'));
     const manage = el('button', 'action-btn link-quiet', '管理本地引擎 →', {type: 'button'});
@@ -1135,7 +1144,7 @@
       const q = input.value.trim().toLowerCase();
       const nodes = [];
       if (kind === 'fallback') {
-        nodes.push(option([el('span', 'pop-opt-main', '不自动兜底')], !current, {off: true}));
+        nodes.push(option([el('span', 'pop-opt-main', '不自动兜底')], !routes.fbRequested, {off: true}));
       }
       if (kind === 'pdf' && (!q || 'mineru 云解析 免费'.includes(q))) {
         nodes.push(el('div', 'pop-group', '默认'));
@@ -1143,7 +1152,7 @@
           el('span', 'pop-opt-note', '免费')], !current, {mineru: true}));
       }
       poolProviders().forEach(p => {
-        const rows = poolModelIds(p).filter(id => !q || (id + ' ' + modelLabel(p, id) + ' ' + p.name).toLowerCase().includes(q));
+        const rows = poolModelIds(p, kind === 'translation' ? 'translation' : 'vision').filter(id => !q || (id + ' ' + modelLabel(p, id) + ' ' + p.name).toLowerCase().includes(q));
         if (!rows.length) return;
         nodes.push(el('div', 'pop-group', p.name));
         rows.forEach(id => nodes.push(option(
@@ -1290,7 +1299,8 @@
       return r && Array.isArray(r.catalog) ? r.catalog.slice() : (preset?.catalog || []).map(m => m.id);
     };
     if (editing) {
-      const seed = p.enabled_models && p.enabled_models.length ? p.enabled_models : [p.model, p.text_model].filter(Boolean);
+      const seed = Array.isArray(p.saved_enabled_models) ? p.saved_enabled_models
+        : Array.isArray(p.enabled_models) ? p.enabled_models : [p.model, p.text_model].filter(Boolean);
       seed.forEach(m => st.enabled.add(m));
       st.catalog = Array.from(new Set([...(p.catalog_models || []), ...seed]));
     } else {
@@ -1506,7 +1516,7 @@
       saveHint.hidden = true;
       if (!managed && !d.api_base) return showErr('请先填写 API 地址', baseInput);
       if (!managed && !visionDraftHasUsableKey(d)) return showErr('请先填写 API Key 再测试', keyInput);
-      const target = Array.from(st.enabled)[0];
+      const target = (st.mode === 'all' ? allIds() : Array.from(st.enabled))[0];
       if (!target) return showErr('请先勾选至少一个模型');
       setBusy(testModelBtn, true, '测试模型');
       setTestState(`正在测试 ${chipLabel(target)}…`, '');
@@ -1546,9 +1556,9 @@
       }
       draft.name = defaultVisionProviderName(draft.api_base, draft.name, visionNameAutoValue);
       nameInput.value = draft.name;
-      const pool = new Set(st.mode === 'all' ? allIds() : draft.enabled_models);
-      const model = pool.has(draft.model) ? draft.model : (draft.enabled_models[0] || allIds()[0] || '');
-      const textModel = pool.has(draft.text_model) ? draft.text_model : '';
+      // Editing the pool does not rewrite previously selected roles.
+      const model = editing ? draft.model : (draft.enabled_models[0] || allIds()[0] || '');
+      const textModel = draft.text_model;
       const payloadProvider = {
         id: draft.id, name: draft.name, api_base: draft.api_base, api_key: draft.api_key,
         model, text_model: textModel, enabled: draft.enabled,
@@ -1873,15 +1883,23 @@
 
   async function setVisionAutoFallback(enabled) {
     const toggle = byId('vision-auto-fallback'), providers = configuredVisionProviders();
-    const provider = preferredVisionProvider() || providers[0] || null;
-    const previous = !!parserStore.visionConfig.auto_fallback_from_mineru;
+    const cfg = parserStore.visionConfig;
+    const provider = cfg.fallback_provider_id ? findProvider(cfg.fallback_provider_id)
+      : cfg.fallback_binding_provider_id ? null : preferredVisionProvider() || providers[0] || null;
+    const previous = !!(cfg.fallback_requested ?? cfg.auto_fallback_from_mineru);
     if (writePending) { if (toggle) toggle.checked = previous; return; }
-    if (enabled && !provider) { if (toggle) toggle.checked = false; return showToast('请先启用一个可用于 PDF 视觉解析的接口'); }
+    if (enabled && !provider) {
+      if (toggle) toggle.checked = previous;
+      const trigger = document.querySelector('[data-consumer="fallback"]');
+      if (trigger) openConsumerPop('fallback', trigger);
+      return showToast('请选择已启用且支持视觉解析的备用模型');
+    }
     if (toggle) toggle.disabled = true;
     try {
       await saveVisionConfiguration({action: 'save_policy', auto_fallback_from_mineru: !!enabled});
       renderVisionProviders();
-      showToast(enabled ? '已开启；MinerU 失败后将自动改用 ' + provider.name : '已关闭 MinerU 失败后自动切换');
+      const saved = parserStore.visionConfig;
+      showToast(enabled ? '已开启；MinerU 失败后将自动改用 ' + (saved.fallback_model || provider.name) : '已关闭 MinerU 失败后自动切换');
     } catch (e) {
       if (toggle) { toggle.checked = previous; toggle.disabled = !providers.length; }
       showToast('保存自动切换设置失败：' + e.message);

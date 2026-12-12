@@ -2114,11 +2114,14 @@ class BrowserRegressionTests(unittest.TestCase):
     ) -> None:
         page = self.page
         for uid in ("a", "b"):
+            enabled = ["vision", uid + "-old", uid + "-next"]
+            if uid == "a":
+                enabled += ["a-new", "first-manual", "second-manual"]
             response = page.request.post(self.base_url + "/api/vision-providers", data={
                 "action": "save_provider", "provider": {
                     "id": uid, "name": uid, "api_base": (endpoints or {}).get(uid, "http://127.0.0.1:1/v1"),
                     "model": "vision", "text_model": "" if unconfigured_a and uid == "a" else uid + "-old",
-                    "enabled_models": [uid + "-old", uid + "-next"],
+                    "enabled_models": enabled,
                 },
             })
             self.assertTrue(response.ok, response.text())
@@ -2133,6 +2136,61 @@ class BrowserRegressionTests(unittest.TestCase):
         page.get_by_role("tab", name="文本翻译", exact=True).click()
         page.locator("#tr-provider-current").get_by_text(selected, exact=True).wait_for()
         page.locator("#tr-model-picker .pick-option.is-selected").get_by_text(selected + "-old", exact=True).wait_for()
+
+    def test_model_pool_hides_disabled_roles_and_pauses_the_pinned_fallback(self) -> None:
+        page = self.page
+        ledger = self.base_url + "/api/vision-providers"
+        provider = {
+            "id": "model-pool", "name": "本机模拟接口", "api_base": "http://127.0.0.1:1/v1",
+            "model": "vision", "text_model": "pinned", "enabled_models": ["vision", "pinned"],
+            "catalog_models": ["vision", "pinned"],
+        }
+
+        def save(models: list[str]) -> None:
+            response = page.request.post(ledger, data={
+                "action": "save_provider", "provider": {**provider, "enabled_models": models},
+            })
+            self.assertTrue(response.ok, response.text())
+
+        save(["vision", "pinned"])
+        pinned = page.request.post(ledger, data={
+            "action": "save_policy", "fallback_provider_id": "model-pool",
+            "fallback_model": "pinned", "auto_fallback_from_mineru": True,
+        })
+        self.assertTrue(pinned.ok, pinned.text())
+        save(["vision"])
+        self.assertTrue(page.request.post(self.base_url + "/api/text-translation", data={
+            "enabled": True, "mode": "bound", "provider_id": "model-pool",
+        }).ok)
+        page.route("**/api/vision-providers/models", lambda route: route.fulfill(json={
+            "models": [{"id": "vision"}, {"id": "pinned"}],
+        }))
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        chain = page.locator("#active-chain-card")
+        chain.get_by_text("已暂停", exact=True).wait_for()
+        self.assertTrue(chain.locator("#vision-auto-fallback").is_checked())
+        chain.get_by_text("原翻译模型不可用，绑定已保留", exact=True).wait_for()
+        chain.locator('[data-consumer="fallback"]').click()
+        options = page.locator("#consumer-pop-root .pop-opt-main")
+        options.get_by_text("vision", exact=True).wait_for()
+        self.assertEqual(options.get_by_text("pinned", exact=True).count(), 0)
+        page.keyboard.press("Escape")
+
+        page.get_by_role("tab", name="文本翻译", exact=True).click()
+        self._apply_manual_translation_model("pinned")
+        page.locator("#tr-status.is-error").wait_for()
+        config = page.request.get(self.base_url + "/api/text-translation").json()
+        self.assertFalse(config["configured"])
+        self.assertEqual(config["provider_id"], "model-pool")
+        save(["vision", "pinned"])
+        page.reload(wait_until="networkidle")
+        self.navigate("设置")
+        page.get_by_role("tab", name="解析接口", exact=True).click()
+        chain.locator('[data-consumer="fallback"]').get_by_text("pinned", exact=True).wait_for()
+        self.assertTrue(chain.locator("#vision-auto-fallback").is_checked())
+        self.assertTrue(page.request.get(self.base_url + "/api/text-translation").json()["configured"])
 
     def _choose_translation_provider(self, provider_id: str) -> None:
         page = self.page

@@ -353,6 +353,7 @@ class ImportOrchestrator:
         force_mineru: bool,
         vision_provider_id: Optional[str],
         provider_name: Optional[str],
+        vision_model: Optional[str] = None,
     ) -> None:
         self._job_lifecycle.switch_route(
             job_id,
@@ -360,6 +361,7 @@ class ImportOrchestrator:
             force_mineru=bool(force_mineru),
             vision_provider_id=vision_provider_id,
             provider_name=provider_name,
+            **({"vision_model": vision_model} if vision_model is not None else {}),
         )
 
     def validated_import_target(
@@ -685,6 +687,10 @@ class ImportOrchestrator:
                     message=str(exc),
                 )
                 return False
+        saved = self._job_store.job_and_context_snapshot(job_id)
+        context = saved[1] if saved else {}
+        pinned_model = (context.get("vision_model")
+                        if context.get("vision_provider_id") == vision_provider_id else None)
         succeeded = self._parser_executor.execute(
             job_id,
             target,
@@ -694,6 +700,7 @@ class ImportOrchestrator:
             force_mineru,
             vision_provider_id,
             jobs=self,
+            **({"vision_model": str(pinned_model)} if pinned_model else {}),
         )
         if succeeded and before is not None:
             try:
