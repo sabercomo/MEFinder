@@ -41,6 +41,16 @@ from .openai_compatible import (
 )
 
 
+from .vision_pool import (
+    MAX_CATALOG_MODEL_COUNT,
+    eligible_provider_ids,
+    fallback_target,
+    normalize_custom_models,
+    normalize_model_mode,
+    normalize_model_names,
+    normalize_short_id,
+    provider_summary,
+)
 from .vision_work_manifest import (
     VISION_PARSER_VERSION,
     VISION_RENDER_LONGEST_EDGE,
@@ -60,7 +70,7 @@ DEFAULT_VISION_CONFIG_PATH = Path("config/vision_api.local.json")
 DEFAULT_VISION_RESULT_DIR = Path("corpus/processed/vision/results")
 DEFAULT_VISION_MANIFEST_DIR = Path("corpus/processed/vision/manifests")
 DEFAULT_VISION_WORK_MANIFEST_DIR = DEFAULT_VISION_MANIFEST_DIR / "work"
-MAX_PROVIDER_COUNT = 12
+MAX_PROVIDER_COUNT = 64
 ProgressCallback = Callable[[Dict[str, object]], None]
 
 
@@ -68,57 +78,16 @@ def read_vision_config_data(path: Path = DEFAULT_VISION_CONFIG_PATH) -> Dict[str
     return registry_data(Path(path))
 
 
-def _normalize_custom_models(raw_models: object, *extra_models: object) -> list[str]:
-    """Return unique printable custom model IDs in insertion order."""
-    candidates: list[object] = list(raw_models) if isinstance(raw_models, list) else []
-    candidates.extend(extra_models)
-    seen: set[str] = set()
-    normalized: list[str] = []
-    for item in candidates:
-        if not isinstance(item, str):
-            continue
-        model_id = item.strip()
-        if not model_id or len(model_id) > 160 or not model_id.isprintable() or model_id in seen:
-            continue
-        seen.add(model_id)
-        normalized.append(model_id)
-        if len(normalized) >= 100:
-            break
-    return normalized
-
-
-def _provider_summary(provider: Mapping[str, object]) -> Dict[str, object]:
-    api_key = str(provider.get("api_key") or "").strip()
-    managed = provider.get("managed") == "magpie"
-    model = str(provider.get("model") or "")
-    text_model = str(provider.get("text_model") or "")
-    return {
-        "id": str(provider.get("id") or ""),
-        "name": str(provider.get("name") or "未命名接口"),
-        "api_type": "openai_compatible",
-        "api_base": str(provider.get("api_base") or ""),
-        "model": model,
-        "enabled": bool(provider.get("enabled", True)),
-        "managed": managed,
-        "text_model": text_model,
-        "text_configured": role_available(provider, translation=True),
-        "configured": role_available(provider),
-        "has_api_key": bool(api_key),
-        "custom_models": [] if managed else _normalize_custom_models(
-            provider.get("custom_models"), model, text_model
-        ),
-    }
-
-
 def vision_config_summary(
     path: Path = DEFAULT_VISION_CONFIG_PATH,
 ) -> Dict[str, object]:
     data = read_vision_config_data(path)
-    providers = [
-        _provider_summary(item)
+    raw_providers = [
+        item
         for item in data.get("providers", [])
         if isinstance(item, dict) and item.get("id")
     ]
+    providers = [provider_summary(item) for item in raw_providers]
     configured_ids = [
         str(item["id"])
         for item in providers
@@ -129,12 +98,20 @@ def vision_config_summary(
     selected_provider_id = (
         saved_selected if saved_selected in configured_ids else default_provider_id
     )
+    fallback_provider_id, fallback_model = fallback_target(
+        raw_providers,
+        data.get("fallback_provider_id"),
+        data.get("fallback_model"),
+        selected_provider_id,
+    )
     return {
         "providers": providers,
         "default_provider_id": default_provider_id or None,
         "selected_provider_id": selected_provider_id or None,
+        "fallback_provider_id": fallback_provider_id or None,
+        "fallback_model": fallback_model,
         "auto_fallback_from_mineru": bool(
-            data.get("auto_fallback_from_mineru") and default_provider_id
+            data.get("auto_fallback_from_mineru") and fallback_provider_id
         ),
         "has_configured_provider": bool(configured_ids),
     }
@@ -149,19 +126,6 @@ def _validated_provider_id(value: object, *, allow_empty: bool = False) -> str:
     return provider_id
 
 
-def _eligible_provider_ids(providers: object) -> list[str]:
-    if not isinstance(providers, list):
-        return []
-    return [
-        str(item.get("id")).strip()
-        for item in providers
-        if isinstance(item, dict)
-        and str(item.get("id") or "").strip()
-        and item.get("enabled", True)
-        and role_available(item)
-    ]
-
-
 def save_vision_provider(
     updates: Mapping[str, object],
     path: Path = DEFAULT_VISION_CONFIG_PATH,
@@ -172,7 +136,7 @@ def save_vision_provider(
         for item in data.get("providers", [])
         if isinstance(item, dict) and item.get("id")
     ]
-    previously_eligible_ids = _eligible_provider_ids(providers)
+    previously_eligible_ids = eligible_provider_ids(providers)
     requested_id = _validated_provider_id(updates.get("id"), allow_empty=True)
     provider_id = requested_id or f"provider-{uuid.uuid4().hex[:12]}"
     existing = next(
@@ -190,7 +154,7 @@ def save_vision_provider(
     managed = existing.get("managed") == "magpie"
     defaults = existing if managed else {}
     name = str(updates.get("name", defaults.get("name")) or "").strip()
-    model = str(updates.get("model", defaults.get("model")) or "").strip()
+    model = str(updates.get("model", existing.get("model", "")) or "").strip()
     api_key = str(updates.get("api_key") or "").strip()
     if not name or len(name) > 80:
         raise VisionAPIError("请填写 1–80 个字符的显示名称（会根据 API 地址自动生成，也可以自己修改）。")
@@ -199,8 +163,51 @@ def save_vision_provider(
         raise VisionAPIError("翻译模型名称无效。")
     if len(model) > 160 or (model and not model.isprintable()):
         raise VisionAPIError("视觉模型名称无效。")
-    if not managed and not model and not text_model:
-        raise VisionAPIError("请至少填写视觉解析模型或文本翻译模型。")
+    if "model_mode" in updates and str(updates.get("model_mode") or "").strip().lower() not in {"picked", "all"}:
+        raise VisionAPIError("模型供应模式无效。")
+    model_mode = normalize_model_mode(
+        updates.get("model_mode", existing.get("model_mode", "picked"))
+    )
+    if "enabled_models" in updates and not isinstance(updates.get("enabled_models"), list):
+        raise VisionAPIError("已启用模型列表无效。")
+    if "catalog_models" in updates and not isinstance(updates.get("catalog_models"), list):
+        raise VisionAPIError("候选模型目录无效。")
+    raw_enabled_models = (
+        updates["enabled_models"]
+        if "enabled_models" in updates
+        else existing.get("enabled_models")
+    )
+    enabled_models = (
+        normalize_custom_models(raw_enabled_models)
+        if isinstance(raw_enabled_models, list)
+        else None
+    )
+    catalog_models = normalize_custom_models(
+        updates["catalog_models"]
+        if "catalog_models" in updates
+        else existing.get("catalog_models", []),
+        limit=MAX_CATALOG_MODEL_COUNT,
+    )
+    model_names = (
+        normalize_model_names(updates["model_names"])
+        if "model_names" in updates
+        else normalize_model_names(existing.get("model_names"))
+    )
+    preset_id = (
+        normalize_short_id(updates.get("preset_id"))
+        if "preset_id" in updates
+        else normalize_short_id(existing.get("preset_id"))
+    )
+    region_id = (
+        normalize_short_id(updates.get("region_id"))
+        if "region_id" in updates
+        else normalize_short_id(existing.get("region_id"))
+    )
+    has_pool_models = bool(enabled_models) or (
+        model_mode == "all" and bool(catalog_models)
+    )
+    if not managed and not model and not text_model and not has_pool_models:
+        raise VisionAPIError("请至少勾选一个模型，或填写视觉解析模型或文本翻译模型。")
     if managed:
         # Existing bindings may have been revoked. Keep them during rename/toggle,
         # but a newly selected model must have a current grant for its role.
@@ -214,8 +221,14 @@ def save_vision_provider(
                 raise VisionAPIError(f"Magpie 未向 MEFinder 开放模型 {choice}。")
             if field == "model" and not catalog[choice]:
                 raise VisionAPIError(f"{choice} 不支持图像输入，不能用于 PDF 视觉解析。")
+        if enabled_models is not None and catalog:
+            old_enabled = set(normalize_custom_models(existing.get("enabled_models")))
+            for choice in enabled_models:
+                if choice not in old_enabled and choice not in catalog:
+                    raise VisionAPIError(f"Magpie 未向 MEFinder 开放模型 {choice}。")
         existing.pop("_discovered", None)
         existing.pop("custom_models", None)
+        existing.pop("catalog_models", None)
         data.pop("magpie_hidden", None)
     else:
         api_base = validated_url(updates.get("api_base"))
@@ -228,7 +241,8 @@ def save_vision_provider(
         existing.update(
             api_base=api_base,
             api_key=api_key,
-            custom_models=_normalize_custom_models(base_custom, model, text_model),
+            custom_models=normalize_custom_models(base_custom, model, text_model),
+            catalog_models=catalog_models,
         )
     existing.update(
         {
@@ -238,16 +252,42 @@ def save_vision_provider(
             "model": model,
             "text_model": text_model,
             "enabled": bool(updates.get("enabled", defaults.get("enabled", True))),
+            "model_mode": model_mode,
         }
     )
+    if enabled_models is not None:
+        existing["enabled_models"] = enabled_models
+    if model_names:
+        existing["model_names"] = model_names
+    else:
+        existing.pop("model_names", None)
+    if preset_id:
+        existing["preset_id"] = preset_id
+    else:
+        existing.pop("preset_id", None)
+    if region_id:
+        existing["region_id"] = region_id
+    else:
+        existing.pop("region_id", None)
 
     data["providers"] = providers
-    eligible_ids = _eligible_provider_ids(providers)
+    eligible_ids = eligible_provider_ids(providers)
     data["default_provider_id"] = eligible_ids[0] if eligible_ids else None
     saved_selected = str(data.get("selected_provider_id") or "").strip()
     if saved_selected and saved_selected not in eligible_ids:
         data.pop("selected_provider_id", None)
-    if not eligible_ids or not previously_eligible_ids:
+    fallback_id, _ = fallback_target(
+        providers,
+        data.get("fallback_provider_id"),
+        data.get("fallback_model"),
+        str(data.get("selected_provider_id") or data.get("default_provider_id") or ""),
+    )
+    if str(data.get("fallback_provider_id") or "").strip() and not fallback_id:
+        data.pop("fallback_provider_id", None)
+        data.pop("fallback_model", None)
+    if not fallback_id or (not eligible_ids and not str(data.get("fallback_provider_id") or "").strip()):
+        data["auto_fallback_from_mineru"] = False
+    elif not previously_eligible_ids and not str(data.get("fallback_provider_id") or "").strip():
         data["auto_fallback_from_mineru"] = False
     write_registry(Path(path), data)
     return vision_config_summary(Path(path))
@@ -270,12 +310,21 @@ def delete_vision_provider(
             if row.get("_bridge_revision"):
                 data["magpie_hidden"] = row["_bridge_revision"]
     data["providers"] = providers
-    eligible_ids = _eligible_provider_ids(providers)
+    eligible_ids = eligible_provider_ids(providers)
     data["default_provider_id"] = eligible_ids[0] if eligible_ids else None
     saved_selected = str(data.get("selected_provider_id") or "").strip()
     if saved_selected and saved_selected not in eligible_ids:
         data.pop("selected_provider_id", None)
-    if not eligible_ids:
+    if str(data.get("fallback_provider_id") or "").strip() == provider_id:
+        data.pop("fallback_provider_id", None)
+        data.pop("fallback_model", None)
+    fallback_id, _ = fallback_target(
+        providers,
+        data.get("fallback_provider_id"),
+        data.get("fallback_model"),
+        str(data.get("selected_provider_id") or data.get("default_provider_id") or ""),
+    )
+    if not fallback_id:
         data["auto_fallback_from_mineru"] = False
     write_registry(Path(path), data)
     return vision_config_summary(Path(path))
@@ -291,12 +340,15 @@ def save_vision_policy(
         if not isinstance(raw_auto_fallback, bool):
             raise VisionAPIError("自动切换设置必须是布尔值。")
         auto_fallback = raw_auto_fallback
-    elif "provider_id" in updates:
+    elif "provider_id" in updates or "fallback_provider_id" in updates or "fallback_model" in updates:
         auto_fallback = bool(data.get("auto_fallback_from_mineru"))
     else:
         raise VisionAPIError("自动切换设置必须是布尔值。")
 
-    provider_ids = _eligible_provider_ids(data.get("providers"))
+    providers = [
+        item for item in data.get("providers", []) if isinstance(item, dict) and item.get("id")
+    ]
+    provider_ids = eligible_provider_ids(providers)
     provider_id = provider_ids[0] if provider_ids else ""
     if "provider_id" in updates:
         requested = str(updates.get("provider_id") or "").strip()
@@ -311,10 +363,37 @@ def save_vision_policy(
         saved_selected = str(data.get("selected_provider_id") or "").strip()
         if saved_selected and saved_selected not in provider_ids:
             data.pop("selected_provider_id", None)
-    if auto_fallback and not provider_id:
+
+    if "fallback_provider_id" in updates or "fallback_model" in updates:
+        fb_req = str(updates.get("fallback_provider_id", data.get("fallback_provider_id") or "") or "").strip()
+        fb_model = str(updates.get("fallback_model", "") or "").strip()
+        if len(fb_model) > 160 or (fb_model and not fb_model.isprintable()):
+            raise VisionAPIError("兜底模型名称无效。")
+        if fb_req:
+            _validated_provider_id(fb_req)
+            row = next((r for r in providers if str(r.get("id") or "") == fb_req), None)
+            chosen_model = fb_model or str((row or {}).get("model") or "").strip()
+            if row is None or not row.get("enabled", True) or not role_available(row, model_override=chosen_model or None):
+                raise VisionAPIError("所选兜底接口不可用或未配置有效模型。")
+            data["fallback_provider_id"] = fb_req
+            if fb_model:
+                data["fallback_model"] = fb_model
+            else:
+                data.pop("fallback_model", None)
+        else:
+            data.pop("fallback_provider_id", None)
+            data.pop("fallback_model", None)
+
+    fallback_id, _ = fallback_target(
+        providers,
+        data.get("fallback_provider_id"),
+        data.get("fallback_model"),
+        str(data.get("selected_provider_id") or provider_id or ""),
+    )
+    if auto_fallback and not fallback_id:
         raise VisionAPIError("开启自动切换前，请先添加并启用一个解析接口。")
     data["default_provider_id"] = provider_id or None
-    data["auto_fallback_from_mineru"] = bool(auto_fallback and provider_id)
+    data["auto_fallback_from_mineru"] = bool(auto_fallback and fallback_id)
     write_registry(Path(path), data)
     return vision_config_summary(Path(path))
 
@@ -329,7 +408,7 @@ def load_vision_provider(
         item for item in data.get("providers", []) if isinstance(item, dict)
     ]
     if not requested:
-        eligible_ids = _eligible_provider_ids(providers)
+        eligible_ids = eligible_provider_ids(providers)
         saved_selected = str(data.get("selected_provider_id") or "").strip()
         requested = (
             saved_selected
@@ -369,6 +448,22 @@ def default_fallback_provider(
     data = read_vision_config_data(path)
     if not data.get("auto_fallback_from_mineru"):
         return None
+    providers = [
+        item for item in data.get("providers", []) if isinstance(item, dict) and item.get("id")
+    ]
+    eligible_ids = eligible_provider_ids(providers)
+    default_id = str(data.get("selected_provider_id") or (eligible_ids[0] if eligible_ids else "")).strip()
+    fb_pid, fb_model = fallback_target(
+        providers,
+        data.get("fallback_provider_id"),
+        data.get("fallback_model"),
+        default_id,
+    )
+    if fb_pid:
+        try:
+            return bound_provider(path, fb_pid, model_override=fb_model or None)
+        except VisionAPIError:
+            pass
     try:
         return load_vision_provider(None, path)
     except VisionAPIError:

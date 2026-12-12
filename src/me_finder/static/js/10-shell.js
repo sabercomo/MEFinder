@@ -255,6 +255,7 @@
       if (!settingsStore.preferencesLoaded) loadPreferences();
       if (!parserStore.mineruConfigLoaded) global.MEFinder.parserRuntime.loadMineruConfig();
       if (!parserStore.visionConfigLoaded) global.MEFinder.visionProviders.load();
+      if (!parserStore.localOCRConfig && typeof global.loadLocalOCRConfig === 'function') global.loadLocalOCRConfig();
       if (!settingsStore.dataLocationLoaded) loadDataLocation();
     }
   }

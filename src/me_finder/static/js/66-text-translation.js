@@ -239,7 +239,7 @@
     if (saved && ['enabled', 'mode', 'provider_id', 'api_base', 'model', 'target_lang', 'prompt', 'configured']
       .some(key => saved[key] !== config[key])) clearEntries();
     saved = config;
-    global.MEFinder.visionProviders?.syncTranslationBadge();
+    global.MEFinder.visionProviders?.renderActiveChain();
     byId('enabled').checked = config.enabled;
     byId('enabled-label').textContent = config.enabled ? '开启' : '关闭';
     form.hidden = !config.enabled;
@@ -521,7 +521,6 @@
     attach,
     load,
     renderCurrentProvider,
-    currentProvider: () => saved?.enabled && saved.configured ? saved.provider_id : '',
     binding: () => saved && {mode: saved.mode, id: saved.provider_id, configured: saved.configured},
     summary: () => saved ? {
       enabled: !!saved.enabled,

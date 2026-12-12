@@ -454,7 +454,7 @@ class SearchControlsAndViewsTests(unittest.TestCase):
     def test_optional_vision_api_and_mineru_fallback_are_wired(self) -> None:
         chain_card = HTML.index('id="active-chain-card"')
         mineru_section = HTML.index('<span class="settings-section-title" id="mineru-block-title">MinerU 云解析</span>')
-        vision_section = HTML.index('<span class="settings-section-title" id="custom-api-block-title">OpenAI 兼容接口</span>')
+        vision_section = HTML.index('<span class="settings-section-title" id="custom-api-block-title">模型服务商</span>')
         self.assertLess(chain_card, mineru_section)
         self.assertLess(mineru_section, vision_section)
         self.assertIn('id="import-vision-provider"', HTML)
@@ -464,7 +464,7 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("function renderActiveChain()", HTML)
         self.assertIn("function retryImportWithVision(id)", HTML)
         self.assertIn("function visionRetryProviderFor(q)", HTML)
-        self.assertIn("var provider = host.retryProvider(Object.assign({}, q));", HTML)
+        self.assertIn("var retryProvider = visionRetryProviderFor(q);", HTML)
         self.assertIn("function filterImportVisionProviders(value)", HTML)
         self.assertIn("function importVisionSearchKeydown(event)", HTML)
         self.assertIn("function positionImportVisionMenu()", HTML)
@@ -555,9 +555,10 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("managed.eta_seconds", HTML)
         self.assertIn("正在检测网速…", HTML)
         self.assertIn("'预计剩余约 '", HTML)
-        self.assertIn("导入 PDF 时保持「自动选择」即可", HTML)
-        self.assertIn("日文扫描件优先走日文 OCR，古籍优先走古籍 OCR", HTML)
-        self.assertIn("本地识别失败会自动改用 MinerU 完成", HTML)
+        lang_card = HTML[HTML.index('id="local-ocr-lang-card"'):HTML.index('id="local-layout-engine-card"')]
+        self.assertIn("启用任一语种 OCR 后，「解析接口」会自动将其设为自动流程的第 2 步（本地优先）。", lang_card)
+        self.assertIn("查看解析流程 →", lang_card)
+        self.assertNotIn("自动导入保持「自动选择」即可", lang_card)
         local_ocr_loader = HTML[
             HTML.index("async function loadLocalOCRConfig()"):
             HTML.index("function localOCRPaths(fields)")
@@ -571,12 +572,13 @@ class SearchControlsAndViewsTests(unittest.TestCase):
             HTML.count('class="settings-control settings-actions settings-save-row"'),
             2,
         )
-        # 通用本地模型保留独立的卡内保存条；MinerU 账号与解析接口改用统一居中弹窗。
+        # 通用本地模型设置页已并入「模型服务商」的本机网格，不再单独占卡内保存条。
         local_settings = HTML[
             HTML.index('id="local-ocr-settings"'):
             HTML.index('id="statistics-settings"')
         ]
-        self.assertEqual(local_settings.count('class="settings-editor-actions"'), 1)
+        self.assertNotIn('id="general-model-settings"', local_settings)
+        self.assertNotIn('id="general-model-save"', HTML)
         self.assertIn(".settings-save-row > .action-btn.primary", HTML)
         self.assertIn(".settings-editor-actions > .action-btn.primary", HTML)
         self.assertIn('"/api/local-ocr"', WEB_SOURCE)
@@ -608,7 +610,9 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertNotIn('data-target="mineru-api-settings"', HTML)
         self.assertNotIn('data-target="vision-api-settings"', HTML)
         self.assertIn("function showSettingsCategory(sectionId)", HTML)
-        self.assertIn("'chain-row'", HTML)
+        self.assertIn("'自动解析流程与用途'", HTML)
+        self.assertIn("function renderActiveChain()", HTML)
+        self.assertIn('id="consumer-pop-root"', HTML)
         self.assertIn("actionChange: 'toggleHeroFallback'", HTML)
         self.assertIn("function setVisionAutoFallback(enabled)", HTML)
         self.assertNotIn('id="vision-default-provider"', HTML)
@@ -623,16 +627,25 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("toggle.checked = previous;", policy_script)
 
     def test_vision_models_can_be_discovered_or_entered_manually(self) -> None:
-        self.assertIn("id: 'vision-model'", HTML)
-        self.assertIn("id: 'vision-model-pop'", HTML)
         self.assertIn("id: 'vision-model-refresh'", HTML)
-        self.assertIn("id: 'vision-text-options'", HTML)
-        self.assertIn("id: 'vision-fetch-text'", HTML)
-        self.assertIn("data: {modelRole: 'vision'}", HTML)
-        self.assertIn("data: {modelRole: 'translation'}", HTML)
-        self.assertIn("id: 'role-vision-enabled'", HTML)
-        self.assertIn("id: 'role-translation-enabled'", HTML)
         self.assertIn("function buildPickList(cfg)", HTML)
+        # 目录是设置页的一部分，「添加服务商」只跳到页内搜索。
+        self.assertIn('id="addSheet" aria-labelledby="catalog-title"', HTML)
+        self.assertNotIn('id="catalog-backdrop"', HTML)
+        self.assertIn("openCatalog: focusProviderCatalog", HTML)
+        # 0.6.9 模型池：候选模型以勾选芯片呈现，可筛选、全选并手动补充模型 ID。
+        self.assertIn("'models-filter'", HTML)
+        self.assertIn("'mchip pick'", HTML)
+        self.assertIn("'全部提供'", HTML)
+        self.assertIn("'添加模型 ID'", HTML)
+        self.assertNotIn("id: 'vision-model'", HTML)
+        self.assertNotIn("id: 'vision-model-pop'", HTML)
+        self.assertNotIn("id: 'vision-text-options'", HTML)
+        self.assertNotIn("id: 'vision-fetch-text'", HTML)
+        self.assertNotIn("data: {modelRole: 'vision'}", HTML)
+        self.assertNotIn("data: {modelRole: 'translation'}", HTML)
+        self.assertNotIn("id: 'role-vision-enabled'", HTML)
+        self.assertNotIn("id: 'role-translation-enabled'", HTML)
         self.assertNotIn('id="use-vision"', HTML)
         self.assertNotIn('id="use-translation"', HTML)
         self.assertNotIn('id="vision-provider-enabled"', HTML)

@@ -720,6 +720,23 @@ class ParserSettingsControllerTests(unittest.TestCase):
         self.assertEqual(payload, {"ok": True, "latency_ms": 15})
         draft_probe.assert_called_once()
 
+        # Editing a saved provider still probes the unsaved draft fields.
+        with patch(
+            "src.me_finder.parser_settings_controller.test_vision_provider_draft",
+            return_value={"ok": True, "latency_ms": 15},
+        ) as draft_probe_again:
+            status, payload = controller.test_vision_provider({
+                "provider_id": "saved-id",
+                "provider": {
+                    "name": "Draft",
+                    "api_base": "http://127.0.0.1:8000/v1",
+                    "text_model": "draft-text-model",
+                },
+            })
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True, "latency_ms": 15})
+        draft_probe_again.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

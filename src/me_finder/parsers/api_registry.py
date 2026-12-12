@@ -64,9 +64,9 @@ def magpie_connection() -> dict:
         return {}
 
 
-def role_available(row: Mapping, *, translation: bool = False) -> bool:
+def role_available(row: Mapping, *, translation: bool = False, model_override: str | None = None) -> bool:
     """A revoked managed model keeps its binding but cannot be invoked."""
-    model = row.get("text_model" if translation else "model")
+    model = model_override if model_override is not None else row.get("text_model" if translation else "model")
     if not model or not row.get("api_base") or not credential_ready(row.get("api_base"), row.get("api_key")):
         return False
     if row.get("managed") != "magpie":
@@ -127,14 +127,20 @@ def write_registry(path: Path, data: dict) -> None:
     private_json(path, {**data, "providers": rows})
 
 
-def bound_provider(path: Path, provider_id: str, *, translation: bool = False) -> VisionProviderConfig:
+def bound_provider(
+    path: Path,
+    provider_id: str,
+    *,
+    translation: bool = False,
+    model_override: str | None = None,
+) -> VisionProviderConfig:
     """Resolve a single enabled role. Never fall back to another role or endpoint."""
     row = next((r for r in registry_data(path)["providers"] if r.get("id") == provider_id), None)
     if row is None or not row.get("enabled", True):
         raise VisionAPIError("所选接口已停用或已删除。")
-    model = row.get("text_model" if translation else "model")
+    model = model_override if model_override is not None else row.get("text_model" if translation else "model")
     base = row.get("api_base")
-    if not role_available(row, translation=translation):
+    if not role_available(row, translation=translation, model_override=model_override):
         raise VisionAPIError("所选接口尚未配置此用途。")
     return VisionProviderConfig(provider_id, str(row.get("name") or provider_id), validated_url(base),
                                 str(row.get("api_key") or ""), str(model),
