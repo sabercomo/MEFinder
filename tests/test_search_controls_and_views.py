@@ -555,9 +555,10 @@ class SearchControlsAndViewsTests(unittest.TestCase):
         self.assertIn("managed.eta_seconds", HTML)
         self.assertIn("正在检测网速…", HTML)
         self.assertIn("'预计剩余约 '", HTML)
-        self.assertIn("自动导入保持「自动选择」即可", HTML)
-        self.assertIn("日文扫描件优先走日文 OCR，古籍优先走古籍 OCR", HTML)
-        self.assertIn("本地识别失败会自动改用在线解析", HTML)
+        lang_card = HTML[HTML.index('id="local-ocr-lang-card"'):HTML.index('id="local-layout-engine-card"')]
+        self.assertIn("启用任一语种 OCR 后，「解析接口」会自动将其设为自动流程的第 2 步（本地优先）。", lang_card)
+        self.assertIn("查看解析流程 →", lang_card)
+        self.assertNotIn("自动导入保持「自动选择」即可", lang_card)
         local_ocr_loader = HTML[
             HTML.index("async function loadLocalOCRConfig()"):
             HTML.index("function localOCRPaths(fields)")

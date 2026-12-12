@@ -689,9 +689,9 @@ class BrowserRegressionTests(unittest.TestCase):
         self.navigate("设置")
         self.page.get_by_role("tab", name="本地引擎").click()
         panel = self.page.locator("#paddleocr-settings")
-        panel.get_by_text("未启用", exact=True).wait_for()
-        self.assertTrue(panel.locator(".managed-mineru-profile").is_visible())
+        panel.locator("#paddleocr-status").get_by_text("未安装", exact=True).wait_for()
         panel.get_by_text("高级：连接自部署服务").click()
+        self.assertTrue(panel.locator(".managed-mineru-profile").is_hidden())
         panel.get_by_label("服务地址").fill("http://192.168.1.8:8080")
         panel.locator("label.ui-switch").click()
         self.assertTrue(panel.get_by_label("启用本地 PaddleOCR").is_checked())
@@ -706,11 +706,12 @@ class BrowserRegressionTests(unittest.TestCase):
         self.assertEqual(saved.value.json()["pdf_parse_mode"], "paddleocr-local")
         self.navigate("设置")
         self.page.get_by_role("tab", name="本地引擎").click()
-        if panel.locator("details").get_attribute("open") is None:
+        advanced = panel.locator("details.mineru-local-advanced")
+        if advanced.get_attribute("open") is None:
             panel.get_by_text("高级：连接自部署服务").click()
         panel.locator("label.ui-switch").click()
         panel.get_by_role("button", name="保存设置").click()
-        panel.get_by_text("未启用", exact=True).wait_for()
+        panel.locator("#paddleocr-status").get_by_text("未启用", exact=True).wait_for()
         self.navigate("文献导入")
         self.assertTrue(option.locator("input").is_disabled())
         self.assertTrue(option.locator("input").is_checked(), "must not silently fall back to online OCR")
@@ -1899,12 +1900,75 @@ class BrowserRegressionTests(unittest.TestCase):
         page.get_by_role("tab", name="本地引擎", exact=True).click()
         page.get_by_text("语种专项 OCR", exact=True).wait_for()
         page.get_by_text("离线版面引擎", exact=True).wait_for()
+        page.get_by_text("已启用 0 个本地引擎", exact=True).wait_for()
         self.assertTrue(page.locator("#local-engines-nav-count").is_hidden())
         # 「通用本地模型」不再单独占设置页；旧配置仍由导入页选项承接。
         self.assertEqual(page.locator("#general-model-settings").count(), 0)
         self.assertEqual(page.locator("#general-source-trigger").count(), 0)
         self.navigate("文献导入")
         self.assertEqual(page.locator("#general-model-parse-option").count(), 1)
+
+    def test_local_engine_cards_match_reference_and_keep_actions_separate(self) -> None:
+        page = self.page
+        self.navigate("设置")
+        page.get_by_role("tab", name="本地引擎", exact=True).click()
+        lang = page.locator("#local-ocr-lang-card")
+        manual = page.locator("#local-layout-engine-card")
+        page.get_by_text("已启用 0 个本地引擎", exact=True).wait_for()
+        self.assertEqual(lang.locator(".local-engine-title .tier-badge.is-free").all_text_contents(),
+                         ["启用后优先", "启用后优先"])
+        self.assertEqual(lang.locator(".local-ocr-head-actions button.primary svg").count(), 2)
+        a, b = lang.bounding_box(), manual.bounding_box()
+        self.assertAlmostEqual(b["y"] - a["y"] - a["height"], 18, delta=1)
+        icon = lang.locator(".local-engine-icon").first.bounding_box()
+        title = lang.get_by_text("语种专项 OCR", exact=True).bounding_box()
+        self.assertEqual(icon["x"], title["x"])
+        foot = lang.locator(".card-foot-left").bounding_box()
+        link = lang.get_by_role("button", name="查看解析流程 →").bounding_box()
+        self.assertGreaterEqual(link["x"], foot["x"] + foot["width"])
+        self.assertLess(abs((link["y"] + link["height"] / 2) - (foot["y"] + foot["height"] / 2)), 2)
+
+        for engine in ("mineru-local", "paddleocr"):
+            row = manual.locator(f"#{engine}-settings")
+            install = row.get_by_role("button", name="安装", exact=True)
+            runtime = row.locator(f"#{engine}-runtime")
+            service = row.locator("details.mineru-local-advanced")
+            self.assertLess(install.bounding_box()["width"], 100)
+            install.click()
+            self.assertTrue(runtime.is_visible())
+            self.assertIsNone(service.get_attribute("open"))
+            self.assertEqual(install.get_attribute("aria-expanded"), "true")
+            install.click()
+            self.assertTrue(runtime.is_hidden())
+            row.get_by_text("高级：连接自部署服务").click()
+            self.assertTrue(row.get_by_label("服务地址").is_visible())
+            self.assertTrue(runtime.is_hidden())
+            row.get_by_text("高级：连接自部署服务").click()
+
+        page.set_viewport_size({"width": 375, "height": 812})
+        self.wait_until(lambda: lang.evaluate("node => node.clientWidth > 300"),
+                        "settings viewport finishes switching to narrow layout")
+        self.assertTrue(manual.evaluate("node => node.scrollWidth <= node.clientWidth + 1"))
+        self.assertTrue(lang.evaluate("node => node.scrollWidth <= node.clientWidth + 1"))
+        lang.get_by_role("button", name="查看解析流程 →").click()
+        page.locator("#active-chain-card").wait_for()
+
+    def test_local_engine_header_and_sidebar_share_enabled_count(self) -> None:
+        url = self.base_url + "/api/mineru-local"
+        page = self.page
+        self.assertTrue(page.request.post(url, data={
+            "endpoint": "http://127.0.0.1:9", "backend": "pipeline", "enabled": True,
+        }).ok)
+        self.addCleanup(lambda: page.request.post(url, data={
+            "endpoint": "", "backend": "pipeline", "enabled": False,
+        }))
+        page.reload(wait_until="networkidle")
+        page.locator('[data-page="settings"]').first.click()
+        page.locator("#settings-search").wait_for()
+        page.locator('button[data-target="local-ocr-settings"]').click()
+        page.get_by_text("已启用 1 个本地引擎", exact=True).wait_for()
+        self.assertEqual(page.locator("#local-engines-nav-count").inner_text(), "1")
+        self.assertTrue(page.locator("#local-engines-nav-count").is_visible())
 
     def test_disconnected_agent_can_be_renamed_and_toggled_in_settings(self) -> None:
         bridge = self.fixture.db.parent / "bridge.json"

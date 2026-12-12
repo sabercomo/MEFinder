@@ -30,8 +30,12 @@
   function render(data) {
     busy = data.busy;
     available = data.enabled;
-    field('status').textContent = data.enabled ? '已启用' : '未启用';
+    parserStore.paddleOCREnabled = !!data.enabled;
+    global.MEFinder.syncLocalEnginesNav?.();
+    field('status').textContent = data.enabled ? '已启用' : data.busy ? labels[data.state]
+      : data.installed ? '已安装 · 未启用' : data.endpoint ? '未启用' : '未安装';
     field('status').classList.toggle('ready', !!data.enabled);
+    section.querySelector('[data-engine-action-label]').textContent = data.busy || data.installed ? '管理组件' : '安装';
     field('platform').textContent = data.supported ? '推荐 PP-StructureV3 · 支持纯 CPU' : '本机不支持托管安装，可连接自部署服务';
     field('state').textContent = data.supported ? labels[data.state] : '平台不支持';
     field('state').classList.toggle('ready', !!data.installed);

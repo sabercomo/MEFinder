@@ -1056,23 +1056,8 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
 .mineru-service-control .settings-input { flex: 1 1 auto; width: auto; min-width: 0; height: 36px; }
 .mineru-service-control .action-btn { flex: 0 0 auto; padding-inline: 12px; white-space: nowrap; }
 .mineru-account-management { margin-top: 22px; }
-/* Hallmark · component: MinerU deployment settings · genre: utilitarian · theme: existing MEFinder
+/* Hallmark · component: managed runtime controls · genre: utilitarian · theme: existing MEFinder
  * structure: flat settings ledger · pre-emit critique: P5 H5 E4 S5 R5 V4 */
-.mineru-local-settings {
-  margin-top: 24px;
-  border-top: 1px solid var(--divider);
-}
-.mineru-local-section-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  min-height: 68px;
-  padding: 20px 0 12px;
-}
-.mineru-local-summary-copy { display: grid; flex: 1; gap: 4px; min-width: 0; }
-.mineru-local-summary-copy strong { color: var(--text-primary); font-size: 16px; }
-.mineru-local-summary-copy small { color: var(--text-tertiary); font-size: 11px; line-height: 1.45; }
-.mineru-local-body { padding-bottom: 20px; }
 .managed-mineru {
   display: grid;
   gap: 0;
@@ -1105,22 +1090,6 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
 .managed-mineru-progress.indeterminate > span { animation: local-ocr-progress 1.2s ease-in-out infinite; }
 .managed-mineru-profile .settings-actions { flex: 0 0 auto; }
 .managed-mineru > .settings-hint { display: block; padding: 12px 0 18px; text-align: end; }
-.mineru-local-advanced { border-top: 1px solid var(--border-subtle); }
-.mineru-local-advanced > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 52px;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  list-style: none;
-  font-size: 11px;
-}
-.mineru-local-advanced > summary::-webkit-details-marker { display: none; }
-.mineru-local-advanced > summary span { flex: 1; }
-.mineru-local-advanced > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
-.mineru-local-advanced[open] > summary .settings-collapse-chevron { transform: rotate(180deg); }
-.mineru-local-advanced-body { padding-bottom: 20px; }
 .mineru-local-notice {
   display: flex;
   align-items: flex-start;
@@ -1135,64 +1104,160 @@ html[data-desktop-shell="macos"] .about-platform-browser { display: none; }
 }
 .mineru-local-notice svg { flex: 0 0 auto; width: 17px; height: 17px; margin-top: 1px; color: var(--accent); }
 .mineru-local-notice code { color: var(--text-primary); font-size: 10px; }
-/* 通用本地模型整体复用「自定义 API」的 .settings-editor 卡片 + .settings-editor-form
-   字段范式：浅色背景、标签左列、输入右列、底部带分隔线的操作条。 */
-.mineru-local-card { margin-top: 16px; }
-.mineru-local-card .action-btn:disabled { cursor: wait; opacity: .58; }
-.mineru-local-enable-control { display: flex; align-items: center; }
 @media (max-width: 760px) {
   .managed-mineru-heading { align-items: flex-start; flex-wrap: wrap; }
   .managed-mineru-heading > span:first-child { flex: 1 1 220px; }
   .managed-mineru-profile { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
   .managed-mineru-profile .settings-actions { grid-column: 1 / -1; width: 100%; justify-content: flex-start; }
 }
-/* 本地 OCR 组件：无外框分组（对齐 macOS 系统设置 / GitHub Settings 的主流做法）——
-   不套卡片、不套容器，每个组件直接成组，组间仅用一条发丝线分隔；输入框保留自身
-   边框即可，避免「框里再套框」。 */
-.local-ocr-component-list {
-  display: flex;
-  flex-direction: column;
-  margin-top: 8px;
-}
-.local-ocr-component {
-  padding: 22px 0;
-  border: 0;
-  border-top: 1px solid var(--border-subtle);
-  background: transparent;
-}
-.local-ocr-component:first-child { border-top: 0; }
-.local-ocr-component-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
-.local-ocr-component-head > span { display: grid; gap: 4px; }
-.local-ocr-component-head strong { color: var(--text-primary); font-size: 15px; font-weight: 500; }
-.local-ocr-component-head small { color: var(--text-secondary); font-size: 13.5px; line-height: 1.5; }
-.local-ocr-head-actions { display: flex; align-items: center; gap: 12px; }
-.local-ocr-install-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  margin-top: 18px;
-}
-.local-ocr-install-copy { flex: 1 1 auto; min-width: 0; color: var(--text-tertiary); font-size: 13px; line-height: 1.5; }
-.local-ocr-install-actions { flex: 0 0 auto; margin-top: 0; }
-.local-ocr-install-actions .action-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 36%, var(--border-subtle)); }
 .local-ocr-progress { overflow: hidden; height: 5px; margin-top: 8px; border-radius: var(--radius-pill); background: var(--surface-tertiary); }
 .local-ocr-progress > span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width .18s ease-out; }
 .local-ocr-progress.indeterminate > span { animation: local-ocr-progress 1.2s ease-in-out infinite; }
 @keyframes local-ocr-progress { from { transform: translateX(-120%); } to { transform: translateX(560%); } }
-.local-ocr-manual { margin-top: 16px; border-top: 1px solid var(--border-subtle); }
-.local-ocr-manual > summary { padding-top: 14px; color: var(--text-tertiary); cursor: pointer; font-size: 11px; }
-.local-ocr-manual > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
 .local-ocr-grid { margin-top: 16px; }
 .local-ocr-grid .settings-input { max-width: none; }
 .local-ocr-toggle-hint { margin: 6px 0 0; text-align: end; }
 .local-ocr-toggle-hint:empty { display: none; }
 .local-ocr-component .settings-hint.is-error { color: var(--danger); }
-@media (max-width: 760px) {
-  .local-ocr-component-head,
-  .local-ocr-install-row { align-items: stretch; flex-direction: column; }
-  .local-ocr-head-actions { justify-content: space-between; }
-  .local-ocr-install-actions { justify-content: flex-start; }
+/* Hallmark · component: local engine cards · genre: settings ledger · theme: existing MEFinder
+ * structure: reference card header, compact engine rows, optional disclosures
+ * pre-emit critique: P5 H5 E4 S5 R5 V4 */
+#local-ocr-body { display: grid; gap: 18px; }
+#local-ocr-settings > .settings-section-head { gap: 14px; margin-bottom: 20px; flex-wrap: wrap; }
+#local-ocr-settings > .settings-section-head .settings-section-heading-copy { gap: 5px; }
+#local-ocr-settings > .settings-section-head .settings-section-title { font-size: 20px; font-weight: 650; }
+#local-ocr-settings > .settings-section-head .settings-section-note { font-size: 12.5px; max-width: 66ch; }
+.local-engine-card { --engine-inset: 18px; }
+.local-engine-card .section-card-head { padding: 13px var(--engine-inset); }
+.local-engine-card .section-card-head-copy .settings-section-title { font-size: 13.5px; }
+.local-engine-card .section-card-head-copy .settings-section-note {
+  color: var(--text-secondary);
+  flex: 0 1 auto;
+  overflow: visible;
+  white-space: normal;
+}
+.local-engine-card .note-strip,
+.local-engine-card .card-foot { padding: 10px var(--engine-inset); }
+.local-engine-card .card-foot { flex-wrap: nowrap; }
+.local-engine-card .card-foot-left { flex: 1 1 auto; align-items: baseline; flex-wrap: nowrap; }
+.local-engine-card .card-foot-left svg {
+  width: 14px;
+  height: 14px;
+  align-self: flex-start;
+  margin-top: 2px;
+  flex: none;
+}
+.local-engine-card .card-foot .action-btn { flex: none; height: auto; min-height: 0; padding: 2px 4px; line-height: 1.5; }
+.local-ocr-component,
+.mineru-local-settings { border-top: 1px solid var(--border-subtle); }
+.local-ocr-component:first-child,
+.mineru-local-settings:first-of-type { border-top: 0; }
+.local-engine-row-head {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 11px;
+  padding: 14px var(--engine-inset);
+}
+.local-engine-icon {
+  display: grid;
+  align-self: start;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 650;
+}
+.local-engine-icon--engine {
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-secondary);
+  color: var(--text-secondary);
+}
+.local-engine-copy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; }
+.local-engine-title { display: flex; align-items: center; gap: 4px 7px; flex-wrap: wrap; min-width: 0; }
+.local-engine-title strong { color: var(--text-primary); font-size: 13.5px; font-weight: 600; }
+.local-engine-copy > small { color: var(--text-secondary); font-size: 11.5px; line-height: 1.5; }
+.local-ocr-inline-hint { color: var(--text-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.local-ocr-inline-hint:empty { display: none; }
+.local-engine-title .settings-status {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  max-width: 100%;
+  flex-shrink: 1;
+  overflow-wrap: anywhere;
+}
+.local-engine-title .settings-status::before { content: ""; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; flex: none; }
+.local-engine-title .settings-status.ready { color: var(--success); }
+.local-engine-title .settings-status.error { color: var(--danger); }
+.local-engine-card .tier-badge:not(.is-free) { background: var(--surface-secondary); color: var(--text-secondary); border-color: var(--border-subtle); }
+#local-ocr-status { align-self: flex-start; margin-top: 0; min-height: 26px; padding: 0 10px; border: 1px solid var(--border-default); background: var(--surface-primary); font-size: 11.5px; }
+.local-engine-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.local-engine-row-head:has(details[open]) .local-engine-actions { align-self: start; }
+.local-engine-card .action-btn.sm { height: 28px; min-height: 28px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+.local-engine-card .local-engine-button { gap: 5px; }
+.local-engine-card .local-engine-button svg { width: 14px; height: 14px; flex: none; }
+.local-engine-card .local-ocr-toggle-hint:not(:empty) { margin: 0 var(--engine-inset) 10px; }
+.local-ocr-manual,
+.mineru-local-advanced { margin-top: 4px; }
+.local-ocr-manual > summary,
+.mineru-local-advanced > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.local-ocr-manual > summary::-webkit-details-marker,
+.mineru-local-advanced > summary::-webkit-details-marker { display: none; }
+.local-ocr-manual > summary::before,
+.mineru-local-advanced > summary::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+  margin-right: 3px;
+  flex: none;
+}
+.local-ocr-manual[open] > summary::before,
+.mineru-local-advanced[open] > summary::before { transform: rotate(135deg); }
+.local-ocr-manual > summary:focus-visible,
+.mineru-local-advanced > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
+.mineru-local-advanced-body { margin-top: 8px; }
+.local-engine-runtime { padding: 14px var(--engine-inset) 0; border-top: 1px solid var(--border-subtle); }
+.local-engine-card .mineru-local-notice { overflow-wrap: anywhere; }
+@container (max-width: 680px) {
+  .local-engine-card .settings-grid { grid-template-columns: minmax(0, 1fr); }
+  .local-engine-card .settings-grid > .settings-label { text-align: start; padding-top: 0; }
+  .local-engine-card .settings-grid > .settings-label:empty { display: none; }
+}
+@container (max-width: 540px) {
+  .local-engine-card { --engine-inset: 14px; }
+  .local-engine-row-head { grid-template-columns: 32px minmax(0, 1fr); row-gap: 10px; }
+  .local-engine-actions { grid-column: 2; }
+  .local-engine-card .card-foot { flex-wrap: wrap; justify-content: flex-end; }
+  .local-engine-card .card-foot-left { flex-basis: 100%; }
+  .local-engine-runtime .managed-mineru-heading { flex-wrap: wrap; }
+  .local-engine-runtime .managed-mineru-profile { grid-template-columns: minmax(0, 1fr); }
+  .local-engine-runtime .managed-mineru-profile .settings-status { margin-left: 0; justify-self: start; }
+}
+@media (pointer: coarse) {
+  .local-engine-card .action-btn.sm { min-height: 44px; }
+}
+@media (max-width: 600px) {
+  #local-ocr-settings > .settings-section-head .settings-section-heading-copy { flex-basis: 100%; }
 }
 #bib-completion-settings .auto-match-setting { width: 100%; max-width: none; }
 /* Lightweight account switcher (chips) + a plain settings form — replaces the

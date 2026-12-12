@@ -114,7 +114,8 @@ const parserStore = {
   localOCRPollTimer: null,
   managedMineruPollTimer: null,
   managedMineruWasBusy: false,
-  mineruLocalConfig: {}
+  mineruLocalConfig: {},
+  paddleOCREnabled: false
 };
 // Per-provider live connectivity, keyed by id: {sig, ok}. Kept in memory only —
 // a reload resets the connection status to “连接未检测”, independent of saved bindings.
