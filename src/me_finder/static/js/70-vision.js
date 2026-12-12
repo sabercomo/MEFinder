@@ -29,8 +29,10 @@
   }
   function localOCREngineFields(providerId) {
     var prefix = providerId === 'ndlocr-lite' ? 'local-ocr-modern' : 'local-ocr-ancient';
+    var section = document.querySelector('[data-local-ocr-engine="' + providerId + '"]');
     return {
-      section: document.querySelector('[data-local-ocr-engine="' + providerId + '"]'),
+      section: section,
+      manual: section ? section.querySelector('details.local-ocr-manual') : null,
       enabled: document.getElementById(prefix + '-enabled'),
       python: document.getElementById(prefix + '-python'),
       script: document.getElementById(prefix + '-script'),
@@ -89,6 +91,7 @@
           detail += (detail ? ' · ' : '') + '预计时间：正在估算…';
         }
         fields.installHint.textContent = detail || (installed ? '运行时和模型都装在 MEFinder 组件目录，不改动系统 Python 环境' : '安装时会一并下载模型，首次耗时取决于网络');
+        fields.installHint.hidden = !busy && !managed.error;
       }
       if (fields.progress) {
         fields.progress.hidden = !busy;
@@ -99,8 +102,8 @@
       if (fields.install) {
         fields.install.hidden = (installed && !managed.update_available) || busy;
         fields.install.disabled = !installer.supported;
-        fields.install.textContent = managed.update_available ? '更新组件'
-          : (!installed && managed.error) ? '重试安装' : '下载安装';
+        (fields.install.querySelector?.('[data-install-label]') || fields.install).textContent = managed.update_available ? '更新组件'
+          : (!installed && managed.error) ? '重试安装' : '安装';
         fields.install.onclick = function() {
           manageLocalOCRComponent(engine.provider_id, managed.update_available ? 'update' : 'install', fields.install);
         };
@@ -118,7 +121,9 @@
         fields.installHint.textContent = fields.enabled && fields.enabled.checked
           ? '导入图像型 PDF 时按文献语言自动使用，全程在本机运行'
           : '已安装，启用后可用于导入识别';
+        fields.installHint.hidden = true;
       }
+      if (fields.manual) fields.manual.hidden = installer.supported && !installed && !engine.configured;
       if (fields.python) fields.python.disabled = busy;
       if (fields.script) fields.script.disabled = busy;
       fields.savePaths.disabled = busy;
@@ -160,6 +165,7 @@
       });
       var enabledLabel = fields.enabled ? fields.enabled.closest('.ui-switch') : null;
       if (enabledLabel) enabledLabel.hidden = true;
+      if (fields.manual) fields.manual.hidden = true;
       fields.savePaths.disabled = true;
     });
     global.MEFinder.visionProviders?.renderActiveChain?.();
@@ -185,30 +191,29 @@
       syncLocalOCRPath(fields.script, engine.script_path || '', submitted.script_path);
     });
     renderLocalOCRInstaller(config);
-    var available = (config.engines || []).filter(function(engine) {
-      return engine.enabled && engine.configured;
-    }).length;
-    var status = document.getElementById('local-ocr-status');
-    if (status) {
-      status.className = 'settings-status ' + (available ? 'ready' : 'warning');
-      status.textContent = available ? '可用 ' + available + ' 个组件' : '尚未启用';
-    }
     syncLocalEnginesNav();
     global.MEFinder.visionProviders?.renderActiveChain?.();
   }
 
-  // 侧栏「本地引擎」旁的计数：已启用的本机引擎数（语种 OCR + 本地 MinerU）。
+  // 侧栏计数与页头使用同一个口径：语种 OCR、本地 MinerU、本地 PaddleOCR 中已启用的数量。
   function syncLocalEnginesNav() {
     var badge = document.getElementById('local-engines-nav-count');
-    if (!badge) return;
+    var status = document.getElementById('local-ocr-status');
     var count = 0;
     var config = parserStore.localOCRConfig;
     ((config && config.engines) || []).forEach(function(engine) {
       if (engine.enabled && engine.configured) count += 1;
     });
     if (parserStore.mineruLocalConfig && parserStore.mineruLocalConfig.enabled) count += 1;
-    badge.textContent = String(count);
-    badge.hidden = count === 0;
+    if (parserStore.paddleOCREnabled) count += 1;
+    if (badge) {
+      badge.textContent = String(count);
+      badge.hidden = count === 0;
+    }
+    if (status && config) {
+      status.className = 'settings-status ' + (count ? 'ready' : '');
+      status.textContent = '已启用 ' + count + ' 个本地引擎';
+    }
   }
 
   async function loadLocalOCRConfig() {
@@ -419,7 +424,10 @@
   }
 
   function managedMineruSummaryLabel(config, runtime) {
-    if (!config.managed) return config.enabled ? '自部署已配置' : '';
+    if (!config.managed) {
+      if (config.enabled) return '自部署已配置';
+      return runtime?.profiles?.some(profile => profile.installed) ? '已安装 · 未启用' : '';
+    }
     if (managedMineruMissingHere(config, runtime)) return '本机未安装';
     var service = (runtime || {}).service || {};
     if (!service.running) return '已配置，未启动';
@@ -432,13 +440,15 @@
   function renderManagedMineru(runtime) {
     managedMineruView.setRuntime(runtime, parserStore.mineruLocalConfig);
     var active = managedMineruView.cardView().active;
-    if (parserStore.mineruLocalConfig.managed) {
+    if (parserStore.mineruLocalConfig.managed || !parserStore.mineruLocalConfig.enabled) {
       updateMineruLocalStatus(
         !!parserStore.mineruLocalConfig.enabled,
         managedMineruSummaryLabel(parserStore.mineruLocalConfig, runtime),
         managedMineruMissingHere(parserStore.mineruLocalConfig, runtime)
       );
     }
+    var installLabel = document.getElementById('mineru-local-action-label');
+    if (installLabel) installLabel.textContent = active || runtime.profiles?.some(profile => profile.installed) ? '管理组件' : '安装';
     stopManagedMineruPoll();
     if (active) parserStore.managedMineruPollTimer = setTimeout(loadManagedMineruStatus, 900);
     if (parserStore.managedMineruWasBusy && !active) loadMineruConfig();
@@ -529,7 +539,7 @@
     var status = document.getElementById('mineru-local-status');
     if (!status) return;
     status.className = 'settings-status' + (unavailable ? ' warning' : enabled ? ' ready' : '');
-    status.textContent = label || (enabled ? '已启用' : '未启用');
+    status.textContent = label || (enabled ? '已启用' : '未安装');
   }
 
   function mineruLocalPayload() {
@@ -1443,6 +1453,21 @@
   MEFinderActions.register('deleteMineruAccount', function(event, target) {
     deleteMineruAccount(target);
   });
+
+  // 展开安装区不触发下载；检查更新转交已有的 MinerU 检查按钮。
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('click', function(event) {
+      var trigger = event.target.closest('[data-local-engine-details], [data-local-engine-check]');
+      if (!trigger) return;
+      var panel = document.getElementById(trigger.getAttribute('aria-controls'));
+      if (!panel) return;
+      var check = trigger.dataset.localEngineCheck;
+      panel.hidden = !check && !panel.hidden;
+      panel.parentElement.querySelector('[data-local-engine-details]').setAttribute('aria-expanded', String(!panel.hidden));
+      if (check) document.getElementById(check)?.click();
+      if (!panel.hidden) panel.scrollIntoView({block: 'nearest'});
+    });
+  }
 
   // 内联处理器仍需浏览器全局可见；模块间调用统一走 MEFinder.parserRuntime。
   global.saveGeneralModel = saveGeneralModel;

@@ -812,7 +812,7 @@
           </template>
           <section class="settings-section engine-ledger" id="local-ocr-settings" role="tabpanel">
             <div class="settings-section-head">
-              <span class="settings-section-heading-copy"><span class="settings-section-title">本地引擎</span><span class="settings-section-note">离线环境与模型仅保存在本机。语种 OCR 启用后，自动解析遇到日文或古籍会先走本机，自动调整解析流程图顺序</span></span>
+              <span class="settings-section-heading-copy"><span class="settings-section-title">本地引擎</span><span class="settings-section-note">离线环境与模型仅保存在本机。语种 OCR 启用后，自动解析遇到日文或古籍会先走本机，自动调整解析流程图顺序。</span></span>
               <span id="local-ocr-status" class="settings-status">读取中…</span>
               <button class="action-btn" id="local-ocr-reload" type="button" hidden data-action="templateClick112">重新读取</button>
             </div>
@@ -827,20 +827,26 @@
                 </div>
                 <div class="local-ocr-component-list">
                   <section class="local-ocr-component" data-local-ocr-engine="ndlocr-lite">
-                    <div class="local-ocr-component-head"><span><strong>日文 OCR</strong><small>NDLOCR-Lite 1.2.3 · 现代日文图书与杂志扫描件</small></span><div class="local-ocr-head-actions"><span id="local-ocr-modern-managed-state" class="settings-status warning">未安装</span><label class="ui-switch" hidden><input id="local-ocr-modern-enabled" type="checkbox" role="switch" aria-label="启用日文 OCR" data-provider-id="ndlocr-lite" data-action-change="toggleLocalOCREngine"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text" aria-hidden="true">关闭</span></label><button id="local-ocr-modern-install" class="action-btn sm primary" type="button" hidden data-action="templateClick113">安装</button></div></div>
-                    <div class="local-ocr-install-row"><div class="local-ocr-install-copy"><span id="local-ocr-modern-install-hint" role="status" aria-live="polite">安装时会一并下载模型，首次耗时取决于网络</span><div id="local-ocr-modern-progress" class="local-ocr-progress" hidden><span></span></div></div><div class="settings-actions local-ocr-install-actions"><button id="local-ocr-modern-validate" class="action-btn quiet sm" type="button" data-action="templateClick114" hidden>重新验证</button><button id="local-ocr-modern-uninstall" class="action-btn sm mineru-remove-btn" type="button" data-action="templateClick115" hidden>卸载</button><button id="local-ocr-modern-cancel" class="action-btn sm" type="button" data-action="templateClick116" hidden>取消</button></div></div>
+                    <div class="local-ocr-component-head local-engine-row-head">
+                      <span class="local-engine-icon" aria-hidden="true">日</span><div class="local-engine-copy"><span class="local-engine-title"><strong>日文 OCR</strong><span class="tier-badge is-free">启用后优先</span><span id="local-ocr-modern-managed-state" class="settings-status warning">未安装</span></span><small>NDLOCR-Lite 1.2.3 · 现代日文图书与杂志扫描件</small><span id="local-ocr-modern-install-hint" class="local-ocr-inline-hint" role="status" aria-live="polite" hidden></span><span id="local-ocr-modern-progress" class="local-ocr-progress" hidden><span></span></span>
+                        <details class="local-ocr-manual" hidden><summary>手动指定运行时路径</summary><div class="settings-grid local-ocr-grid"><label class="settings-label" for="local-ocr-modern-python">Python</label><div class="settings-control"><input id="local-ocr-modern-python" class="settings-input" type="text" spellcheck="false" placeholder="C:\\...\\Scripts\\python.exe"><small>该组件独立环境中的 Python 可执行文件</small></div><label class="settings-label" for="local-ocr-modern-script">OCR 入口</label><div class="settings-control"><input id="local-ocr-modern-script" class="settings-input" type="text" spellcheck="false" placeholder="C:\\...\\src\\ocr.py"><small>NDLOCR-Lite 1.2.3 的 ocr.py</small></div><span class="settings-label"></span><div class="settings-control settings-actions"><button class="action-btn sm" type="button" data-action="templateClick117">测试手动入口</button><button id="local-ocr-modern-save-paths" class="action-btn sm primary" type="button" disabled data-provider-id="ndlocr-lite" data-action="saveLocalOCRPaths">保存路径</button><span id="local-ocr-modern-hint" class="settings-hint" role="status" aria-live="polite"></span></div></div></details>
+                      </div>
+                      <div class="local-ocr-head-actions local-engine-actions"><label class="ui-switch" hidden><input id="local-ocr-modern-enabled" type="checkbox" role="switch" aria-label="启用日文 OCR" data-provider-id="ndlocr-lite" data-action-change="toggleLocalOCREngine"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text" aria-hidden="true">关闭</span></label><button id="local-ocr-modern-install" class="action-btn sm primary local-engine-button" type="button" hidden data-action="templateClick113"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/></svg><span data-install-label>安装</span></button><button id="local-ocr-modern-validate" class="action-btn quiet sm" type="button" data-action="templateClick114" hidden>重新验证</button><button id="local-ocr-modern-uninstall" class="action-btn sm mineru-remove-btn" type="button" data-action="templateClick115" hidden>卸载</button><button id="local-ocr-modern-cancel" class="action-btn sm" type="button" data-action="templateClick116" hidden>取消</button></div>
+                    </div>
                     <p class="settings-hint local-ocr-toggle-hint" id="local-ocr-modern-toggle-hint" role="status"></p>
-                    <details class="local-ocr-manual"><summary>手动指定运行时</summary><div class="settings-grid local-ocr-grid"><label class="settings-label" for="local-ocr-modern-python">Python</label><div class="settings-control"><input id="local-ocr-modern-python" class="settings-input" type="text" spellcheck="false" placeholder="C:\\...\\Scripts\\python.exe"><small>该组件独立环境中的 Python 可执行文件</small></div><label class="settings-label" for="local-ocr-modern-script">OCR 入口</label><div class="settings-control"><input id="local-ocr-modern-script" class="settings-input" type="text" spellcheck="false" placeholder="C:\\...\\src\\ocr.py"><small>NDLOCR-Lite 1.2.3 的 ocr.py</small></div><span class="settings-label"></span><div class="settings-control settings-actions"><button class="action-btn sm" type="button" data-action="templateClick117">测试手动入口</button><button id="local-ocr-modern-save-paths" class="action-btn sm primary" type="button" disabled data-provider-id="ndlocr-lite" data-action="saveLocalOCRPaths">保存路径</button><span id="local-ocr-modern-hint" class="settings-hint" role="status" aria-live="polite"></span></div></div></details>
                   </section>
                   <section class="local-ocr-component" data-local-ocr-engine="ndlkotenocr-lite">
-                    <div class="local-ocr-component-head"><span><strong>古籍 OCR</strong><small>NDL古典籍OCR-Lite 1.4.3 · 日文古籍与繁体竖排古籍</small></span><div class="local-ocr-head-actions"><span id="local-ocr-ancient-managed-state" class="settings-status warning">未安装</span><label class="ui-switch" hidden><input id="local-ocr-ancient-enabled" type="checkbox" role="switch" aria-label="启用古籍 OCR" data-provider-id="ndlkotenocr-lite" data-action-change="toggleLocalOCREngine"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text" aria-hidden="true">关闭</span></label><button id="local-ocr-ancient-install" class="action-btn sm primary" type="button" hidden data-action="templateClick118">安装</button></div></div>
-                    <div class="local-ocr-install-row"><div class="local-ocr-install-copy"><span id="local-ocr-ancient-install-hint" role="status" aria-live="polite">可与日文 OCR 分别安装和启用</span><div id="local-ocr-ancient-progress" class="local-ocr-progress" hidden><span></span></div></div><div class="settings-actions local-ocr-install-actions"><button id="local-ocr-ancient-validate" class="action-btn quiet sm" type="button" data-action="templateClick119" hidden>重新验证</button><button id="local-ocr-ancient-uninstall" class="action-btn sm mineru-remove-btn" type="button" data-action="templateClick120" hidden>卸载</button><button id="local-ocr-ancient-cancel" class="action-btn sm" type="button" data-action="templateClick121" hidden>取消</button></div></div>
+                    <div class="local-ocr-component-head local-engine-row-head">
+                      <span class="local-engine-icon" aria-hidden="true">古</span><div class="local-engine-copy"><span class="local-engine-title"><strong>古籍 OCR</strong><span class="tier-badge is-free">启用后优先</span><span id="local-ocr-ancient-managed-state" class="settings-status warning">未安装</span></span><small>NDL古典籍OCR-Lite 1.4.3 · 日文古籍与繁体竖排古籍</small><span id="local-ocr-ancient-install-hint" class="local-ocr-inline-hint" role="status" aria-live="polite" hidden></span><span id="local-ocr-ancient-progress" class="local-ocr-progress" hidden><span></span></span>
+                        <details class="local-ocr-manual" hidden><summary>手动指定运行时路径</summary><div class="settings-grid local-ocr-grid"><label class="settings-label" for="local-ocr-ancient-python">Python</label><div class="settings-control"><input id="local-ocr-ancient-python" class="settings-input" type="text" spellcheck="false" placeholder="C:\\...\\Scripts\\python.exe"><small>必须与日文 OCR 使用独立环境</small></div><label class="settings-label" for="local-ocr-ancient-script">OCR 入口</label><div class="settings-control"><input id="local-ocr-ancient-script" class="settings-input" type="text" spellcheck="false" placeholder="C:\\...\\src\\ocr.py"><small>NDL古典籍OCR-Lite 1.4.3 的 ocr.py</small></div><span class="settings-label"></span><div class="settings-control settings-actions"><button class="action-btn sm" type="button" data-action="templateClick122">测试手动入口</button><button id="local-ocr-ancient-save-paths" class="action-btn sm primary" type="button" disabled data-provider-id="ndlkotenocr-lite" data-action="saveLocalOCRPaths">保存路径</button><span id="local-ocr-ancient-hint" class="settings-hint" role="status" aria-live="polite"></span></div></div></details>
+                      </div>
+                      <div class="local-ocr-head-actions local-engine-actions"><label class="ui-switch" hidden><input id="local-ocr-ancient-enabled" type="checkbox" role="switch" aria-label="启用古籍 OCR" data-provider-id="ndlkotenocr-lite" data-action-change="toggleLocalOCREngine"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text" aria-hidden="true">关闭</span></label><button id="local-ocr-ancient-install" class="action-btn sm primary local-engine-button" type="button" hidden data-action="templateClick118"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/></svg><span data-install-label>安装</span></button><button id="local-ocr-ancient-validate" class="action-btn quiet sm" type="button" data-action="templateClick119" hidden>重新验证</button><button id="local-ocr-ancient-uninstall" class="action-btn sm mineru-remove-btn" type="button" data-action="templateClick120" hidden>卸载</button><button id="local-ocr-ancient-cancel" class="action-btn sm" type="button" data-action="templateClick121" hidden>取消</button></div>
+                    </div>
                     <p class="settings-hint local-ocr-toggle-hint" id="local-ocr-ancient-toggle-hint" role="status"></p>
-                    <details class="local-ocr-manual"><summary>手动指定运行时</summary><div class="settings-grid local-ocr-grid"><label class="settings-label" for="local-ocr-ancient-python">Python</label><div class="settings-control"><input id="local-ocr-ancient-python" class="settings-input" type="text" spellcheck="false" placeholder="C:\\...\\Scripts\\python.exe"><small>必须与日文 OCR 使用独立环境</small></div><label class="settings-label" for="local-ocr-ancient-script">OCR 入口</label><div class="settings-control"><input id="local-ocr-ancient-script" class="settings-input" type="text" spellcheck="false" placeholder="C:\\...\\src\\ocr.py"><small>NDL古典籍OCR-Lite 1.4.3 的 ocr.py</small></div><span class="settings-label"></span><div class="settings-control settings-actions"><button class="action-btn sm" type="button" data-action="templateClick122">测试手动入口</button><button id="local-ocr-ancient-save-paths" class="action-btn sm primary" type="button" disabled data-provider-id="ndlkotenocr-lite" data-action="saveLocalOCRPaths">保存路径</button><span id="local-ocr-ancient-hint" class="settings-hint" role="status" aria-live="polite"></span></div></div></details>
                   </section>
                 </div>
                 <div class="card-foot">
-                  <span class="card-foot-left">启用任一语种 OCR 后，自动导入保持「自动选择」即可：日文扫描件优先走日文 OCR，古籍优先走古籍 OCR；本地识别失败会自动改用在线解析</span>
+                  <span class="card-foot-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.01"/></svg><span>启用任一语种 OCR 后，「解析接口」会自动将其设为自动流程的第 2 步（本地优先）。</span></span>
                   <button class="action-btn link-quiet" type="button" data-action="templateClick074">查看解析流程 →</button>
                 </div>
               </section>
@@ -852,40 +858,59 @@
                     <span class="tier-badge">导入页手动选用</span>
                     <span class="settings-section-note">不参与自动流程</span>
                   </div>
+                  <button class="action-btn sm local-engine-button" type="button" data-local-engine-check="managed-mineru-check-updates" aria-controls="mineru-local-runtime" title="检查 MinerU 托管运行时更新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14-4L3 10m0-5v5h5m-4 3a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></svg>检查更新</button>
                 </div>
                 <div class="note-strip"><span>按需下载，不随主程序打包；模型文件不随备份导出。本地 Ollama / LM Studio / oMLX / vLLM 等推理服务可在「解析接口 → 添加服务商 → 本机」直接添加。</span></div>
                 <section class="mineru-local-settings" id="mineru-local-settings">
-                  <div class="mineru-local-section-head">
-                    <span class="mineru-local-summary-copy"><strong>MinerU 本地部署</strong><small>一键安装 Pipeline 或 VLM；也可连接自行部署的 MinerU 服务</small></span>
-                    <span id="mineru-local-status" class="settings-status">未启用</span>
+                  <div class="mineru-local-section-head local-engine-row-head">
+                    <span class="local-engine-icon local-engine-icon--engine" aria-hidden="true">M</span>
+                    <div class="local-engine-copy"><span class="local-engine-title"><strong>MinerU 本地部署</strong><span class="tier-badge">手动</span><span id="mineru-local-status" class="settings-status">读取中…</span></span><small>Pipeline / VLM · 支持纯 CPU（Pipeline）；VLM 建议 16 GB 内存以上</small>
+                      <details class="mineru-local-advanced">
+                        <summary>高级：连接自部署服务</summary>
+                        <div class="mineru-local-advanced-body">
+                          <div class="mineru-local-notice"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 8v5M10 5.5h.01"/></svg><span>也可以连接你自己部署的 MinerU 兼容服务，服务需实现 <code>GET /health</code>、<code>POST /tasks</code> 等官方异步接口</span></div>
+                          <div class="settings-grid mineru-local-grid">
+                            <label class="settings-label" for="mineru-local-endpoint">服务地址</label>
+                            <div class="settings-control"><input id="mineru-local-endpoint" class="settings-input" type="url" value="http://127.0.0.1:8000" spellcheck="false"><small>自部署服务通常为 http://127.0.0.1:8000；使用托管运行时时会自动填写</small></div>
+                            <label class="settings-label" for="mineru-local-backend">解析后端</label>
+                            <div class="settings-control"><input id="mineru-local-backend" class="settings-input" type="text" value="pipeline" spellcheck="false"><small>传给本地 MinerU 服务的 backend 参数</small></div>
+                            <span class="settings-label">本地部署选项</span>
+                            <div class="settings-control mineru-local-enable-row"><label class="ui-switch"><input id="mineru-local-enabled" type="checkbox"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text">启用本地部署选项</span></label><small>启用后，导入页可以选择「本地 MinerU」；在线 MinerU 失败后可手动切换，不会自动切换</small></div>
+                            <span class="settings-label"></span>
+                            <div class="settings-control settings-actions settings-save-row"><button id="mineru-local-save" class="action-btn primary" type="button" data-action="templateClick136">保存设置</button><button id="mineru-local-test" class="action-btn" type="button" data-action="templateClick137">检测连接</button><span id="mineru-local-hint" class="settings-hint" role="status" aria-live="polite"></span></div>
+                          </div>
+                        </div>
+                      </details>
+                    </div>
+                    <div class="local-engine-actions"><button class="action-btn sm primary local-engine-button" type="button" data-local-engine-details aria-controls="mineru-local-runtime" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/></svg><span id="mineru-local-action-label">安装</span></button></div>
                   </div>
-                  <div class="mineru-local-body">
+                  <div class="local-engine-runtime" id="mineru-local-runtime" hidden>
                     <!-- 托管运行时卡片由 70-managed-mineru-view.js 的 Vue 组件渲染（Vue 试点第二块）。 -->
                     <section class="managed-mineru" id="managed-mineru" aria-labelledby="managed-mineru-title"></section>
-                    <details class="mineru-local-advanced">
-                      <summary><span>高级：连接自部署服务</span><svg class="settings-collapse-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></summary>
-                      <div class="mineru-local-advanced-body">
-                        <div class="mineru-local-notice"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 8v5M10 5.5h.01"/></svg><span>也可以连接你自己部署的 MinerU 兼容服务，服务需实现 <code>GET /health</code>、<code>POST /tasks</code> 等官方异步接口</span></div>
-                        <div class="settings-grid mineru-local-grid">
-                          <label class="settings-label" for="mineru-local-endpoint">服务地址</label>
-                          <div class="settings-control"><input id="mineru-local-endpoint" class="settings-input" type="url" value="http://127.0.0.1:8000" spellcheck="false"><small>自部署服务通常为 http://127.0.0.1:8000；使用托管运行时时会自动填写</small></div>
-                          <label class="settings-label" for="mineru-local-backend">解析后端</label>
-                          <div class="settings-control"><input id="mineru-local-backend" class="settings-input" type="text" value="pipeline" spellcheck="false"><small>传给本地 MinerU 服务的 backend 参数</small></div>
-                          <span class="settings-label">本地部署选项</span>
-                          <div class="settings-control mineru-local-enable-row"><label class="ui-switch"><input id="mineru-local-enabled" type="checkbox"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text">启用本地部署选项</span></label><small>启用后，导入页可以选择「本地 MinerU」；在线 MinerU 失败后可手动切换，不会自动切换</small></div>
-                          <span class="settings-label"></span>
-                          <div class="settings-control settings-actions settings-save-row"><button id="mineru-local-save" class="action-btn primary" type="button" data-action="templateClick136">保存设置</button><button id="mineru-local-test" class="action-btn" type="button" data-action="templateClick137">检测连接</button><span id="mineru-local-hint" class="settings-hint" role="status" aria-live="polite"></span></div>
-                        </div>
-                      </div>
-                    </details>
                   </div>
                 </section>
                 <section class="mineru-local-settings" id="paddleocr-settings">
-                  <div class="mineru-local-section-head">
-                    <span class="mineru-local-summary-copy"><strong>PaddleOCR 本地部署</strong><small>一键安装 PP-StructureV3；也可连接自行部署的 PaddleOCR 服务</small></span>
-                    <span id="paddleocr-status" class="settings-status">读取中…</span>
+                  <div class="mineru-local-section-head local-engine-row-head">
+                    <span class="local-engine-icon local-engine-icon--engine" aria-hidden="true">P</span>
+                    <div class="local-engine-copy"><span class="local-engine-title"><strong>PaddleOCR</strong><span class="tier-badge">手动</span><span id="paddleocr-status" class="settings-status">读取中…</span></span><small>PP-StructureV3 · 版面分析与表格识别 · 支持纯 CPU 离线运行</small>
+                      <details class="mineru-local-advanced">
+                        <summary>高级：连接自部署服务</summary>
+                        <div class="mineru-local-advanced-body">
+                          <div class="mineru-local-notice"><span>连接已经部署的 PaddleOCR 服务，无需重复下载安装。服务需提供 <code>POST /layout-parsing</code>。</span></div>
+                          <div class="settings-grid mineru-local-grid">
+                            <label class="settings-label" for="paddleocr-endpoint">服务地址</label>
+                            <div class="settings-control"><input id="paddleocr-endpoint" class="settings-input" type="url" placeholder="http://127.0.0.1:8080" spellcheck="false"><small>本机或受信任内网 IP；留空使用已安装组件</small></div>
+                            <span class="settings-label">本地部署选项</span>
+                            <div class="settings-control mineru-local-enable-row"><label class="ui-switch"><input id="paddleocr-enabled" type="checkbox" aria-label="启用本地 PaddleOCR"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text">启用本地 PaddleOCR</span></label><small>启用后可在 PDF 导入时手动选择，不改变自动解析</small></div>
+                            <span class="settings-label"></span>
+                            <div class="settings-control settings-actions settings-save-row"><button id="paddleocr-save" class="action-btn primary" type="button">保存设置</button><button id="paddleocr-test" class="action-btn" type="button">检测连接</button><span id="paddleocr-connection-hint" class="settings-hint" aria-live="polite"></span></div>
+                          </div>
+                        </div>
+                      </details>
+                    </div>
+                    <div class="local-engine-actions"><button class="action-btn sm primary local-engine-button" type="button" data-local-engine-details aria-controls="paddleocr-runtime" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/></svg><span data-engine-action-label>安装</span></button></div>
                   </div>
-                  <div class="mineru-local-body">
+                  <div class="local-engine-runtime" id="paddleocr-runtime" hidden>
                     <section class="managed-mineru" aria-labelledby="paddleocr-title">
                       <div class="managed-mineru-heading"><span><strong id="paddleocr-title">MEFinder 托管运行时</strong><small id="paddleocr-platform">正在检测本机…</small></span>
                         <span class="settings-actions"><button class="action-btn" type="button" id="paddleocr-check">检查组件</button><button class="action-btn primary" type="button" id="paddleocr-recommended" disabled>安装推荐配置</button></span>
@@ -899,20 +924,6 @@
                       </div>
                       <small id="paddleocr-hint" class="settings-hint" role="status" aria-live="polite">组件按需下载，不随主程序安装</small>
                     </section>
-                    <details class="mineru-local-advanced">
-                      <summary><span>高级：连接自部署服务</span><svg class="settings-collapse-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></summary>
-                      <div class="mineru-local-advanced-body">
-                        <div class="mineru-local-notice"><span>连接已经部署的 PaddleOCR 服务，无需重复下载安装。服务需提供 <code>POST /layout-parsing</code>。</span></div>
-                        <div class="settings-grid mineru-local-grid">
-                          <label class="settings-label" for="paddleocr-endpoint">服务地址</label>
-                          <div class="settings-control"><input id="paddleocr-endpoint" class="settings-input" type="url" placeholder="http://127.0.0.1:8080" spellcheck="false"><small>本机或受信任内网 IP；留空使用已安装组件</small></div>
-                          <span class="settings-label">本地部署选项</span>
-                          <div class="settings-control mineru-local-enable-row"><label class="ui-switch"><input id="paddleocr-enabled" type="checkbox" aria-label="启用本地 PaddleOCR"><span class="ui-switch-track" aria-hidden="true"></span><span class="ui-switch-text">启用本地 PaddleOCR</span></label><small>启用后可在 PDF 导入时手动选择，不改变自动解析</small></div>
-                          <span class="settings-label"></span>
-                          <div class="settings-control settings-actions settings-save-row"><button id="paddleocr-save" class="action-btn primary" type="button">保存设置</button><button id="paddleocr-test" class="action-btn" type="button">检测连接</button><span id="paddleocr-connection-hint" class="settings-hint" aria-live="polite"></span></div>
-                        </div>
-                      </div>
-                    </details>
                   </div>
                 </section>
               </section>
