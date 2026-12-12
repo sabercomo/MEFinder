@@ -1,4 +1,4 @@
-2026-12-12：0.6.9 尚未正式发布；本地引擎两卡修正已重打 macOS arm64、Intel 和 Windows 包并上传 v0.6.9 草稿。
+2026-12-12：**v0.6.9 正式发布。** 解析接口、模型服务池、文本翻译与本地引擎设置改版已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版；标签 `v0.6.9` 指向 `91998ec`。[下载 v0.6.9](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.9)。
 
 - 修复展开侧栏时内容区右缘短暂露出底色（`ff203c8`）。
 - 精简使用说明与界面提示，保留操作步骤、数据去向说明和删除确认。

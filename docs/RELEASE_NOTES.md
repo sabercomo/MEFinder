@@ -1,3 +1,22 @@
+2026-12-12：**v0.6.9 正式发布。** 解析接口、模型服务池、文本翻译与本地引擎设置改版已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版。[下载 v0.6.9](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.9) · [详细说明](release-notes-0.6.9.md)。
+
+发布源码为 main 的合并提交 `91998ec89c0b707bde1912441d4de545f5918a98`（PR #42）；Windows 包由 `8290a60` 构建，产品代码相同。适用于 Apple 芯片的版本需要 macOS 14 或更新版本，适用于 Intel 芯片的版本需要 macOS 12 或更新版本。两个 macOS 版本都提供磁盘镜像和压缩包。Windows 提供安装版和便携版。
+
+两个 macOS 版本都运行了 3,149 项单元测试。Apple 芯片版跳过了 94 项，Intel 版跳过了 99 项，其余测试均通过。两个版本的磁盘镜像挂载和应用签名检查均已通过。Intel 版本是在 Apple 芯片的 Mac 上通过 Rosetta 构建和验证的，还没有在 Intel 真机上安装。两个 macOS 版本都使用临时签名，未经过 Apple 公证。
+
+[Windows 构建验证](https://github.com/sabercomo/MEFinder/actions/runs/48944550825)确认了从 v0.4.9 升级到 v0.6.9 后仍然保留用户数据，并自动上传到草稿。安装版和便携版随附的模型上下文协议服务都已通过启动检查，安装版也通过了卸载清理检查。Windows 安装包未做代码签名。
+
+| 文件 | 字节数 | SHA-256 校验值 |
+| --- | ---: | --- |
+| `MEFinder-v0.6.9-macos-arm64.dmg` | 104,441,256 | `fd9456e7e061dd01a37c45eac44c9fa0a3e5d55909c22fede5079b9f3c3b80de` |
+| `MEFinder-v0.6.9-macos-arm64.zip` | 96,844,195 | `2d2748ed1118c42e3c52d04d9b7697a510b119154ae85214fb39278c3944bbfe` |
+| `MEFinder-v0.6.9-macos-x86_64.dmg` | 112,571,487 | `f53929ebd87a8c46aa2861e9d7c953ef013c3ab647ba26c95bf69977537c89e7` |
+| `MEFinder-v0.6.9-macos-x86_64.zip` | 103,384,310 | `d92cc4074320584edefda03518f5164be668df600b7b58209654bd5050fea798` |
+| `MEFinder-v0.6.9-windows-setup.exe` | 83,052,390 | `17adde7552ed36847b1f0f8e71e60e9ce8aa176c70f86d84550c5d0ce3fdee3b` |
+| `MEFinder-v0.6.9-windows-portable.zip` | 97,352,894 | `7dc11a87ca922d1b7a415337e3b4a5a9cd92e67d57a5a4de3c949e452a8ad43c` |
+
+每个包都附有一份同名的校验文件。六个包和六份校验文件已随正式发布公开。
+
 2026-12-09：**v0.6.8 正式发布。** 解析接口台账、FTS5 检索提速、页码/Zotero 状态与导入稳定性修复已进入 macOS Apple Silicon／Intel 和 Windows 安装版／便携版。[下载 v0.6.8](https://github.com/sabercomo/MEFinder/releases/tag/v0.6.8) · [详细说明](release-notes-0.6.8.md)。
 
 发布应用源码 `bac9d11`。macOS arm64 全量 unittest 3,106 项（87 项跳过）、x86_64 3,106 项（92 项跳过），均无失败；两架构 DMG 可挂载、应用签名与 MCP 冒烟通过。Windows 安装版与便携版各 3,107 项通过（89 项跳过），真实 Chrome 回归 64 项通过。macOS 为临时签名、未公证，Intel 经 Rosetta 构建，未在 Intel 真机验收；Windows 包未签名，安装、升级、卸载未人工验收。
