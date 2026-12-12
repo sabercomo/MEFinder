@@ -13,6 +13,7 @@ import sqlite3
 from typing import List, Optional, Sequence, Tuple
 
 from .bm25_topk import read_unscoped_bm25_topk
+from .passage_group_bounds import SOURCE_ROWID_BOUNDS, read_bounded_group_rows
 from .paragraph_payload import PARAGRAPH_SELECT_COLUMNS
 from .paragraph_scope import Scope, source_filter_clause
 from .short_gram_index import short_gram_prefilter
@@ -128,16 +129,13 @@ def _read_quote_candidate_rows(
 ) -> sqlite3.Cursor:
     source_clause, source_args = source_filter_clause(source_type, source_file_id, scope, "p")
     if fts_query:
+        grouped = read_bounded_group_rows(connection, predicate, terms, fts_query, source_type, scope, candidate_budget)
+        if grouped is not None:
+            return grouped
         bounds = ""
         bounds_args: List[object] = []
         if source_file_id and scope is None:
-            # Bound MATCH in the same statement without assuming rowids are
-            # consecutive. The original source filter still checks membership.
-            bounds = (
-                " AND paragraphs_fts.rowid BETWEEN "
-                "(SELECT min(rowid) FROM paragraphs WHERE source_file_id = ?) AND "
-                "(SELECT max(rowid) FROM paragraphs WHERE source_file_id = ?)"
-            )
+            bounds = SOURCE_ROWID_BOUNDS  # The source filter still checks membership.
             bounds_args = [source_file_id, source_file_id]
         sql = (
             f"SELECT {PARAGRAPH_SELECT_COLUMNS} FROM paragraphs_fts CROSS JOIN paragraphs p "

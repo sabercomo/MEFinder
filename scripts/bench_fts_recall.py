@@ -160,7 +160,8 @@ def _scoped_case(engine: SearchEngine, old: ModuleType, experimental_base: Modul
             if turn == 0 and experimental_base is None:
                 if name == "old":
                     baseline_statements = queries.statements
-                elif request.source_file_id and request.source_file_ids is None:
+                elif (request.source_file_id and request.source_file_ids is None
+                      or 2 <= len(request.source_file_ids or ()) <= 3):
                     assert all("paragraphs_fts.rowid BETWEEN" in sql for sql, _ in queries.statements), label
                     for sql, args in queries.statements:
                         plan = [r[-1] for r in db.execute("EXPLAIN QUERY PLAN " + sql, args)]
