@@ -56,7 +56,7 @@
     if (label && selected) label.textContent = selected.textContent;
   }
 
-  async function applyTranslationModel(provider, modelId) {
+  async function applyTranslationModel(provider, modelId, {enable = false} = {}) {
     if (!provider || !modelId) return;
     const targetId = provider.id;
     const selection = beginProviderSelection(targetId);
@@ -67,32 +67,41 @@
         // A preceding queued model save may have added another custom model.
         provider = fullProviderOf(targetId) || provider;
         if (provider.enabled === false) throw new Error('此接口已停用或不可用');
-        const mergedCustom = [...(provider.custom_models || [])];
-        if (!provider.managed && !mergedCustom.includes(modelId)) mergedCustom.push(modelId);
-        const payloadProvider = {
-          id: provider.id,
-          name: provider.name,
-          api_base: provider.api_base || '',
-          model: provider.model || '',
-          text_model: modelId,
-          api_key: '',
-          enabled: true
-        };
-        if (!provider.managed) payloadProvider.custom_models = mergedCustom;
-        const vpData = await postJSON('/api/vision-providers', {action: 'save_provider', provider: payloadProvider});
-        modelSaved = true;
-        if (typeof parserStore !== 'undefined') parserStore.visionConfig = vpData;
-        if (!vpData.providers?.find(p => p.id === targetId)?.text_configured) {
-          throw new Error('模型尚不可用，未切换默认接口');
+        if (provider.text_model !== modelId || !provider.text_configured) {
+          const payloadProvider = {
+            id: provider.id,
+            name: provider.name,
+            api_base: provider.api_base || '',
+            model: provider.model || '',
+            text_model: modelId,
+            api_key: '',
+            enabled: true
+          };
+          // Only the text translation form accepts model names outside the configured pool.
+          if (!enable && !provider.managed) {
+            payloadProvider.custom_models = [...new Set([...(provider.custom_models || []), modelId])];
+          }
+          const vpData = await postJSON('/api/vision-providers', {action: 'save_provider', provider: payloadProvider});
+          modelSaved = true;
+          if (typeof parserStore !== 'undefined') parserStore.visionConfig = vpData;
+          if (!vpData.providers?.find(p => p.id === targetId)?.text_configured) {
+            throw new Error('模型尚不可用，未切换默认接口');
+          }
         }
-        const config = await postJSON(endpoint, {mode: 'bound', provider_id: targetId});
-        if (!config.configured || config.provider_id !== targetId) throw new Error('此接口已停用或不可用');
+        const binding = {mode: 'bound', provider_id: targetId};
+        if (enable) binding.enabled = true;
+        const config = await postJSON(endpoint, binding);
+        if (!config.configured || config.provider_id !== targetId || config.model !== modelId) {
+          throw new Error('所选接口或模型已不可用');
+        }
         finishProviderSelection(selection, config);
         reportSaved(token);
       } catch (failure) {
         const refreshed = await recoverProviderSelection(selection);
         const prefix = modelSaved ? '翻译模型已保存，但默认接口切换失败：' : '保存翻译模型失败：';
-        reportProviderFailure(selection, token, prefix + failure.message, refreshed);
+        const message = prefix + failure.message;
+        reportProviderFailure(selection, token, message, refreshed);
+        throw new Error(message);
       }
     });
   }
@@ -121,6 +130,7 @@
     const selectedModel = activeProv.text_model || (saved?.provider_id === activeProv.id ? (saved?.model || '') : '') || '';
 
     if (vp?.buildPickList) {
+      const select = id => applyTranslationModel(activeProv, id).catch(() => {});
       host.replaceChildren(vp.buildPickList({
         ariaLabel: '选择翻译模型',
         models,
@@ -130,8 +140,8 @@
         loading: !!cat?.loading,
         fetchError: cat?.error || '',
         emptyText: activeProv.managed ? 'Magpie 暂未返回可用模型，请确认服务或插件已开启' : '暂无已保存模型，可在下方手动输入模型名',
-        onSelect: id => applyTranslationModel(activeProv, id),
-        onApplyManual: id => applyTranslationModel(activeProv, id)
+        onSelect: select,
+        onApplyManual: select
       }));
     } else {
       host.replaceChildren(node('div', 'pick-empty', selectedModel || '请先前往「解析接口」加载模型'));
@@ -604,6 +614,7 @@
       providers: saved.providers || []
     } : null,
     setDefaultProvider,
+    applyTranslationModel,
   });
   load();
 }(window));

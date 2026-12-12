@@ -68,7 +68,7 @@ test('draft save and provider change both commit, dirty is cleared',async()=>{
 });
 test('partial failure refreshes persisted state without rollback',async()=>{
   const f=setup('b',true);f.run.draft('a');f.api.beforePost=async(url,p)=>{if(url==='/api/text-translation' && p.provider_id==='a')throw Error('fixture binding failed');};
-  await f.run.applyTranslationModel(f.provider('a'),'a-new');assert.equal(f.providers[0].text_model,'a-new');assert.equal(f.disk.provider_id,'b');
+  await assert.rejects(f.run.applyTranslationModel(f.provider('a'),'a-new'),/默认接口切换失败/);assert.equal(f.providers[0].text_model,'a-new');assert.equal(f.disk.provider_id,'b');
   assert.equal(f.run.state().saved.provider_id,'b');assert.equal(f.run.state().draftProviderId,'');assert.equal(f.field('status').failed,true);
   assert.match(f.field('status').textContent,/翻译模型已保存，但默认接口切换失败/);assert.ok(f.gets.includes('/api/vision-providers'));assert.ok(f.gets.includes('/api/text-translation'));
   f.api.beforePost=async()=>{};await f.run.setDefaultProvider('a');assert.equal(f.disk.provider_id,'a');assert.equal(f.run.state().saved.model,'a-new');
@@ -80,7 +80,7 @@ test('late read cannot replace a completed model save',async()=>{
 });
 test('first write failure does not bind and subsequent saves still run',async()=>{
   const f=setup('b');f.api.beforePost=async(url)=>{if(url==='/api/vision-providers')throw Error('fixture registry failed');};
-  await f.run.applyTranslationModel(f.provider('a'),'a-new');assert.equal(f.disk.provider_id,'b');assert.equal(f.providers[0].text_model,'a-old');assert.equal(f.posts.length,1);
+  await assert.rejects(f.run.applyTranslationModel(f.provider('a'),'a-new'),/保存翻译模型失败/);assert.equal(f.disk.provider_id,'b');assert.equal(f.providers[0].text_model,'a-old');assert.equal(f.posts.length,1);
   assert.equal(f.field('status').failed,true);f.api.beforePost=async()=>{};await f.run.setDefaultProvider('a');assert.equal(f.disk.provider_id,'a');
 });
 test('failed draft is not reported saved by a later provider selection',async()=>{
@@ -91,10 +91,26 @@ test('failed draft is not reported saved by a later provider selection',async()=
 
 test('unavailable saved model must not replace a usable binding',async()=>{
   const f=setup('b');f.api.unavailable=true;
-  await f.run.applyTranslationModel(f.provider('a'),'a-new');assert.equal(f.disk.provider_id,'b');assert.equal(f.providers[0].text_model,'a-new');assert.equal(f.posts.length,1);assert.equal(f.field('status').failed,true);
+  await assert.rejects(f.run.applyTranslationModel(f.provider('a'),'a-new'),/模型尚不可用/);assert.equal(f.disk.provider_id,'b');assert.equal(f.providers[0].text_model,'a-new');assert.equal(f.posts.length,1);assert.equal(f.field('status').failed,true);
 });
 test('later preference success cannot hide an unresolved partial provider failure',async()=>{
   const f=setup('b'),gate=deferred();f.api.beforePost=async(url,p)=>{if(url==='/api/vision-providers')await gate.promise;if(p.provider_id==='a')throw Error('fixture binding failed');};
-  const a=f.run.applyTranslationModel(f.provider('a'),'a-new');await tick();f.run.saveDraft();gate.resolve();await a;await f.run.settle();
+  const a=assert.rejects(f.run.applyTranslationModel(f.provider('a'),'a-new'),/默认接口切换失败/);await tick();f.run.saveDraft();gate.resolve();await a;await f.run.settle();
   assert.equal(f.disk.provider_id,'b');assert.equal(f.disk.prompt,'edited');assert.match(f.field('status').textContent,/翻译模型已保存，但默认接口切换失败/);assert.equal(f.field('status').failed,true);
+});
+
+test('parser entry enables an already saved model without rewriting the provider',async()=>{
+  const f=setup();
+  f.disk.enabled=false;
+  await f.run.applyTranslationModel(f.provider('b'),'b-old',{enable:true});
+  assert.equal(f.disk.enabled,true);
+  assert.equal(f.disk.provider_id,'b');
+  assert.deepEqual(f.posts,[['/api/text-translation',{mode:'bound',provider_id:'b',enabled:true}]]);
+});
+
+test('parser pool selection does not add a custom model',async()=>{
+  const f=setup();
+  await f.run.applyTranslationModel(f.provider('b'),'b-next',{enable:true});
+  assert.equal(f.providers[1].text_model,'b-next');
+  assert.deepEqual(f.providers[1].custom_models,[]);
 });

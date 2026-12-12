@@ -108,6 +108,34 @@ class FtsRecallPlanTests(unittest.TestCase):
                 group_fts = next(line for line in group_plan if "SCAN paragraphs_fts VIRTUAL TABLE" in line)
                 self.assertNotIn("><", group_fts, group_plan)
 
+    def test_small_group_bounds_each_source_before_the_global_sentinel(self) -> None:
+        scope = frozenset({"pdf-a", "pdf-b"})
+        for column, ids in (
+            (None, ["P-0", "P-2", "P-7"]),
+            ("compact_text", ["P-0", "P-2", "P-4", "P-7"]),
+            ("plain_text", ["P-0", "P-2", "P-4", "P-5", "P-7"]),
+        ):
+            with self.subTest(column=column):
+                self.assertEqual(self.read(column, scope=scope), ids)
+                self.assertEqual(self.read(column, scope=scope, budget=1), ids[:2])
+                self.assertEqual(self.read(column, scope=scope, budget=2), ids[:3])
+                sql, args = self.recorder.execute.call_args.args
+                plan = [row[-1] for row in self.db.execute("EXPLAIN QUERY PLAN " + sql, args)]
+                fts = [line for line in plan if "SCAN paragraphs_fts VIRTUAL TABLE" in line]
+                self.assertEqual(sum("><" in line for line in fts), 2, plan)
+                self.assertEqual(len(fts), 3, plan)  # The overlapping ranges use one fallback scan.
+        self.assertEqual(self.read(source_type="epub", scope=scope | {"epub-a"}), ["P-1"])
+        self.assertEqual(self.read(scope=scope | {"missing"}, source_id="word-a"), ["P-0", "P-2", "P-7"])
+
+    def test_large_groups_do_not_multiply_trigram_scans(self) -> None:
+        scope = frozenset({"pdf-a", "pdf-b", "epub-a", "word-a"})
+        self.assertEqual(self.read(scope=scope), ["P-0", "P-2", "P-7"])
+        sql, args = self.recorder.execute.call_args.args
+        plan = [row[-1] for row in self.db.execute("EXPLAIN QUERY PLAN " + sql, args)]
+        fts = [line for line in plan if "SCAN paragraphs_fts VIRTUAL TABLE" in line]
+        self.assertEqual(len(fts), 1, plan)
+        self.assertNotIn("><", fts[0], plan)
+
     def test_trigram_filters_normalization_order_and_sentinel_are_unchanged(self) -> None:
         self.assertEqual(self.read(), ["P-0", "P-2", "P-7"])
         self.assertEqual(self.read("compact_text"), ["P-0", "P-2", "P-4", "P-7"])

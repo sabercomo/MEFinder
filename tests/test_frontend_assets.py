@@ -748,11 +748,10 @@ class FrontendAssetBaselineTests(unittest.TestCase):
     # 0.6.9：解析接口改为模型服务商模型池、57 家供应商目录与「本地引擎」页；
     # 服务商草稿改动显示未保存提示；翻译绑定只在顶部用途行回显。
     # 0.6.9：按确认的 HTML 恢复步骤右置选择器、OCR 状态重排和页内目录。
-    # Serialize text translation settings writes and reconcile partial failures.
     BASELINE_SHA256 = (
-        "f0c6dc263e9bb3c726040f5ed4105ed111d273af09bad6eb9b5b8cbb6842cf92"
+        "586100138db9b72bb32354a8a2f2988fe63244111c4d0abf0eddae3f36cc9661"
     )
-    BASELINE_BYTES = 2127758
+    BASELINE_BYTES = 2135396
 
     def test_assembled_document_matches_baseline(self):
         payload = HTML.encode("utf-8")

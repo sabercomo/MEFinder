@@ -156,9 +156,21 @@ class MCPPackagingTests(unittest.TestCase):
         self.assertIn("needs: release-smoke", draft)
         self.assertIn("if: inputs.upload_to_draft", draft)
         self.assertIn("contents: write", draft)
-        self.assertIn("--json isDraft", draft)
-        self.assertIn('gh release upload "$TAG"', draft)
-        self.assertNotIn("--clobber", draft)
+        # 草稿的 tag 可能尚未创建为 Git ref（tag_name 为 untagged-…），
+        # 必须按 tag_name 或发布名称解析 Release ID 并确认 draft。
+        self.assertIn("select(.draft == true)", draft)
+        self.assertIn(
+            r'select(.tag_name == \"$TAG\" or .name == \"MEFinder $TAG\")',
+            draft,
+        )
+        # 上传前按名称删除同名附件，再按 Release ID 直传。
+        self.assertIn("releases/$release_id/assets", draft)
+        self.assertIn("gh api -X DELETE", draft)
+        self.assertIn(
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$release_id/assets",
+            draft,
+        )
+        self.assertNotIn('gh release upload "$TAG"', draft)
 
     def test_windows_release_gate_keeps_install_verification_bounded(self) -> None:
         # Installers launch the installed app. PowerShell -Wait follows that
