@@ -176,6 +176,94 @@ jobs:
             throw "Uninstall removed user application data."
           }
 
+      - name: Check out the published 0.6.9 source
+        uses: actions/checkout@v4
+        with:
+          ref: 91998ec89c0b707bde1912441d4de545f5918a98
+          path: .upgrade-v069
+          persist-credentials: false
+
+      - name: Verify nonempty 0.6.9 library across installed upgrade
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $scratch = Join-Path $env:RUNNER_TEMP "upgrade-v069"
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          $candidate = (Resolve-Path "release\${env:PACKAGE_PREFIX}-setup.exe").Path
+          $baselineSource = (Resolve-Path ".upgrade-v069").Path
+          $candidateSource = $env:GITHUB_WORKSPACE
+          $probe = Join-Path $candidateSource "tools\verify_release_upgrade.py"
+          $installRoot = Join-Path $env:LOCALAPPDATA "Programs\MEFinder"
+          $dataRoot = Join-Path $env:LOCALAPPDATA "MEFinder"
+          $runtime = Join-Path $dataRoot "runtime"
+          $sidecar = Join-Path $installRoot "MEFinderMCP.exe"
+          $sourceState = Join-Path $scratch "source-before.json"
+          $mcpState = Join-Path $scratch "mcp-before.json"
+
+          # Keep the 0.4.9 scenario intact and archive its disposable data before
+          # beginning a separate 0.6.9 scenario. Never remove an unknown library.
+          if (-not (Test-Path -LiteralPath (Join-Path $dataRoot "upgrade-sentinel.txt") -PathType Leaf)) {
+            throw "Expected the preceding synthetic 0.4.9 smoke-test data."
+          }
+          Move-Item -LiteralPath $dataRoot -Destination (Join-Path $scratch "legacy-smoke-data")
+
+          $assetName = "MEFinder-v0.6.9-windows-setup.exe"
+          $release = gh api "repos/${{ github.repository }}/releases/tags/v0.6.9" | ConvertFrom-Json
+          $assets = @($release.assets | Where-Object { $_.name -eq $assetName })
+          if ($release.draft -or $release.prerelease -or $assets.Count -ne 1 -or $assets[0].digest -notmatch '\Asha256:[0-9a-f]{64}\z') {
+            throw "Cannot establish the published 0.6.9 installer digest."
+          }
+          gh release download v0.6.9 --repo "${{ github.repository }}" --pattern $assetName --dir $scratch
+          $oldInstaller = Join-Path $scratch $assetName
+          $oldHash = (Get-FileHash -LiteralPath $oldInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ("sha256:$oldHash" -ne $assets[0].digest) { throw "0.6.9 installer digest mismatch." }
+          $newHash = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($newHash -eq $oldHash) { throw "Candidate is identical to baseline installer." }
+          Write-Host "baseline installer SHA-256: $oldHash; candidate: $newHash"
+
+          function Stop-InstalledProcesses {
+            Get-CimInstance Win32_Process |
+              Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installRoot + '\', [StringComparison]::OrdinalIgnoreCase) } |
+              ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+          }
+          function Install-Version([string]$installer) {
+            $process = Start-Process -FilePath $installer -PassThru `
+              -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"
+            if (-not $process.WaitForExit(120000) -or $process.ExitCode -ne 0) {
+              throw "Installer failed: $installer"
+            }
+            Start-Sleep -Seconds 2
+            Stop-InstalledProcesses
+            if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf)) { throw "Installed sidecar missing." }
+          }
+          function Invoke-Probe {
+            & python $probe @args
+            if ($LASTEXITCODE -ne 0) { throw "Nonempty upgrade probe failed: $args" }
+          }
+
+          Install-Version $oldInstaller
+          Invoke-Probe seed --source $baselineSource --runtime $runtime --state $sourceState
+          Invoke-Probe mcp-before --exe $sidecar --state $mcpState
+          Stop-InstalledProcesses
+
+          # Do not regenerate, copy over, or repair the old index before reading
+          # it with the actual upgraded executable at its default data location.
+          Install-Version $candidate
+          Invoke-Probe mcp-after --exe $sidecar --state $mcpState
+          Invoke-Probe verify --source $candidateSource --runtime $runtime --state $sourceState
+          Stop-InstalledProcesses
+          $uninstaller = Join-Path $installRoot "unins000.exe"
+          $process = Start-Process -FilePath $uninstaller -PassThru `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          if (-not $process.WaitForExit(120000) -or $process.ExitCode -ne 0) { throw "Candidate uninstall failed." }
+          if (Test-Path -LiteralPath $sidecar) { throw "Candidate uninstall left the sidecar." }
+          if (-not (Test-Path -LiteralPath (Join-Path $runtime "data\index.sqlite3") -PathType Leaf)) {
+            throw "Candidate uninstall removed the upgraded library."
+          }
+
       - name: Verify portable move and process cleanup
         shell: pwsh
         run: |
