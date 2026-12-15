@@ -118,28 +118,89 @@ class MCPPackagingTests(unittest.TestCase):
         self.assertIn("portable-moved", self.windows_workflow)
         self.assertIn('nargs="?"', self.sidecar_smoke)
 
-    def test_windows_release_gate_uses_checked_out_source_version(self) -> None:
+    def _assert_windows_release_gate_uses_source_version(self, workflow: str) -> None:
         self.assertIn(
-            "from src.me_finder import __version__; print(__version__)",
-            self.windows_workflow,
+            "from src.me_finder import __version__; print(__version__)", workflow
         )
-        # The old installer is a pinned upgrade fixture, not a release candidate.
-        literal_packages = re.findall(
-            r"MEFinder-v[0-9.]+-windows-(?:setup\.exe|portable\.zip)",
-            self.windows_workflow,
+        self.assertIn('"PACKAGE_PREFIX=MEFinder-v$version-windows"', workflow)
+        # Only the historical installer download/path declarations may be pinned.
+        # Match the complete lines (including multiplicity), not just filenames:
+        # a candidate accidentally pinned to either baseline must also fail.
+        literal_packages = [
+            line.strip()
+            for line in workflow.splitlines()
+            if re.search(r"MEFinder-v[0-9.]+-windows-(?:setup\.exe|portable\.zip)", line)
+        ]
+        self.assertCountEqual(
+            literal_packages,
+            [
+                '--pattern "MEFinder-v0.4.9-windows-setup.exe" `',
+                '$oldInstaller = Join-Path $oldRelease "MEFinder-v0.4.9-windows-setup.exe"',
+                '$assetName = "MEFinder-v0.6.9-windows-setup.exe"',
+            ],
         )
-        self.assertEqual(set(literal_packages), {"MEFinder-v0.4.9-windows-setup.exe"})
-        self.assertIn(r"release\${env:PACKAGE_PREFIX}-setup.exe", self.windows_workflow)
-        self.assertIn(r"release\${env:PACKAGE_PREFIX}-portable.zip", self.windows_workflow)
-        self.assertIn(' -Filter "${env:PACKAGE_PREFIX}-portable"', self.windows_workflow)
+        self.assertIn(
+            r'$newInstaller = Resolve-Path "release\${env:PACKAGE_PREFIX}-setup.exe"',
+            workflow,
+        )
+        self.assertIn(
+            r'$candidate = (Resolve-Path "release\${env:PACKAGE_PREFIX}-setup.exe").Path',
+            workflow,
+        )
+        self.assertIn(r"release\${env:PACKAGE_PREFIX}-portable.zip", workflow)
+        self.assertIn(' -Filter "${env:PACKAGE_PREFIX}-portable"', workflow)
         for suffix in (
             "setup.exe", "setup.exe.sha256.txt", "portable.zip", "portable.zip.sha256.txt"
         ):
-            with self.subTest(suffix=suffix):
-                self.assertIn(
-                    "release/${{ env.PACKAGE_PREFIX }}-" + suffix,
-                    self.windows_workflow,
-                )
+            self.assertIn("release/${{ env.PACKAGE_PREFIX }}-" + suffix, workflow)
+        self.assertIn('prefix="release/MEFinder-${TAG}-windows"', workflow)
+
+    def test_windows_release_gate_uses_checked_out_source_version(self) -> None:
+        self._assert_windows_release_gate_uses_source_version(self.windows_workflow)
+
+    def test_windows_release_gate_rejects_fixed_candidate_packages(self) -> None:
+        mutations = (
+            (
+                r'$newInstaller = Resolve-Path "release\${env:PACKAGE_PREFIX}-setup.exe"',
+                r'$newInstaller = Resolve-Path "release\MEFinder-v0.4.9-windows-setup.exe"',
+            ),
+            (
+                r'$candidate = (Resolve-Path "release\${env:PACKAGE_PREFIX}-setup.exe").Path',
+                r'$candidate = (Resolve-Path "release\MEFinder-v0.6.9-windows-setup.exe").Path',
+            ),
+            (
+                r'release\${env:PACKAGE_PREFIX}-portable.zip',
+                r'release\MEFinder-v0.7.0-windows-portable.zip',
+            ),
+            (
+                "release/${{ env.PACKAGE_PREFIX }}-setup.exe.sha256.txt",
+                "release/MEFinder-v0.7.0-windows-setup.exe.sha256.txt",
+            ),
+            (
+                'prefix="release/MEFinder-${TAG}-windows"',
+                'prefix="release/MEFinder-v0.7.0-windows"',
+            ),
+            (
+                '"PACKAGE_PREFIX=MEFinder-v$version-windows"',
+                '"PACKAGE_PREFIX=MEFinder-v0.7.0-windows"',
+            ),
+            (
+                '$assetName = "MEFinder-v0.6.9-windows-setup.exe"',
+                '$assetName = "MEFinder-v0.7.0-windows-setup.exe"',
+            ),
+            (
+                '$assetName = "MEFinder-v0.6.9-windows-setup.exe"',
+                '$assetName = "MEFinder-v0.6.9-windows-setup.exe"\n'
+                '          $unexpected = "MEFinder-v0.6.9-windows-setup.exe"',
+            ),
+        )
+        for original, replacement in mutations:
+            with self.subTest(replacement=replacement):
+                self.assertIn(original, self.windows_workflow)
+                workflow = self.windows_workflow.replace(original, replacement, 1)
+                self.assertNotEqual(workflow, self.windows_workflow)
+                with self.assertRaises(AssertionError):
+                    self._assert_windows_release_gate_uses_source_version(workflow)
 
     def test_windows_release_gate_only_uploads_to_draft_when_opted_in(self) -> None:
         self.assertRegex(
